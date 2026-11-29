@@ -2,6 +2,7 @@ import { h, render, type AppContext } from 'vue'
 import MermaidBlock from './components/MermaidBlock.vue'
 import { markdownProcessor } from './markdown/fragment'
 import type { MdastNode } from './markdown/shared'
+import { createDiagramPng } from './diagramImage'
 
 async function diagramPng(code: string, appContext: AppContext) {
   const root = document.createElement('div')
@@ -17,23 +18,13 @@ async function diagramPng(code: string, appContext: AppContext) {
     })
     const svg = root.querySelector('svg')
     if (!svg) throw new Error('图表没有可导出的 SVG')
-    const box = svg.viewBox.baseVal
-    const width = Math.max(1, box.width || svg.clientWidth), height = Math.max(1, box.height || svg.clientHeight)
-    if (width * height > 20000000) throw new Error('图表过大，请拆分后导出')
-    const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svg)], { type: 'image/svg+xml' }))
-    try {
-      const image = await new Promise<HTMLImageElement>((resolve, reject) => {
-        const image = new Image()
-        image.onload = () => resolve(image); image.onerror = () => reject(new Error('图表图片转换失败'))
-        image.src = url
-      })
-      const canvas = document.createElement('canvas')
-      canvas.width = Math.ceil(width * 2); canvas.height = Math.ceil(height * 2)
-      const context = canvas.getContext('2d')
-      if (!context) throw new Error('当前系统不支持图表画布')
-      context.drawImage(image, 0, 0, canvas.width, canvas.height)
-      return canvas.toDataURL('image/png')
-    } finally { URL.revokeObjectURL(url) }
+    const png = await createDiagramPng(svg)
+    return await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(String(reader.result))
+      reader.onerror = () => reject(new Error('图表图片转换失败'))
+      reader.readAsDataURL(png)
+    })
   } finally {
     window.clearTimeout(timeout)
     render(null, root)

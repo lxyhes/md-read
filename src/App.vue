@@ -30,6 +30,7 @@ import MermaidBlock from './components/MermaidBlock.vue'
 import TreeDiagram from './components/TreeDiagram.vue'
 import TextSelectionSurface from './components/TextSelectionSurface.vue'
 import { isMermaidFlowchart } from './flowchart'
+import { createDiagramPng, serializeDiagramSvg } from './diagramImage'
 import AppIcon from './components/AppIcon.vue'
 import AppDialog from './components/AppDialog.vue'
 import AppActionMenu from './components/AppActionMenu.vue'
@@ -637,6 +638,7 @@ const activeViewerRegion = computed(() => viewer.value?.region ?? null)
 const activeViewerTree = computed(() => viewer.value?.type === 'tree' ? viewer.value.region.asciiTree : null)
 const viewerCanZoom = computed(() => (viewer.value?.type === 'mermaid' || viewer.value?.type === 'image') && viewerTab.value === 'preview')
 const viewerCanPan = computed(() => viewerCanZoom.value)
+const viewerMinZoom = computed(() => viewer.value?.type === 'image' ? .01 : .1)
 const viewerStageStyle = computed<Record<string, string>>(() => ({
   '--viewer-zoom': String(viewerZoom.value),
   '--viewer-pan-x': `${viewerPan.value.x}px`,
@@ -6381,8 +6383,35 @@ function toggleCleanMode() {
   restoreViewportPercent(percent)
   notify(store.mode === 'clean' ? '已进入纯净阅读，按 Esc 退出' : '已恢复完整阅读界面')
 }
-function setViewerZoom(value: number) { viewerZoom.value = Math.min(3, Math.max(.1, Number(value.toFixed(2)))) }
-function resetViewerView() { viewerZoom.value = 1; viewerPan.value = { x: 0, y: 0 } }
+function setViewerZoom(value: number, point?: { x: number; y: number }) {
+  const zoom = Math.min(3, Math.max(viewerMinZoom.value, Number(value.toFixed(2))))
+  if (zoom === viewerZoom.value) return
+  viewerZoom.value = zoom
+  const stage = viewerStage.value
+  const image = stage?.querySelector('.image-viewer img')
+  if (stage && image && viewerImageNaturalSize.value.width) {
+    const viewport = stage.getBoundingClientRect()
+    const x = point?.x ?? viewport.left + viewport.width / 2
+    const y = point?.y ?? viewport.top + viewport.height / 2
+    const before = image.getBoundingClientRect()
+    if (before.width && before.height) {
+      const imageX = (x - before.left) / before.width
+      const imageY = (y - before.top) / before.height
+      requestAnimationFrame(() => {
+        if (!image.isConnected || viewerZoom.value !== zoom) return
+        const after = image.getBoundingClientRect()
+        stage.scrollLeft += after.left + imageX * after.width - x
+        stage.scrollTop += after.top + imageY * after.height - y
+      })
+    }
+  }
+}
+function resetViewerView(zoom = 1) {
+  viewerZoom.value = zoom
+  viewerPan.value = { x: 0, y: 0 }
+  const stage = viewerStage.value
+  if (stage) void nextTick(() => { stage.scrollLeft = 0; stage.scrollTop = 0 })
+}
 function openViewer(region: ReaderRegion, playFlow = false) {
   const language = String(region.metadata?.language ?? 'text')
   const asciiDiagramCandidate = region.type === 'code' && /^(?:text|plaintext|markdown|md)$/i.test(language)
@@ -6405,7 +6434,7 @@ function openViewer(region: ReaderRegion, playFlow = false) {
   viewerImageFailed.value = false
   viewerFlowPlaying.value = playFlow
   resetViewerView(); viewerTab.value = 'preview'; viewerFullscreen.value = false
-  void nextTick(() => requestAnimationFrame(fitViewer))
+  if (viewer.value.type === 'mermaid') void nextTick(() => requestAnimationFrame(fitViewer))
 }
 function closeViewer() { viewer.value = null; viewerDragging.value = false; viewerImageNaturalSize.value = { width: 0, height: 0 }; resetViewerView(); viewerFullscreen.value = false }
 function viewerKind(type: ViewerType) {
@@ -6433,19 +6462,6 @@ function fitViewer() {
   viewerPan.value = { x: 0, y: 0 }
   requestAnimationFrame(() => {
     const stage = viewerStage.value
-    const image = stage?.querySelector<HTMLImageElement>('.image-viewer img')
-    if (stage && image) {
-      const stageStyle = getComputedStyle(stage)
-      const paddingX = parseFloat(stageStyle.paddingLeft) + parseFloat(stageStyle.paddingRight)
-      const paddingY = parseFloat(stageStyle.paddingTop) + parseFloat(stageStyle.paddingBottom)
-      const availableWidth = Math.max(stage.clientWidth - paddingX, 160)
-      const availableHeight = Math.max(stage.clientHeight - paddingY, 160)
-      const naturalWidth = Math.max(image.naturalWidth || image.clientWidth, 1)
-      const naturalHeight = Math.max(image.naturalHeight || image.clientHeight, 1)
-      if (image.naturalWidth && image.naturalHeight) viewerImageNaturalSize.value = { width: naturalWidth, height: naturalHeight }
-      setViewerZoom(Math.min(1, Math.max(.1, Math.min(availableWidth / naturalWidth, availableHeight / naturalHeight))))
-      return
-    }
     const diagram = stage?.querySelector<HTMLElement>('.mermaid-block')
     if (!stage || !diagram) return
     const availableWidth = Math.max(stage.clientWidth - 80, 160)
@@ -6455,9 +6471,25 @@ function fitViewer() {
     setViewerZoom(Math.min(3, Math.max(.1, Math.min(availableWidth / naturalWidth, availableHeight / naturalHeight))))
   })
 }
+function fitViewerImage(mode: 'auto' | 'width' | 'whole') {
+  const stage = viewerStage.value
+  const { width, height } = viewerImageNaturalSize.value
+  if (!stage || !width || !height) return
+  const style = getComputedStyle(stage)
+  const widthScale = (stage.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)) / width
+  const heightScale = (stage.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)) / height
+  const target = mode === 'width' ? Math.min(3, widthScale)
+    : Math.min(1, widthScale, mode === 'auto' && height >= 2 * width ? 1 : heightScale)
+  resetViewerView(Math.max(.01, Math.floor(target * 100) / 100))
+}
+function onViewerImageLoad(event: Event) {
+  const { naturalWidth: width, naturalHeight: height } = event.target as HTMLImageElement
+  viewerImageNaturalSize.value = { width, height }
+  fitViewerImage('auto')
+}
 function toggleViewerFullscreen() {
   viewerFullscreen.value = !viewerFullscreen.value
-  void nextTick(() => requestAnimationFrame(fitViewer))
+  if (viewer.value?.type === 'mermaid') void nextTick(() => requestAnimationFrame(fitViewer))
 }
 function mermaidSource() {
   return viewer.value?.type === 'mermaid' ? String(viewer.value.region.metadata?.sourceCode ?? viewer.value.region.metadata?.code ?? viewer.value.region.textContent) : ''
@@ -6521,9 +6553,10 @@ function downloadBlob(blob: Blob, filename: string) {
   URL.revokeObjectURL(url)
 }
 function onViewerWheel(event: WheelEvent) {
-  if (!viewerCanPan.value) return
+  if (!viewerCanPan.value || event.deltaY === 0) return
   event.preventDefault()
-  setViewerZoom(viewerZoom.value * (event.deltaY < 0 ? 1.1 : .9))
+  const step = Math.max(.01, viewerZoom.value * .1)
+  setViewerZoom(viewerZoom.value + (event.deltaY < 0 ? step : -step), { x: event.clientX, y: event.clientY })
 }
 function onViewerPointerDown(event: PointerEvent) {
   if (!viewerCanPan.value || event.button !== 0) return
@@ -6533,10 +6566,12 @@ function onViewerPointerDown(event: PointerEvent) {
 }
 function onViewerPointerMove(event: PointerEvent) {
   if (!viewerDragging.value) return
-  viewerPan.value = {
-    x: viewerPan.value.x + event.clientX - viewerPointer.x,
-    y: viewerPan.value.y + event.clientY - viewerPointer.y,
-  }
+  const dx = event.clientX - viewerPointer.x
+  const dy = event.clientY - viewerPointer.y
+  if (viewer.value?.type === 'image' && viewerStage.value) {
+    viewerStage.value.scrollLeft -= dx
+    viewerStage.value.scrollTop -= dy
+  } else viewerPan.value = { x: viewerPan.value.x + dx, y: viewerPan.value.y + dy }
   viewerPointer = { x: event.clientX, y: event.clientY }
 }
 function onViewerPointerUp(event: PointerEvent) {
@@ -6546,80 +6581,76 @@ function onViewerPointerUp(event: PointerEvent) {
   if (stage.hasPointerCapture(event.pointerId)) stage.releasePointerCapture(event.pointerId)
 }
 function onViewerDoubleClick() { if (viewerCanPan.value) resetViewerView() }
-function exportViewer(format: 'svg' | 'png' = 'svg') {
-  if (!viewer.value) return
-  const svg = viewer.value.type === 'mermaid' ? document.querySelector<SVGSVGElement>('.viewer-stage svg') : null
-  const exportSvg = svg?.cloneNode(true) as SVGSVGElement | undefined
-  exportSvg?.querySelector('.mermaid-flow-dot')?.remove()
-  const source = exportSvg?.outerHTML ?? viewer.value.region.textContent
-  if (!source) { notify('当前内容暂时没有可导出的数据'); return }
-  if (format === 'png' && svg) {
-    const svgText = source.includes('xmlns=') ? source : source.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"')
-    const svgUrl = URL.createObjectURL(new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' }))
-    const image = new Image()
-    image.onload = () => {
-      const viewBox = svg.viewBox.baseVal
-      const width = Math.max(1, viewBox.width || Number.parseFloat(svg.getAttribute('width') ?? '') || svg.clientWidth)
-      const height = Math.max(1, viewBox.height || Number.parseFloat(svg.getAttribute('height') ?? '') || svg.clientHeight)
-      const scale = 2
-      const canvas = document.createElement('canvas')
-      canvas.width = Math.ceil(width * scale)
-      canvas.height = Math.ceil(height * scale)
-      const context = canvas.getContext('2d')
-      if (!context) { URL.revokeObjectURL(svgUrl); notify('PNG 导出失败'); return }
-      const shell = document.querySelector<HTMLElement>('.app-shell')
-      context.fillStyle = getComputedStyle(shell ?? document.documentElement).getPropertyValue('--surface').trim() || '#ffffff'
-      context.fillRect(0, 0, canvas.width, canvas.height)
-      context.drawImage(image, 0, 0, canvas.width, canvas.height)
-      canvas.toBlob((blob) => {
-        URL.revokeObjectURL(svgUrl)
-        if (!blob) { notify('PNG 导出失败'); return }
-        downloadBlob(blob, 'moyue-mermaid.png')
-        notify('PNG 已导出')
-      }, 'image/png')
-    }
-    image.onerror = () => { URL.revokeObjectURL(svgUrl); notify('PNG 导出失败') }
-    image.src = svgUrl
+async function exportViewer(format: 'svg' | 'png' = 'svg') {
+  const current = viewer.value
+  if (!current) return
+  if (current.type !== 'mermaid') {
+    downloadBlob(new Blob([current.region.textContent], { type: 'text/plain' }), `moyue-${current.region.type}.txt`)
+    notify('内容已导出')
     return
   }
-  const extension = viewer.value.type === 'mermaid' ? 'svg' : 'txt'
-  downloadBlob(new Blob([source], { type: extension === 'svg' ? 'image/svg+xml' : 'text/plain' }), `moyue-${viewer.value.region.type}.${extension}`)
-  notify('内容已导出')
+  const svg = viewerStage.value?.querySelector<SVGSVGElement>('.mermaid-svg svg')
+  if (!svg) { notify('请先打开图表预览并等待渲染完成'); return }
+  try {
+    if (format === 'png') {
+      const shell = document.querySelector<HTMLElement>('.app-shell')
+      const background = getComputedStyle(shell ?? document.documentElement).getPropertyValue('--surface').trim() || '#ffffff'
+      downloadBlob(await createDiagramPng(svg, background), 'moyue-mermaid.png')
+    } else {
+      const { markup } = serializeDiagramSvg(svg)
+      downloadBlob(new Blob([markup], { type: 'image/svg+xml' }), 'moyue-mermaid.svg')
+    }
+    notify(`${format.toUpperCase()} 已导出`)
+  } catch (error) {
+    notify(error instanceof Error ? error.message : '图表导出失败，请导出 SVG')
+  }
 }
 
 async function copyRegionAsImage(region: ReaderRegion) {
-  const root = document.querySelector<HTMLElement>(`[data-region-id="${region.id}"]`)
-  const target = root?.querySelector<HTMLElement>('svg, .math-block')
-  if (!target) { notify('当前内容还没有可复制的图像'); return }
+  const root = viewer.value?.type === 'mermaid' && viewer.value.region === region
+    ? viewerStage.value
+    : document.querySelector<HTMLElement>(`[data-region-id="${region.id}"]`)
+  const diagram = root?.querySelector<SVGSVGElement>('.mermaid-svg svg')
+  const math = root?.querySelector<HTMLElement>('.math-block')
+  if (!diagram && !math) { notify('当前内容还没有可复制的图像'); return }
+  try {
+    const blob = diagram ? await createDiagramPng(diagram, '#fff') : await copyableMathPng(math!)
+    if (isTauriRuntime()) {
+      await invoke('write_clipboard_snapshot', { kind: 'image', text: null, bytes: [...new Uint8Array(await blob.arrayBuffer())] })
+    } else {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+    }
+    notify('已复制为图片')
+  } catch (error) {
+    notify(error instanceof Error ? error.message : '复制图片失败，请检查剪贴板权限')
+  }
+}
+
+async function copyableMathPng(math: HTMLElement) {
+  const svg = math.querySelector('svg')
+  const target = svg ?? math
   const bounds = target.getBoundingClientRect()
   const width = Math.max(1, Math.ceil(bounds.width))
   const height = Math.max(1, Math.ceil(bounds.height))
-  const markup = target instanceof SVGElement
-    ? target.outerHTML.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"')
+  const markup = svg
+    ? new XMLSerializer().serializeToString(svg)
     : `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml" style="box-sizing:border-box;width:100%;height:100%;padding:12px;background:white;color:#17211f;font-size:18px">${target.innerHTML}</div></foreignObject></svg>`
-  const url = URL.createObjectURL(new Blob([markup], { type: 'image/svg+xml;charset=utf-8' }))
   const image = new Image()
-  image.onload = () => {
-    const canvas = document.createElement('canvas')
-    canvas.width = width * 2
-    canvas.height = height * 2
-    const context = canvas.getContext('2d')
-    if (!context) { URL.revokeObjectURL(url); notify('复制图片失败'); return }
-    context.scale(2, 2)
-    context.fillStyle = '#fff'
-    context.fillRect(0, 0, width, height)
-    context.drawImage(image, 0, 0, width, height)
-    canvas.toBlob(async (blob) => {
-      URL.revokeObjectURL(url)
-      if (!blob) { notify('复制图片失败'); return }
-      try {
-        await invoke('write_clipboard_snapshot', { kind: 'image', text: null, bytes: [...new Uint8Array(await blob.arrayBuffer())] })
-        notify('已复制为图片')
-      } catch { notify('复制图片失败，请检查剪贴板权限') }
-    }, 'image/png')
-  }
-  image.onerror = () => { URL.revokeObjectURL(url); notify('复制图片失败') }
-  image.src = url
+  image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(markup)}`
+  await image.decode()
+  const canvas = document.createElement('canvas')
+  canvas.width = width * 2
+  canvas.height = height * 2
+  const context = canvas.getContext('2d')
+  if (!context) throw new Error('复制图片失败')
+  context.scale(2, 2)
+  context.fillStyle = '#fff'
+  context.fillRect(0, 0, width, height)
+  context.drawImage(image, 0, 0, width, height)
+  return new Promise<Blob>((resolve, reject) => canvas.toBlob(
+    blob => blob ? resolve(blob) : reject(new Error('复制图片失败')),
+    'image/png',
+  ))
 }
 
 async function deleteViewerDiagram() {
@@ -8039,10 +8070,14 @@ async function requestFullscreen() {
           </div>
           <div class="viewer-actions">
             <Button v-if="viewer.type === 'mermaid' && viewerTab === 'preview'" class="viewer-fit-button" type="text" size="small" title="适应窗口" @click="fitViewer"><template #icon><AppIcon name="fit" :size="13" /></template>适应</Button>
+            <template v-if="viewer.type === 'image' && viewerImageNaturalSize.width">
+              <Button class="viewer-fit-button" type="text" size="small" @click="fitViewerImage('width')">适应宽度</Button>
+              <Button class="viewer-fit-button" type="text" size="small" @click="fitViewerImage('whole')">看全图</Button>
+            </template>
             <div v-if="viewerCanZoom" class="viewer-zoom-group">
               <IconButton icon="zoom-out" size="sm" variant="surface" label="缩小" @click="setViewerZoom(viewerZoom - .1)" />
-              <Slider v-if="viewerTab === 'preview'" class="viewer-zoom-slider" :value="viewerZoom" :min=".1" :max="3" :step=".05" :tip-formatter="(value = 1) => `${Math.round(value * 100)}%`" :aria-label="viewer.type === 'image' ? '图片缩放' : '图表缩放'" @update:value="setViewerZoom(Number($event))" />
-              <Button class="viewer-zoom-value" type="text" size="small" title="还原到 100%" @click="resetViewerView">{{ Math.round(viewerZoom * 100) }}%</Button>
+              <Slider v-if="viewerTab === 'preview'" class="viewer-zoom-slider" :value="viewerZoom" :min="viewerMinZoom" :max="3" :step="viewer.type === 'image' ? .01 : .05" :tip-formatter="(value = 1) => `${Math.round(value * 100)}%`" :aria-label="viewer.type === 'image' ? '图片缩放' : '图表缩放'" @update:value="setViewerZoom(Number($event))" />
+              <Button class="viewer-zoom-value" type="text" size="small" title="还原到 100%" @click="resetViewerView()">{{ Math.round(viewerZoom * 100) }}%</Button>
               <IconButton icon="zoom-in" size="sm" variant="surface" label="放大" @click="setViewerZoom(viewerZoom + .1)" />
             </div>
             <span class="viewer-action-divider" />
@@ -8056,7 +8091,7 @@ async function requestFullscreen() {
           <Button type="text" size="small" :class="{ active: viewerTab === 'data' }" @click="viewerTab = 'data'">结构</Button>
           <Button v-if="viewerTab === 'preview' && viewerHasFlowchart" type="text" size="small" @click="viewerFlowPlaying = !viewerFlowPlaying">{{ viewerFlowPlaying ? '停止数据流' : '播放数据流' }}</Button>
         </nav>
-        <div ref="viewerStage" class="viewer-stage" :class="{ 'is-pan-enabled': viewerCanPan, 'is-dragging': viewerDragging }" :style="viewerStageStyle" @wheel="onViewerWheel" @pointerdown="onViewerPointerDown" @pointermove="onViewerPointerMove" @pointerup="onViewerPointerUp" @pointercancel="onViewerPointerUp" @dblclick="onViewerDoubleClick">
+        <div ref="viewerStage" class="viewer-stage" :class="{ 'is-image-viewer': viewer.type === 'image', 'is-pan-enabled': viewerCanPan, 'is-dragging': viewerDragging }" :style="viewerStageStyle" @wheel="onViewerWheel" @pointerdown="onViewerPointerDown" @pointermove="onViewerPointerMove" @pointerup="onViewerPointerUp" @pointercancel="onViewerPointerUp" @dblclick="onViewerDoubleClick">
           <TreeDiagram v-if="viewer.type === 'tree' && activeViewerTree" :node="activeViewerTree" root directory :copy-text="viewer.region.textContent" @open-link="openExternalLink" />
           <MermaidBlock v-else-if="viewer.type === 'mermaid' && viewerTab === 'preview'" :code="String(viewer.region.metadata?.code ?? viewer.region.textContent)" :native-labels="Boolean(viewer.region.metadata?.autoDiagram)" :play-flow="viewerHasFlowchart && viewerFlowPlaying" large @rendered="fitViewer" />
           <div v-else-if="viewer.type === 'mermaid' && viewerTab === 'source'" class="viewer-source-panel">
@@ -8069,7 +8104,7 @@ async function requestFullscreen() {
           </div>
           <div v-else-if="viewer.type === 'image'" class="image-viewer">
             <p v-if="viewerImageFailed || !viewer.region.metadata?.url" role="status">图片加载失败。请检查图片路径或重新复制图片。</p>
-            <img v-else :src="String(viewer.region.metadata?.url)" :alt="viewer.region.textContent" :style="viewerImageStyle" draggable="false" decoding="async" :referrerpolicy="advancedSettings.remoteImagePrivacy || isQuarkImageUrl(String(viewer.region.metadata?.url)) ? 'no-referrer' : undefined" @load="fitViewer" @error="viewerImageFailed = true" />
+            <img v-else :src="String(viewer.region.metadata?.url)" :alt="viewer.region.textContent" :style="viewerImageStyle" draggable="false" decoding="async" :referrerpolicy="advancedSettings.remoteImagePrivacy || isQuarkImageUrl(String(viewer.region.metadata?.url)) ? 'no-referrer' : undefined" @load="onViewerImageLoad" @error="viewerImageFailed = true" />
           </div>
           <ViewerCode v-else-if="viewer.type === 'code'" :region="viewer.region" :theme-mode="store.activeTheme?.manifest.mode" @copied="notify('代码已复制')" />
           <div v-else class="code-viewer table-viewer" v-html="viewer.region.html" />

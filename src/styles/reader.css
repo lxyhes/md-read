@@ -1624,12 +1624,16 @@ button:focus-visible,
   margin: 0 auto;
 }
 
-/* Independent image viewing uses the same predictable zoom and pan model as Mermaid. */
+.viewer-stage.is-image-viewer {
+  display: block;
+  overflow-anchor: none;
+}
 .viewer-stage .image-viewer {
   width: max-content;
   min-width: 100%;
   min-height: 100%;
   overflow: visible;
+  align-items: safe center;
 }
 .viewer-stage .image-viewer img {
   width: auto;
@@ -1639,7 +1643,7 @@ button:focus-visible,
   border: 1px solid var(--border);
   border-radius: 12px;
   box-shadow: 0 18px 46px color-mix(in srgb, var(--app-bg) 22%, transparent);
-  transform-origin: center;
+  transition-property: none;
 }
 .viewer-stage .table-viewer {
   width: min(920px, 100%);

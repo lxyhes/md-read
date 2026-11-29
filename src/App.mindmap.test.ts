@@ -54,10 +54,44 @@ it.each([
     previewButton.querySelector('img')!.click()
     await nextTick()
 
-    const image = document.querySelector('.viewer-overlay .image-viewer img')
+    const image = document.querySelector<HTMLImageElement>('.viewer-overlay .image-viewer img')!
     expect(image?.getAttribute('src')).toBe(url)
     expect(image?.getAttribute('alt')).toBe('Preview')
     expect(document.querySelector('.tree-summary-popover')).toBeNull()
+
+    const stage = document.querySelector<HTMLElement>('.viewer-overlay .viewer-stage')!
+    Object.defineProperties(stage, { clientWidth: { value: 800 }, clientHeight: { value: 600 } })
+    stage.style.padding = '20px'
+    Object.defineProperties(image, { naturalWidth: { value: 1200 }, naturalHeight: { value: 12000 } })
+    image.dispatchEvent(new Event('load'))
+    await nextTick()
+    const zoom = document.querySelector('.viewer-zoom-value')!
+    expect(zoom.textContent).toBe('63%')
+
+    const fit = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('.viewer-fit-button')]
+      .find(button => button.textContent?.trim() === label)!.click()
+    fit('看全图')
+    await nextTick()
+    expect(zoom.textContent).toBe('4%')
+    stage.dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }))
+    await nextTick()
+    expect(zoom.textContent).toBe('5%')
+    fit('适应宽度')
+    await nextTick()
+    expect(zoom.textContent).toBe('63%')
+
+    stage.scrollTop = 300
+    vi.spyOn(image, 'getBoundingClientRect').mockImplementation(() => new DOMRect(
+      20, 20 - stage.scrollTop, Number.parseFloat(image.style.width), Number.parseFloat(image.style.height),
+    ))
+    const imagePoint = () => (200 - image.getBoundingClientRect().top) / image.getBoundingClientRect().height
+    const beforeZoom = imagePoint()
+    const wheel = new MouseEvent('wheel', { clientX: 150, clientY: 200 })
+    Object.defineProperty(wheel, 'deltaY', { value: -1 })
+    stage.dispatchEvent(wheel)
+    await vi.waitFor(() => expect(imagePoint()).toBeCloseTo(beforeZoom, 5))
+    expect(zoom.textContent).toBe('69%')
+
     document.querySelector<HTMLButtonElement>('.viewer-overlay button[aria-label="关闭查看器"]')!.click()
     await nextTick()
     expect(document.querySelector('.viewer-overlay')).toBeNull()

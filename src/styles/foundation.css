@@ -958,14 +958,11 @@ html, body, #app { background: var(--app-bg, #070d22); }
 }
 .viewer-stage.is-pan-enabled .image-viewer img {
   cursor: grab;
-  transform: translate3d(var(--viewer-pan-x, 0px), var(--viewer-pan-y, 0px), 0);
-  transition: transform .12s ease-out;
 }
 .viewer-stage.is-pan-enabled.is-dragging .image-viewer img {
   cursor: var(--viewer-grabbing-cursor), grabbing;
 }
-.viewer-stage.is-pan-enabled.is-dragging .mermaid-block,
-.viewer-stage.is-pan-enabled.is-dragging .image-viewer img {
+.viewer-stage.is-pan-enabled.is-dragging .mermaid-block {
   transition: none;
 }
 

@@ -107,15 +107,15 @@ export function renderSimpleFlowchart(source: string): string | null {
     const labelX = (from.x + to.x) / 2
     const labelCenterY = from.x === to.x ? (from.y + to.y) / 2 : (from.y + to.y) / 2 - 10
     const labelWidth = edge.label ? edgeLabelWidth(edge.label) : 0
-    const label = edge.label ? `<g class="edge-label"><rect x="${labelX - labelWidth / 2}" y="${labelCenterY - 9}" width="${labelWidth}" height="18" rx="4" class="edge-label-bg" /><text x="${labelX}" y="${labelCenterY + 4}" text-anchor="middle">${escapeXml(edge.label)}</text></g>` : ''
-    return `<path d="M ${from.x} ${from.y} L ${to.x} ${to.y}" class="edge" marker-end="url(#arrow)" />${label}`
+    const label = edge.label ? `<g class="edge-label" fill="#465650" font-size="12"><rect x="${labelX - labelWidth / 2}" y="${labelCenterY - 9}" width="${labelWidth}" height="18" rx="4" class="edge-label-bg" fill="#fff" stroke="#aab5b0" /><text x="${labelX}" y="${labelCenterY + 4}" text-anchor="middle">${escapeXml(edge.label)}</text></g>` : ''
+    return `<path d="M ${from.x} ${from.y} L ${to.x} ${to.y}" class="edge" fill="none" stroke="#385a51" stroke-width="1.5" marker-end="url(#arrow)" />${label}`
   }).join('')
   const nodeSvg = nodes.map((node) => {
     const position = positions.get(node.id)
     if (!position) return ''
     const lines = textLines(node.label)
     const text = lines.map((line, index) => `<tspan x="${position.x}" dy="${index ? 18 : 0}">${escapeXml(line)}</tspan>`).join('')
-    return `<g class="node"><rect x="${position.x - 72}" y="${position.y - 28}" width="144" height="56" rx="10" /><text x="${position.x}" y="${position.y - (lines.length - 1) * 9}" text-anchor="middle">${text}</text></g>`
+    return `<g class="node"><rect x="${position.x - 72}" y="${position.y - 28}" width="144" height="56" rx="10" fill="#fff" stroke="#385a51" /><text x="${position.x}" y="${position.y - (lines.length - 1) * 9}" fill="#17211f" font-size="14" text-anchor="middle">${text}</text></g>`
   }).join('')
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="流程图"><defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M 0 0 L 8 4 L 0 8 z" /></marker></defs><g class="edges">${edgeSvg}</g><g class="nodes">${nodeSvg}</g></svg>`
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" font-family="sans-serif" role="img" aria-label="流程图"><defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M 0 0 L 8 4 L 0 8 z" fill="#385a51" /></marker></defs><g class="edges">${edgeSvg}</g><g class="nodes">${nodeSvg}</g></svg>`
 }
