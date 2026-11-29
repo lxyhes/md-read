@@ -1373,15 +1373,14 @@ a:active > .app-icon-vector { transform: scale(.92); }
 
 /* Timestamped course notes use the compact hierarchy shown in the source composer. */
 .app-shell:not(.is-focus) .reader-content.is-course-outline .reader-title { max-width: none; overflow: hidden; font-size: 24px; line-height: 1.25; text-overflow: ellipsis; white-space: nowrap; }
-.app-shell:not(.is-focus) .reader-content.is-course-outline .regions-stack { gap: 2px; }
-.app-shell:not(.is-focus) .reader-content.is-course-outline .region-block,
-.app-shell:not(.is-focus) .reader-content.is-course-outline .region-block.region-heading { padding-top: 3px; padding-bottom: 3px; }
+.app-shell:not(.is-focus) .reader-content.is-course-outline .virtual-regions { gap: 4px; }
+.app-shell:not(.is-focus) .reader-content.is-course-outline .region-block { padding-block: 3px; }
+.app-shell:not(.is-focus) .reader-content.is-course-outline .region-block:is(.region-paragraph, .region-heading) {
+  min-height: 0;
+  padding-block: 3px !important;
+}
 .app-shell :is(.reader-content, .editor-surface).is-course-outline { --document-font: var(--reader-font); --document-weight: 400; --document-leading: 1.48; }
 .app-shell:not(.is-focus) .reader-content.is-course-outline .region-content { font: var(--document-weight) var(--reader-size)/var(--document-leading) var(--document-font); }
-.app-shell:not(.is-focus) .reader-content.is-course-outline .region-content h3 { margin: 4px 0; }
-.app-shell:not(.is-focus) .reader-content.is-course-outline .region-content h3,
-.app-shell .editor-surface.is-course-outline .editor-preview h3,
-.app-shell .editor-surface.is-course-outline .markdown-editor.is-live .cm-line.live-h3 { font: 700 17px/1.35 var(--reader-font); letter-spacing: 0; }
 .app-shell:not(.is-focus) .reader-content.is-course-outline .region-content h3::before { width: 5px; margin-right: 7px; }
 .app-shell:not(.is-focus) .reader-content.is-course-outline .region-content p { margin-bottom: 3px; line-height: var(--document-leading); }
 .app-shell:not(.is-focus) .reader-content.is-course-outline .region-content ul,
@@ -1416,10 +1415,7 @@ a:active > .app-icon-vector { transform: scale(.92); }
   .editor-workspace.editor-mode-rich .markdown-editor.is-live .cm-content { padding-inline: 16px; }
 }
 
-/* Course outlines: let the hierarchy read as sections, without turning every point into a card. */
-.app-shell:not(.is-focus) .reader-content.is-course-outline .regions-stack {
-  gap: 0;
-}
+/* Course outlines keep timestamps and their notes close together. */
 .app-shell:not(.is-focus) .reader-content.is-course-outline .region-block {
   margin-left: 0;
   border-left-color: transparent;
@@ -1428,23 +1424,14 @@ a:active > .app-icon-vector { transform: scale(.92); }
   padding-left: 20px;
 }
 .app-shell:not(.is-focus) .reader-content.is-course-outline .region-block.region-heading {
-  margin-top: 18px;
-  padding-top: 8px;
-  padding-bottom: 8px;
-  border-left: 2px solid color-mix(in srgb, var(--accent) 72%, var(--border));
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--accent) 2%, transparent);
+  margin-top: 6px;
 }
 .app-shell:not(.is-focus) .reader-content.is-course-outline .region-block.region-heading:first-child {
   margin-top: 0;
 }
 .app-shell:not(.is-focus) .reader-content.is-course-outline .region-block.region-heading + .region-block.region-list {
-  margin-left: 16px;
-  padding-top: 7px;
-  padding-bottom: 14px;
-  padding-left: 18px;
-  border-radius: 0 0 8px 8px;
-  background: transparent;
+  padding-top: 3px;
+  padding-bottom: 5px;
 }
 .app-shell:not(.is-focus) .reader-content.is-course-outline .region-content > ul > li > p > strong:first-child,
 .app-shell:not(.is-focus) .reader-content.is-course-outline .region-content > ol > li > p > strong:first-child {
@@ -1463,7 +1450,6 @@ a:active > .app-icon-vector { transform: scale(.92); }
     padding-right: 16px;
     padding-left: 12px;
   }
-  .app-shell:not(.is-focus) .reader-content.is-course-outline .region-block.region-heading + .region-block.region-list,
   .app-shell.is-region-focus .reader-content.is-course-outline .region-block.region-heading + .region-block.region-list {
     margin-left: 12px;
     padding-left: 15px;
@@ -3116,11 +3102,9 @@ html:has(.reader-page), body:has(.reader-page), #app:has(.reader-page) { min-wid
 .app-shell .reader-content .region-block.region-paragraph .region-content p {
   text-align: start !important;
 }
-.app-shell .reader-content .region-block.region-heading .region-content :is(h1, h2, h3, h4) {
+.app-shell .reader-content .region-block.region-heading .region-content :is(h1, h2, h3, h4, h5, h6) {
   margin: 0 !important;
   text-align: start !important;
-}
-.app-shell .reader-content .region-block.region-heading .region-content :is(h1, h2, h3, h4, h5, h6) {
   letter-spacing: .02em;
 }
 .app-shell .reader-content .region-block.long-heading .region-content h1 {

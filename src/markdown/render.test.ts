@@ -8,6 +8,20 @@ import TreeDiagram from '../components/TreeDiagram.vue'
 import { markdownToTree } from '../asciiDiagram'
 import { resolveMarkdownAssetUrl } from '../fileService'
 
+it.each(['![](./capture.png)', '[![][capture]](https://example.com/)'])('preserves an image-only list item without alt text (%s)', (image) => {
+  const source = `## 短视频 00:53\n\n### 转战 AI 10:10\n\n- ${image}\n- 转型背景\n-\n\n[capture]: ./capture.png`
+  const resolveUrl = (url: string) => url === './capture.png' ? 'blob:course-capture' : url
+  const reader = parseMarkdown('course.md', source, resolveUrl)
+  for (const html of [reader.regions.find(region => region.type === 'list')?.html ?? '', renderMarkdownFragment(source, resolveUrl)]) {
+    const host = document.createElement('div')
+    host.innerHTML = html
+    const items = host.querySelectorAll('ul > li')
+    expect(items).toHaveLength(2)
+    expect(items[0].querySelector('img')?.getAttribute('src')).toBe('blob:course-capture')
+    expect(items[1].textContent).toBe('转型背景')
+  }
+})
+
 it.each([true, false])('keeps mind map table rows and links with outer pipes set to %s', (outerPipes) => {
   const rows = [
     '项目 | 核实结果',
