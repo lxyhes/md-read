@@ -75,6 +75,7 @@ import { normalizeLatexDelimiters } from './markdown/fragment'
 import { readEditorDraft, saveEditorDraft, removeEditorDraft, migrateEditorDrafts, hasSaveConflict, editorAssetMap } from './editorDrafts'
 import { startupStylesReady } from './startup'
 import { activeAppDialog, confirmAppAction, promptAppText } from './appDialog'
+import { submitDialogOnEnter, submitOnEnter } from './submitOnEnter'
 import { useKnowledgeIndex } from './useKnowledgeIndex'
 import { useKnowledgeVoice } from './useKnowledgeVoice'
 import { KNOWLEDGE_EMBEDDING_MODEL } from './knowledgeHybridSearch'
@@ -509,6 +510,7 @@ const editorContextMenu = ref<{ x: number; y: number; image?: EditorImageTarget;
 const editorContextMenuElement = ref<HTMLElement | null>(null)
 const imageManagerOpen = ref(false)
 const tableBuilderOpen = ref(false)
+const tableBuilderRowsField = ref<HTMLLabelElement | null>(null)
 const tableBuilder = ref({ rows: 3, columns: 3, alignment: 'left' as 'left' | 'center' | 'right' })
 const tableEditor = ref<{ region: ReaderRegion; rows: string[][]; alignments: TableAlignment[]; selectedColumns: number[]; row: number; column: number; documentId: string; baseSource: string; initialState: string; draft: boolean } | null>(null)
 const tableEditorDialog = ref<HTMLDialogElement | null>(null)
@@ -2632,6 +2634,7 @@ async function organizeEditorMedia() {
 
 function insertEditorTable() {
   tableBuilderOpen.value = true
+  void nextTick(() => tableBuilderRowsField.value?.querySelector('input')?.focus())
 }
 
 function confirmInsertEditorTable() {
@@ -5486,6 +5489,7 @@ watch(() => [store.activeHeadingId, leftPanelTab.value, store.mode], () => {
 
 function onKeydown(event: KeyboardEvent) {
   if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return
+  if (activeAppDialog.value) return
   if (fileProperties.value || deleteConfirmation.value || wordCountOpen.value) {
     // The modal takes focus after its entrance animation.
     if (event.key === 'Escape') {
@@ -7364,7 +7368,7 @@ async function requestFullscreen() {
               <span class="section-kicker">正在编辑</span>
               <Button type="text" status="danger" @click="deletePersonalNote"><template #icon><AppIcon name="trash" :size="13" /></template>删除</Button>
             </div>
-            <Input v-model="noteDraftTitle" class="note-title-input" placeholder="笔记标题" :input-attrs="{ 'aria-label': '笔记标题' }" />
+            <Input v-model="noteDraftTitle" class="note-title-input" placeholder="笔记标题" :input-attrs="{ 'aria-label': '笔记标题' }" @keydown.enter="submitOnEnter($event, savePersonalNote)" />
             <Textarea v-model="noteDraftBody" class="note-body-input" :auto-size="{ minRows: 12 }" placeholder="写下你的想法…" :textarea-attrs="{ 'aria-label': '笔记内容' }" />
             <div class="note-editor-footer"><span>只保存在本机</span><Button class="primary-button" type="primary" @click="savePersonalNote"><template #icon><AppIcon name="check" :size="14" /></template>保存笔记</Button></div>
           </section>
@@ -7441,7 +7445,7 @@ async function requestFullscreen() {
             <button v-if="canDeleteSystemEntry(fileContextMenu.file)" type="button" role="menuitem" class="file-context-danger" @click="requestSystemDelete"><AppIcon name="trash" :size="13" />从系统删除…</button>
           </div>
         </Teleport>
-        <Modal :open="!!fileProperties" title="文件属性" wrap-class-name="reader-detail-modal app-dialog-wrap" :width="500" :after-close="restoreReaderModalFocus" @cancel="fileProperties = null">
+        <Modal :open="!!fileProperties" title="文件属性" wrap-class-name="reader-detail-modal app-dialog-wrap" :width="500" :after-close="restoreReaderModalFocus" :wrap-props="{ onKeydownCapture: (event: KeyboardEvent) => fileProperties && submitDialogOnEnter(event, () => fileProperties = null) }" @cancel="fileProperties = null">
           <template v-if="fileProperties">
             <p class="reader-detail-name">{{ fileProperties.name }}</p>
             <dl class="file-properties-list">
@@ -7456,7 +7460,7 @@ async function requestFullscreen() {
             <Button type="primary" @click="copyFilePropertiesPath"><template #icon><AppIcon name="copy" :size="13" /></template>复制文件路径</Button>
           </template>
         </Modal>
-        <Modal :open="!!deleteConfirmation" :title="deleteConfirmation?.system ? '从系统永久删除？' : '从阅读空间移除？'" wrap-class-name="reader-detail-modal app-dialog-wrap" :width="500" :after-close="restoreReaderModalFocus" @cancel="deleteConfirmation = null">
+        <Modal :open="!!deleteConfirmation" :title="deleteConfirmation?.system ? '从系统永久删除？' : '从阅读空间移除？'" wrap-class-name="reader-detail-modal app-dialog-wrap" :width="500" :after-close="restoreReaderModalFocus" :wrap-props="{ onKeydownCapture: (event: KeyboardEvent) => deleteConfirmation && !deleteConfirmation.system && submitDialogOnEnter(event, confirmDeleteFile) }" @cancel="deleteConfirmation = null">
           <template v-if="deleteConfirmation?.system">
             <p class="reader-remove-description">将永久删除“{{ deleteConfirmation.files[0].name }}”{{ deleteConfirmation.files[0].isDirectory ? '及其中的所有文件、子文件夹和图片' : '' }}。</p>
             <p class="reader-remove-description">{{ deleteConfirmation.files[0].path }}</p>
@@ -7880,7 +7884,7 @@ async function requestFullscreen() {
           <button type="button" @click="copySelection">复制纯文本</button>
           <IconButton icon="close" size="sm" label="关闭选区工具栏" @keydown.enter.stop @click="dismissSelectionToolbar" />
         </div>
-        <Modal :open="wordCountOpen && !!store.currentDocument" title="字数统计" wrap-class-name="reader-detail-modal app-dialog-wrap" :width="500" :after-close="restoreReaderModalFocus" @cancel="wordCountOpen = false">
+        <Modal :open="wordCountOpen && !!store.currentDocument" title="字数统计" wrap-class-name="reader-detail-modal app-dialog-wrap" :width="500" :after-close="restoreReaderModalFocus" :wrap-props="{ onKeydownCapture: (event: KeyboardEvent) => wordCountOpen && submitDialogOnEnter(event, () => wordCountOpen = false) }" @cancel="wordCountOpen = false">
           <template v-if="store.currentDocument">
             <p class="reader-detail-name">{{ displayTitle(store.currentDocument.title) }}</p>
             <dl class="file-properties-list">
@@ -7911,7 +7915,7 @@ async function requestFullscreen() {
             <Button type="secondary" @click="notify('同步与备份暂不启用')">同步与备份</Button>
           </div>
           <div class="settings-grid">
-        <div v-show="settingsTab === 'reading'" class="settings-card ai-settings-card"><span class="section-kicker">AI 能力</span><h2>连接 AI 服务</h2><p class="muted-copy">支持本地 Ollama，也支持 OpenAI-compatible 接口。API Key 只保留在当前会话，不写入本地配置。</p><div class="setting-input"><span>服务类型</span><Select v-model:value="aiSettings.provider" label="服务类型"><Option value="ollama">Ollama（本地）</Option><Option value="openai-compatible">OpenAI-compatible</Option></Select></div><label class="setting-input">服务地址<Input v-model="aiSettings.baseUrl" spellcheck="false" placeholder="http://127.0.0.1:11434" /></label><div v-if="aiSettings.provider === 'ollama'" class="setting-input"><span>模型名称</span><div class="ai-model-picker"><Select v-model:value="aiSettings.model" :options="ollamaModels.map(model => ({ value: model, label: model }))" show-search option-filter-prop="label" :loading="aiModelsBusy" popup-class-name="ai-model-dropdown" label="Ollama 模型" @dropdown-visible-change="$event && loadOllamaModels(false)" /><Button class="ghost-button" type="secondary" :disabled="aiModelsBusy" @click="loadOllamaModels()">{{ aiModelsBusy ? '读取中…' : '读取模型' }}</Button></div></div><label v-else class="setting-input">模型名称<Input v-model="aiSettings.model" spellcheck="false" placeholder="模型名称" /></label><label v-if="aiSettings.provider === 'openai-compatible'" class="setting-input">API Key（可选）<InputPassword v-model:value="aiSettings.apiKey" autocomplete="off" placeholder="仅当前会话使用" /></label><Checkbox class="setting-check" v-model:checked="aiSettings.enabled">在知识库问答中启用 AI 生成</Checkbox>
+        <div v-show="settingsTab === 'reading'" class="settings-card ai-settings-card"><span class="section-kicker">AI 能力</span><h2>连接 AI 服务</h2><p class="muted-copy">支持本地 Ollama，也支持 OpenAI-compatible 接口。API Key 只保留在当前会话，不写入本地配置。</p><div class="setting-input"><span>服务类型</span><Select v-model:value="aiSettings.provider" label="服务类型"><Option value="ollama">Ollama（本地）</Option><Option value="openai-compatible">OpenAI-compatible</Option></Select></div><label class="setting-input">服务地址<Input v-model="aiSettings.baseUrl" spellcheck="false" @keydown.enter="submitOnEnter($event, saveAiSettings)" placeholder="http://127.0.0.1:11434" /></label><div v-if="aiSettings.provider === 'ollama'" class="setting-input"><span>模型名称</span><div class="ai-model-picker"><Select v-model:value="aiSettings.model" :options="ollamaModels.map(model => ({ value: model, label: model }))" show-search option-filter-prop="label" :loading="aiModelsBusy" popup-class-name="ai-model-dropdown" label="Ollama 模型" @dropdown-visible-change="$event && loadOllamaModels(false)" /><Button class="ghost-button" type="secondary" :disabled="aiModelsBusy" @click="loadOllamaModels()">{{ aiModelsBusy ? '读取中…' : '读取模型' }}</Button></div></div><label v-else class="setting-input">模型名称<Input v-model="aiSettings.model" spellcheck="false" @keydown.enter="submitOnEnter($event, saveAiSettings)" placeholder="模型名称" /></label><label v-if="aiSettings.provider === 'openai-compatible'" class="setting-input">API Key（可选）<InputPassword v-model:value="aiSettings.apiKey" autocomplete="off" @keydown.enter="submitOnEnter($event, saveAiSettings)" placeholder="仅当前会话使用" /></label><Checkbox class="setting-check" v-model:checked="aiSettings.enabled">在知识库问答中启用 AI 生成</Checkbox>
           <div v-if="isTauriRuntime()" class="knowledge-model-settings">
             <Checkbox class="setting-check" v-model:checked="aiSettings.semanticSearch">本地语义检索</Checkbox>
             <p class="muted-copy">索引使用本机 Ollama（127.0.0.1:11434）。生成答案仍使用上方配置的 AI 服务。</p>
@@ -7942,7 +7946,7 @@ async function requestFullscreen() {
           <span class="section-kicker">辅助功能</span>
           <h2>翻译与解释</h2>
           <p class="muted-copy">服务标识保存在本机。划词翻译和解释使用下方配置的 AI 服务。</p>
-          <label class="setting-input">服务标识<Input v-model="customProvider" :disabled="translationProviderBusy" placeholder="例如：local-llm / my-translator" /></label>
+          <label class="setting-input">服务标识<Input v-model="customProvider" :disabled="translationProviderBusy" placeholder="例如：local-llm / my-translator" @keydown.enter="submitOnEnter($event, saveTranslationProvider)" /></label>
           <Button class="primary-button" type="primary" :disabled="translationProviderBusy" @click="saveTranslationProvider">
             <template #icon><AppIcon name="check" :size="14" /></template>保存配置
           </Button>
@@ -8046,7 +8050,7 @@ async function requestFullscreen() {
       </div>
     </div>
 
-    <div v-if="tableBuilderOpen" class="overlay editor-dialog-overlay" @click.self="tableBuilderOpen = false"><div class="editor-dialog" role="dialog" aria-modal="true" aria-label="插入表格"><span class="section-kicker">表格工具</span><h2>插入可编辑表格</h2><div class="setting-form-grid"><label class="setting-input">行数<InputNumber v-model:value="tableBuilder.rows" :min="2" :max="20" /></label><label class="setting-input">列数<InputNumber v-model:value="tableBuilder.columns" :min="1" :max="12" /></label><div class="setting-input"><span>对齐</span><Select v-model:value="tableBuilder.alignment" label="对齐"><Option value="left">左对齐</Option><Option value="center">居中</Option><Option value="right">右对齐</Option></Select></div></div><div class="note-actions"><Button class="ghost-button" type="secondary" @click="tableBuilderOpen = false">取消</Button><Button class="primary-button" type="primary" @click="confirmInsertEditorTable">插入表格</Button></div></div></div>
+    <div v-if="tableBuilderOpen" class="overlay editor-dialog-overlay" @click.self="tableBuilderOpen = false"><div class="editor-dialog" role="dialog" aria-modal="true" aria-label="插入表格"><span class="section-kicker">表格工具</span><h2>插入可编辑表格</h2><div class="setting-form-grid"><label ref="tableBuilderRowsField" class="setting-input">行数<InputNumber v-model:value="tableBuilder.rows" :min="2" :max="20" @press-enter="submitOnEnter($event, confirmInsertEditorTable)" /></label><label class="setting-input">列数<InputNumber v-model:value="tableBuilder.columns" :min="1" :max="12" @press-enter="submitOnEnter($event, confirmInsertEditorTable)" /></label><div class="setting-input"><span>对齐</span><Select v-model:value="tableBuilder.alignment" label="对齐"><Option value="left">左对齐</Option><Option value="center">居中</Option><Option value="right">右对齐</Option></Select></div></div><div class="note-actions"><Button class="ghost-button" type="secondary" @click="tableBuilderOpen = false">取消</Button><Button class="primary-button" type="primary" @click="confirmInsertEditorTable">插入表格</Button></div></div></div>
       <dialog v-if="tableEditor" ref="tableEditorDialog" class="editor-dialog table-editor-dialog" aria-label="编辑表格" @cancel.prevent="closeTableEditor" @keydown="onTableEditorDialogKeydown">
         <fieldset class="table-editor-fields" :disabled="tableEditorSaving">
         <div class="extensions-head"><div><h2>编辑表格</h2><small>{{ tableEditor.draft ? '应用到草稿，可撤销；不会自动写入文件' : '保存后更新当前文档' }}</small></div><div><button class="ghost-button" type="button" :disabled="tableEditor.rows.length >= 500" @click="addTableEditorRow">增加行</button><button class="ghost-button" type="button" :disabled="tableEditor.alignments.length >= 12" @click="addTableEditorColumn">增加列</button></div></div>

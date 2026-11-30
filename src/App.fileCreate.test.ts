@@ -71,8 +71,11 @@ it('selects the new Markdown in a collapsed folder and opens a writable editor',
     input.value = 'draft.md'
     input.dispatchEvent(new Event('input', { bubbles: true }))
     await nextTick()
-    const confirm = [...dialog.querySelectorAll('button')].find(button => button.textContent?.trim() === '新建')!
-    confirm.click()
+    expect(document.activeElement).toBe(input)
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, isComposing: true }))
+    await nextTick()
+    expect(createMarkdownFile).not.toHaveBeenCalled()
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
 
     await vi.waitFor(() => {
       expect(createMarkdownFile).toHaveBeenCalledExactlyOnceWith(newPath, newSource)

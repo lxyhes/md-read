@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createPinia } from 'pinia'
-import { createApp } from 'vue'
+import { createApp, nextTick } from 'vue'
 import App from './App.vue'
+import { activeAppDialog, confirmAppAction, resolveAppDialog } from './appDialog'
 import { deleteSystemEntry, listFileSystemEntries } from './fileService'
 import { useReaderStore } from './stores/reader'
 
@@ -48,7 +49,12 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.mocked(deleteSystemEntry).mockClear()
   localStorage.clear()
+  resolveAppDialog(false)
 })
+
+function pressEnter(target: Element, options?: KeyboardEventInit) {
+  target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...options }))
+}
 
 function findButton(selector: string, label: string) {
   return vi.waitFor(() => {
@@ -77,7 +83,12 @@ it.each([
   const confirmation = await findButton(`${fallbackDialog} button`, confirm)
   expect(store.documents.some(document => document.path === path)).toBe(true)
   expect(deleteSystemEntry).not.toHaveBeenCalled()
-  confirmation.click()
+  pressEnter(confirmation.closest('[role="dialog"]')!)
+  if (system) {
+    await nextTick()
+    expect(deleteSystemEntry).not.toHaveBeenCalled()
+    confirmation.click()
+  }
 
   await vi.waitFor(() => expect(store.documents.some(document => document.path === path)).toBe(false))
   if (system) expect(deleteSystemEntry).toHaveBeenCalledExactlyOnceWith(path, false, false, expect.any(Array))
@@ -87,7 +98,10 @@ it.each([
 it('opens file properties using the WebView dialog fallback', async () => {
   await chooseFileMenuAction('属性')
   const close = await findButton(`${fallbackDialog} button`, '关闭')
-  expect(close.closest('[role="dialog"]')?.textContent).toContain(path)
+  const dialog = close.closest('[role="dialog"]')!
+  expect(dialog.textContent).toContain(path)
+  pressEnter(dialog)
+  await vi.waitFor(() => expect(dialog.textContent).not.toContain(path))
 })
 
 it('opens word count using the WebView dialog fallback', async () => {
@@ -96,5 +110,33 @@ it('opens word count using the WebView dialog fallback', async () => {
   const action = await findButton('button', '字数统计')
   action.click()
   const done = await findButton(`${fallbackDialog} button`, '完成')
-  expect(done.closest('[role="dialog"]')?.textContent).toContain('正文字符')
+  const dialog = done.closest('[role="dialog"]')!
+  expect(dialog.textContent).toContain('正文字符')
+  pressEnter(dialog)
+  await vi.waitFor(() => expect((dialog as HTMLElement).style.display).toBe('none'))
+})
+
+it('accepts Enter as the default for a regular confirmation and preserves focused button behavior', async () => {
+  const result = confirmAppAction({ title: '创建空 Markdown 文件？', confirmLabel: '创建' })
+  const cancel = await findButton('.app-dialog-wrap button', '取消')
+  const dialog = cancel.closest('[role="dialog"]')!
+  pressEnter(cancel)
+  pressEnter(dialog, { repeat: true })
+  expect(activeAppDialog.value?.title).toBe('创建空 Markdown 文件？')
+  pressEnter(dialog)
+  await expect(result).resolves.toBe(true)
+})
+
+it('saves AI settings with Enter in the service address field', async () => {
+  const settings = await findButton('button[aria-label="设置"]', '设置')
+  settings.click()
+  const address = await vi.waitFor(() => {
+    const input = host.querySelector<HTMLInputElement>('.ai-settings-card input[placeholder="http://127.0.0.1:11434"]')
+    expect(input).not.toBeNull()
+    return input!
+  })
+  address.value = 'http://127.0.0.1:11435'
+  address.dispatchEvent(new Event('input', { bubbles: true }))
+  pressEnter(address)
+  await vi.waitFor(() => expect(host.querySelector('.ai-settings-card [role="status"]')?.textContent).toBe('AI 服务配置已保存'))
 })

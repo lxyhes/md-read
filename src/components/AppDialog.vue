@@ -3,6 +3,7 @@ import { nextTick, ref, watch } from 'vue'
 import { Modal } from 'ant-design-vue'
 import Input from './AppInput.vue'
 import { activeAppDialog, resolveAppDialog } from '../appDialog'
+import { submitDialogOnEnter, submitOnEnter } from '../submitOnEnter'
 
 const promptValue = ref('')
 const promptInput = ref<InstanceType<typeof Input> | null>(null)
@@ -24,6 +25,11 @@ function cancelDialog() {
 function submitDialog() {
   resolveAppDialog(activeAppDialog.value?.kind === 'prompt' ? promptValue.value : true)
 }
+
+function submitConfirmationOnEnter(event: KeyboardEvent) {
+  const dialog = activeAppDialog.value
+  if (dialog?.kind === 'confirm' && !dialog.destructive) submitDialogOnEnter(event, submitDialog)
+}
 </script>
 
 <template>
@@ -33,6 +39,7 @@ function submitDialog() {
     :ok-text="activeAppDialog?.confirmLabel || '确定'"
     :ok-button-props="{ danger: activeAppDialog?.kind === 'confirm' && activeAppDialog.destructive }"
     wrap-class-name="app-dialog-wrap"
+    :wrap-props="{ onKeydownCapture: submitConfirmationOnEnter }"
     :mask-closable="true"
     :keyboard="true"
     :closable="true"
@@ -43,7 +50,7 @@ function submitDialog() {
     <p v-if="activeAppDialog?.description" class="app-dialog-description">{{ activeAppDialog.description }}</p>
     <label v-if="activeAppDialog?.kind === 'prompt'" class="setting-input app-dialog-input">
       {{ activeAppDialog.inputLabel || '内容' }}
-      <Input ref="promptInput" v-model="promptValue" allow-clear />
+      <Input ref="promptInput" v-model="promptValue" allow-clear @keydown.enter="activeAppDialog?.kind === 'prompt' && submitOnEnter($event, submitDialog)" />
     </label>
   </Modal>
 </template>

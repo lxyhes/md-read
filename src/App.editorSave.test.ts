@@ -294,3 +294,45 @@ it('keeps a failed save visible and retries without losing the draft', async () 
     expect(host.querySelector('.reader-operation-alert')).toBeNull()
   })
 })
+
+it('inserts a table with Enter from the row count input', async () => {
+  const pinia = createPinia()
+  const store = useReaderStore(pinia)
+  vi.spyOn(store, 'bootstrap').mockResolvedValue()
+  await store.addOpenedFiles([{ path: 'table.md', source: '# Table' }], { persist: false })
+  localStorage.setItem('moyue:editor-mode', 'write')
+  const host = document.body.appendChild(document.createElement('div'))
+  const app = createApp(App).use(pinia)
+  app.mount(host)
+  unmount = () => app.unmount()
+  const button = (label: string) => vi.waitFor(() => {
+    const match = [...document.querySelectorAll('button')].find(item => item.textContent?.trim() === label)
+    expect(match, label).toBeDefined()
+    return match!
+  })
+
+  const edit = await button('编辑')
+  edit.click()
+  const paragraph = await button('段落')
+  paragraph.click()
+  const table = await button('表格')
+  table.click()
+  const insert = await button('插入表格')
+  insert.click()
+  const dialog = await vi.waitFor(() => {
+    const element = host.querySelector('[role="dialog"][aria-label="插入表格"]')
+    expect(element?.querySelector('input')).toBeTruthy()
+    return element!
+  })
+  const rows = dialog.querySelector('input')!
+  expect(document.activeElement).toBe(rows)
+  rows.value = '2'
+  rows.dispatchEvent(new Event('input', { bubbles: true }))
+  rows.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true, cancelable: true }))
+
+  await vi.waitFor(() => {
+    expect(dialog.isConnected).toBe(false)
+    const source = host.querySelector<HTMLTextAreaElement>('[data-test="editor"]')?.value
+    expect(source?.split('\n').filter(line => line.startsWith('|'))).toHaveLength(3)
+  })
+})

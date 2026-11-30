@@ -4,6 +4,7 @@ import Input from './AppInput.vue'
 import Textarea from './AppTextarea.vue'
 import type { MoyueTheme } from '../types'
 import AppIcon from './AppIcon.vue'
+import { submitOnEnter } from '../submitOnEnter'
 
 const props = defineProps<{ modelValue: MoyueTheme }>()
 const emit = defineEmits<{
@@ -54,8 +55,8 @@ function apply() { emit('apply', clone(draft.value)) }
 
     <div class="editor-fields">
       <template v-if="section === 'base'">
-        <label>主题名称<Input v-model="draft.manifest.name" /></label>
-        <label>主题作者<Input v-model="draft.manifest.author" /></label>
+        <label>主题名称<Input v-model="draft.manifest.name" @keydown.enter="submitOnEnter($event, apply)" /></label>
+        <label>主题作者<Input v-model="draft.manifest.author" @keydown.enter="submitOnEnter($event, apply)" /></label>
         <label class="field-wide">主题描述<Textarea v-model="draft.manifest.description" :textarea-attrs="{ rows: 3 }" /></label>
       </template>
       <template v-else-if="section === 'color'">
