@@ -787,16 +787,25 @@ function isSupportedRemoteImage(url: string) {
 }
 
 async function scanDirectory(path: string): Promise<OpenedFile[]> {
+  const paths: string[] = []
   const result: OpenedFile[] = []
+  async function readBatch() {
+    const batch = paths.splice(0)
+    result.push(...await Promise.all(batch.map(async (filePath) => ({ path: filePath, source: await readTextFile(filePath) }))))
+  }
   async function visit(directory: string) {
     const entries = await readDir(directory)
     for (const entry of entries) {
       const child = `${directory}/${entry.name}`
       if (entry.isDirectory && !['.git', 'node_modules', 'dist', 'build', '.idea', '.vscode'].includes(entry.name)) await visit(child)
-      else if (!entry.isDirectory && /\.(md|markdown|qmd)$/i.test(entry.name)) result.push({ path: child, source: await readTextFile(child) })
+      else if (!entry.isDirectory && /\.(md|markdown|qmd)$/i.test(entry.name)) {
+        paths.push(child)
+        if (paths.length === 8) await readBatch()
+      }
     }
   }
   await visit(path)
+  if (paths.length) await readBatch()
   return result
 }
 

@@ -7,8 +7,35 @@ import { defaultKeymap, history, undo } from '@codemirror/commands'
 import { liveMarkdown } from './liveMarkdown'
 import { editorCodeHighlight } from './editorCodeHighlight'
 import { renderMarkdownFragment } from './parser'
+import { markdownProcessor } from './markdown/processor'
 import { parseEditableTable } from './tableEditing'
 import { activeAppDialog, resolveAppDialog } from './appDialog'
+
+it('reuses the full footnote parse when the selection changes and refreshes it on edits', () => {
+  const source = '正文[^note]\n\n另一段\n\n[^note]: 原脚注'
+  const host = document.createElement('div')
+  const parse = vi.spyOn(markdownProcessor, 'parse')
+  const view = new EditorView({
+    state: EditorState.create({
+      doc: source,
+      selection: { anchor: source.indexOf('另一段') },
+      extensions: [markdown({ base: markdownLanguage }), liveMarkdown({ resolveUrl: url => url, openLink() {}, message() {} })],
+    }),
+    parent: host,
+  })
+  try {
+    expect(host.querySelector('.live-footnote-ref')?.getAttribute('title')).toBe('原脚注')
+    parse.mockClear()
+    view.dispatch({ selection: { anchor: source.indexOf('另一段') + 1 } })
+    expect(parse.mock.calls.some(([input]) => input === source)).toBe(false)
+
+    view.dispatch({ changes: { from: source.indexOf('原脚注'), to: source.length, insert: '新脚注' } })
+    expect(host.querySelector('.live-footnote-ref')?.getAttribute('title')).toBe('新脚注')
+  } finally {
+    view.destroy()
+    parse.mockRestore()
+  }
+})
 
 it.each([
   ['Backspace', '```yaml', '\n```\n\n结尾', '开头\n\n结尾'],

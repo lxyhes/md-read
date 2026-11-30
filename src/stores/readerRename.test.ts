@@ -100,6 +100,32 @@ describe('path-only document rename', () => {
 
 
 describe('restoring saved reader documents', () => {
+  it('publishes imports in order using the last version of each document', async () => {
+    const store = useReaderStore()
+    const batch = Array.from({ length: 32 }, (_, index) => ({ path: `note-${index}.md`, source: '# Note' }))
+    const replacement = { ...batch[0], source: '# Updated' }
+    await store.addOpenedFiles([...batch, replacement, batch[31]], { persist: false })
+    expect(store.documents.map(item => item.path)).toEqual([...batch.slice(1, 31), replacement, batch[31]].map(item => item.path))
+    expect(store.documents.find(item => item.path === replacement.path)?.source).toBe(replacement.source)
+    expect(store.currentDocument?.path).toBe(batch[31].path)
+  })
+
+  it('keeps a reload made while an import batch is waiting for persistence', async () => {
+    const store = useReaderStore()
+    const first = { path: 'first.md', source: '# Before' }
+    let resume!: () => void
+    vi.mocked(saveDocument).mockImplementationOnce(() => new Promise(resolve => { resume = resolve }))
+    const importing = store.addOpenedFiles([first, { path: 'second.md', source: '# Second' }])
+    try {
+      await vi.waitFor(() => expect(resume).toBeTypeOf('function'))
+      await store.reloadDocument({ ...first, source: '# Latest' })
+    } finally {
+      resume?.()
+      await importing
+    }
+    expect(store.documents.find(item => item.path === first.path)?.source).toBe('# Latest')
+  })
+
   it('keeps cleared recent entries hidden across restoration and shows them when reopened', async () => {
     vi.stubGlobal('document', {
       documentElement: { style: { setProperty: vi.fn() } },

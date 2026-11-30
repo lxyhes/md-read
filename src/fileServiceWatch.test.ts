@@ -1,14 +1,35 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { watchDirectoryPath } from './fileService'
+import { openMarkdownFolderAt, watchDirectoryPath } from './fileService'
 
 const watch = vi.hoisted(() => vi.fn())
 const readTextFile = vi.hoisted(() => vi.fn())
+const readDir = vi.hoisted(() => vi.fn())
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true, invoke: vi.fn(), convertFileSrc: (path: string) => path }))
-vi.mock('@tauri-apps/plugin-fs', async importOriginal => ({ ...await importOriginal<typeof import('@tauri-apps/plugin-fs')>(), readTextFile, watch }))
+vi.mock('@tauri-apps/plugin-fs', async importOriginal => ({ ...await importOriginal<typeof import('@tauri-apps/plugin-fs')>(), readDir, readTextFile, watch }))
 
 afterEach(() => {
   vi.useRealTimers()
   vi.clearAllMocks()
+})
+
+it('reads folder imports in bounded batches and preserves traversal order', async () => {
+  const root = 'C:/notes'
+  const names = Array.from({ length: 9 }, (_, index) => `note-${index}.md`)
+  readDir.mockImplementation(async (path: string) => path === root
+    ? [{ name: 'nested', isDirectory: true }, { name: 'node_modules', isDirectory: true }, { name: 'last.qmd', isDirectory: false }]
+    : names.map(name => ({ name, isDirectory: false })))
+  const pending: (() => void)[] = []
+  readTextFile.mockImplementation((path: string) => new Promise(resolve => pending.push(() => resolve(path))))
+
+  const importing = openMarkdownFolderAt(root)
+  await vi.waitFor(() => expect(pending).toHaveLength(8))
+  pending.splice(0).reverse().forEach(finish => finish())
+  await vi.waitFor(() => expect(pending).toHaveLength(2))
+  pending.splice(0).reverse().forEach(finish => finish())
+
+  const paths = [...names.map(name => `${root}/nested/${name}`), `${root}/last.qmd`]
+  expect(await importing).toEqual(paths.map(path => ({ path, source: path })))
+  expect(readDir.mock.calls.map(([path]) => path)).toEqual([root, `${root}/nested`])
 })
 
 describe('directory watcher', () => {

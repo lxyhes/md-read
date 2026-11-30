@@ -7,6 +7,55 @@ import { useReaderStore } from './stores/reader'
 
 vi.mock('./startup', () => ({ startupStylesReady: Promise.resolve() }))
 
+it('keeps document tabs and view controls usable when switching documents in the mind map', async () => {
+  const pinia = createPinia()
+  const store = useReaderStore(pinia)
+  vi.spyOn(store, 'bootstrap').mockResolvedValue()
+  await store.addOpenedFiles([
+    { path: 'plain.md', source: '没有章节的正文。' },
+    { path: 'outline.md', source: '# 大纲\n\n## 章节\n\n章节内容。' },
+    { path: 'flow.md', source: '# 流程\n\n## 流程章节\n\n```mermaid\nflowchart LR\nA --> B\n```' },
+  ], { persist: false })
+  const host = document.body.appendChild(document.createElement('div'))
+  const app = createApp(App).use(pinia)
+  app.mount(host)
+  const mode = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('.reader-display-switch button')]
+    .find(button => button.textContent?.trim() === label)!
+  const tab = (path: string) => Array.from(host.querySelectorAll<HTMLElement>('.reader-tab'))
+    .find(button => button.title.endsWith(`\n${path}`))!
+
+  try {
+    await vi.waitFor(() => expect(mode('思维导图')).toBeDefined())
+    mode('思维导图').click()
+    await nextTick()
+    expect(host.querySelector('.reader-mindmap-flows')?.textContent).toContain('播放数据流')
+
+    host.querySelector<HTMLButtonElement>('[aria-label="阅读空间"]')!.click()
+    await nextTick()
+    expect(host.querySelector('.document-card-main')).not.toBeNull()
+    expect(host.querySelector('.reader-mindmap-heading')).toBeNull()
+    host.querySelector<HTMLButtonElement>('[aria-label="当前阅读"]')!.click()
+    await nextTick()
+    expect(host.querySelector('.reader-mindmap-flows')?.textContent).toContain('播放数据流')
+
+    tab('plain.md').click()
+    await vi.waitFor(() => expect(tab('plain.md')?.getAttribute('aria-selected')).toBe('true'))
+    expect(host.querySelector('.reader-mindmap-empty')).not.toBeNull()
+    expect(host.querySelector('.reader-mindmap-flows')).toBeNull()
+
+    tab('outline.md').click()
+    await vi.waitFor(() => expect(host.querySelector('.tree-root')?.textContent).toContain('大纲'))
+    mode('Markdown').click()
+    await nextTick()
+    expect(mode('Markdown').getAttribute('aria-selected')).toBe('true')
+    expect(host.querySelector('.reader-markdown')?.textContent).toContain('章节内容。')
+  } finally {
+    app.unmount()
+    host.remove()
+    localStorage.clear()
+  }
+})
+
 it.each([
   { tab: '思维导图', branch: '.tree-branch-toggle' },
   { tab: '并排', branch: '.reader-mindmap summary' },

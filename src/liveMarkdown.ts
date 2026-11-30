@@ -430,20 +430,16 @@ class TableWidget extends WidgetType {
 }
 
 export function liveMarkdown(options: LiveOptions) {
-  const build = (state: EditorState, selection: EditorSelection, revealSource = false) => {
-    const touches = (from: number, to: number) => selection.ranges.some(range =>
-      (range.empty || revealSource) && range.from <= to && range.to >= from)
-    const ranges: Range<Decoration>[] = []
-    const replace = (from: number, to: number) => { if (from < to) ranges.push(Decoration.replace({}).range(from, to)) }
-    const notes = new Map<string, MdastNode>(), references: MdastNode[] = [], definitions: MdastNode[] = [], replacedNotes: Array<{ from: number; to: number }> = []
+  function parseReferences(doc: Text) {
+    const notes = new Map<string, MdastNode>(), references: MdastNode[] = [], definitions: MdastNode[] = []
     const collect = (node: MdastNode) => {
       if (node.type === 'footnoteDefinition') notes.set(node.identifier ?? '', node)
       if (node.type === 'footnoteReference') references.push(node)
       if (node.type === 'definition') definitions.push(node)
       node.children?.forEach(collect)
     }
-    // Parse footnote syntax only when present; ordinary typing stays on the incremental tree.
-    if (state.doc.toString().includes('[^') || /(?:^|\n)\s{0,3}\[[^\]]+\]:/.test(state.doc.toString())) collect(markdownProcessor.parse(state.doc.toString()) as unknown as MdastNode)
+    const source = doc.toString()
+    if (source.includes('[^') || /(?:^|\n)\s{0,3}\[[^\]]+\]:/.test(source)) collect(markdownProcessor.parse(source) as unknown as MdastNode)
     const linkDefinitions = new Map<string, string>()
     for (const definition of definitions) {
       if (definition.identifier && definition.url && !linkDefinitions.has(definition.identifier)) {
@@ -452,8 +448,25 @@ export function liveMarkdown(options: LiveOptions) {
     }
     const referenceDefinitions = definitions.flatMap(node => {
       const from = node.position?.start?.offset, to = node.position?.end?.offset
-      return from === undefined || to === undefined ? [] : [state.doc.sliceString(from, to)]
+      return from === undefined || to === undefined ? [] : [doc.sliceString(from, to)]
     }).join('\n')
+    return { notes, references, linkDefinitions, referenceDefinitions }
+  }
+
+  // CodeMirror reuses the immutable text on selection-only transactions.
+  const referenceCache = new WeakMap<Text, ReturnType<typeof parseReferences>>()
+  const build = (state: EditorState, selection: EditorSelection, revealSource = false) => {
+    const touches = (from: number, to: number) => selection.ranges.some(range =>
+      (range.empty || revealSource) && range.from <= to && range.to >= from)
+    const ranges: Range<Decoration>[] = []
+    const replace = (from: number, to: number) => { if (from < to) ranges.push(Decoration.replace({}).range(from, to)) }
+    const replacedNotes: Array<{ from: number; to: number }> = []
+    let parsed = referenceCache.get(state.doc)
+    if (!parsed) {
+      parsed = parseReferences(state.doc)
+      referenceCache.set(state.doc, parsed)
+    }
+    const { notes, references, linkDefinitions, referenceDefinitions } = parsed
     const noteIndexes = new Map<string, number>()
     for (const reference of references) {
       const definition = notes.get(reference.identifier ?? '')

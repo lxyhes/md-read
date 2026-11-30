@@ -5,10 +5,15 @@ import { TeX } from '@mathjax/src/js/input/tex.js'
 import { SVG } from '@mathjax/src/js/output/svg.js'
 import { SerializedMmlVisitor } from '@mathjax/src/js/core/MmlTree/SerializedMmlVisitor.js'
 
-const mathAdaptor = liteAdaptor()
-RegisterHTMLHandler(mathAdaptor)
-const mathDocument = mathjax.document('', { InputJax: new TeX(), OutputJax: new SVG({ fontCache: 'local' }) })
-const mathMlVisitor = new SerializedMmlVisitor()
+function createMathRenderer() {
+  const adaptor = liteAdaptor()
+  RegisterHTMLHandler(adaptor)
+  const document = mathjax.document('', { InputJax: new TeX(), OutputJax: new SVG({ fontCache: 'local' }) })
+  return { adaptor, document }
+}
+
+let mathRenderer: ReturnType<typeof createMathRenderer> | undefined
+let mathMlVisitor: SerializedMmlVisitor | undefined
 
 export type MdastNode = {
   type: string
@@ -103,7 +108,8 @@ export type MarkdownUrlResolver = (url: string) => string
 
 export function renderMath(value: string, displayMode: boolean): string {
   try {
-    return mathAdaptor.outerHTML(mathDocument.convert(value, { display: displayMode }))
+    const { adaptor, document } = mathRenderer ??= createMathRenderer()
+    return adaptor.outerHTML(document.convert(value, { display: displayMode }))
   } catch {
     return `<code class="math-error">${escapeHtml(value)}</code>`
   }
@@ -111,9 +117,10 @@ export function renderMath(value: string, displayMode: boolean): string {
 
 export function renderMathMl(value: string, displayMode: boolean): string {
   try {
-    const item = new mathDocument.options.MathItem(value, mathDocument.inputJax[0], displayMode)
-    item.compile(mathDocument)
-    return mathMlVisitor.visitTree(item.root)
+    const { document } = mathRenderer ??= createMathRenderer()
+    const item = new document.options.MathItem(value, document.inputJax[0], displayMode)
+    item.compile(document)
+    return (mathMlVisitor ??= new SerializedMmlVisitor()).visitTree(item.root)
   } catch {
     const display = displayMode ? ' display="block"' : ''
     return `<math xmlns="http://www.w3.org/1998/Math/MathML"${display}><mtext>${escapeHtml(value)}</mtext></math>`

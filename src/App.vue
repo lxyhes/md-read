@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, getCurrentInstance, h, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { Alert, ConfigProvider, Modal, Popover, theme as antTheme, SelectOption as Option } from 'ant-design-vue'
-import { Bubble } from 'ant-design-x-vue'
 import zhCN from 'ant-design-vue/es/locale/zh_CN'
 import Select from './components/AppSelect.vue'
 import Button from './components/AppButton.vue'
@@ -89,6 +88,8 @@ import { defaultToolSettings, enabledKnowledgeTools, knowledgeTools, knowledgeTo
 import logoAsset from './assets/moyue-logo-256.png'
 
 const FocusAmbiencePicker = defineAsyncComponent(() => import('./components/FocusAmbiencePicker.vue'))
+const loadKnowledgeBubble = () => import('./components/KnowledgeBubble')
+const KnowledgeBubble = defineAsyncComponent(loadKnowledgeBubble)
 const ThemeCenter = defineAsyncComponent(() => import('./components/ThemeCenter.vue'))
 const ViewerCode = defineAsyncComponent(() => import('./components/ViewerCode.vue'))
 const MarkdownEditor = defineAsyncComponent({
@@ -139,7 +140,10 @@ const previousAiWebId = ref<AiWebModel['id']>()
 const aiWebDraft = shallowRef<{ session: AiWebModel['id']; text: string; copied: Promise<boolean> }>()
 const aiWebCompare = ref(true)
 const webPreviewContentWidth = ref(0)
-watch(view, (next) => { if (next !== 'reader') webPreviewUrl.value = '' })
+watch(view, (next) => {
+  if (next !== 'reader') webPreviewUrl.value = ''
+  if (next === 'knowledge') void loadKnowledgeBubble().catch(() => { /* The component reports errors when rendered. */ })
+})
 const libraryTab = ref<'home' | 'all'>('all')
 const librarySearchQuery = ref('')
 const navCollapsed = ref(localStorage.getItem('moyue:nav-collapsed') === 'true')
@@ -607,12 +611,20 @@ const searchResults = computed(() => {
   if (!needle) return []
   const pattern = searchPattern.value
   if (!pattern) return []
+  const regex = searchRegex.value
   const documents = searchScope.value === 'current' && store.currentDocument ? [store.currentDocument] : store.documents
-  return documents.flatMap((document) => document.regions.filter((region) => {
-    const text = `${document.title} ${document.path} ${region.textContent}`
-    pattern.lastIndex = 0
-    return pattern.test(searchRegex.value ? text : text.toLowerCase())
-  }).map((region) => ({ document, region, matchCount: countMatches(`${document.title} ${document.path} ${region.textContent}`, pattern) }))).slice(0, 18)
+  const results: { document: ReaderDocument; region: ReaderRegion; matchCount: number }[] = []
+  for (const document of documents) {
+    const prefix = `${document.title} ${document.path} `
+    for (const region of document.regions) {
+      const text = prefix + region.textContent
+      pattern.lastIndex = 0
+      if (!pattern.test(regex ? text : text.toLowerCase())) continue
+      results.push({ document, region, matchCount: countMatches(text, pattern) })
+      if (results.length === 18) return results
+    }
+  }
+  return results
 })
 const quickOpenCandidates = computed<FileTreeEntry[]>(() => {
   const entries = new Map<string, FileTreeEntry>()
@@ -627,7 +639,10 @@ const quickOpenCandidates = computed<FileTreeEntry[]>(() => {
   }
   return [...entries.values()]
 })
-const quickOpenResults = computed(() => matchQuickOpen(quickOpenQuery.value, quickOpenCandidates.value))
+const defaultQuickOpenResults = computed(() => matchQuickOpen('', quickOpenCandidates.value))
+const quickOpenResults = computed(() => quickOpenQuery.value.trim()
+  ? matchQuickOpen(quickOpenQuery.value, quickOpenCandidates.value)
+  : defaultQuickOpenResults.value)
 const searchPattern = computed(() => {
   const needle = searchNeedle.value.trim()
   if (!needle) return null
@@ -5376,7 +5391,7 @@ watch(tableEditorState, (value, oldValue) => {
   }
   tableEditorHistoryGroup = ''
 })
-watch(quickOpenResults, () => { quickOpenIndex.value = 0 })
+watch([quickOpenQuery, quickOpenResults], () => { quickOpenIndex.value = 0 })
 watch([editorFindQuery, editorFindOptions, editorFindScope], () => { editorFindIndex.value = -1 }, { deep: true })
 watch(editorSource, () => {
   editorFindIndex.value = -1
@@ -7114,7 +7129,7 @@ async function requestFullscreen() {
               <div v-else-if="!activeKnowledgeConversation" class="knowledge-transcript-empty"><AppIcon name="sparkle" :size="20" /><strong>{{ activeKnowledgeSources.length ? '资料已经准备好' : '从一段新对话开始' }}</strong><span>{{ activeKnowledgeSources.length ? `本次可检索 ${activeKnowledgeSources.length} 篇资料。点一个建议，或直接输入问题。` : '选择资料后提问，答案会保留引用，之后可以继续聊。' }}</span><button v-if="store.documents.length && !knowledgeDocuments.length" class="primary-button" type="button" :disabled="!knowledgeLoaded || knowledgeImporting" @click="addAllKnowledgeSources">一键收录 {{ store.documents.length }} 篇现有文档</button><button v-else-if="!store.documents.length" class="primary-button" type="button" :disabled="busyAction !== null" @click="attachKnowledgeFiles()">添加本地 Markdown</button></div>
               <div v-else-if="!activeKnowledgeMessages.length" class="knowledge-transcript-empty"><AppIcon name="sparkle" :size="20" /><strong>{{ activeKnowledgeSources.length ? '资料已经准备好' : '还缺少本次资料' }}</strong><span>{{ activeKnowledgeSources.length ? `本次可检索 ${activeKnowledgeSources.length} 篇资料。点一个建议，或直接输入问题。` : '在输入框下方的「本次资料」中选择文档。' }}</span></div>
               <article v-for="message in activeKnowledgeMessages" :key="message.id" class="knowledge-message" :class="`is-${message.role}`">
-                <Bubble
+                <KnowledgeBubble
                   :content="message.content"
                   :placement="message.role === 'user' ? 'end' : 'start'"
                   :class-names="{ content: 'knowledge-message-body' }"
@@ -7129,7 +7144,7 @@ async function requestFullscreen() {
                       <span>{{ line.text }}</span><button v-for="citation in line.citations" :key="citation.index" class="knowledge-inline-citation" type="button" :title="displayTitle(citation.documentTitle)" :aria-label="`核对引用 ${citation.index}：${displayTitle(citation.documentTitle)}`" @click="revealKnowledgeCitation($event, citation.index)">{{ citation.index }}</button>
                     </div>
                   </template>
-                </Bubble>
+                </KnowledgeBubble>
                 <small v-if="message.keywordFallback" class="knowledge-ask-hint">本轮使用关键词检索</small>
                 <small v-if="message.toolsUsed?.length" class="knowledge-tools-used"><AppIcon name="plugin" :size="12" />已使用 {{ message.toolsUsed.join('、') }}</small>
                 <button v-if="message.role === 'assistant'" class="text-button knowledge-copy-answer" type="button" @click="copyKnowledgeAnswer(message)"><AppIcon name="copy" :size="12" />复制回答与引用</button>
@@ -7771,14 +7786,14 @@ async function requestFullscreen() {
                 </div>
                 </TextSelectionSurface>
                 <div v-if="readerDisplayMode === 'mindmap' || readerDisplayMode === 'split'" ref="mindmapPanel" class="reader-mindmap">
-                  <Teleport to="#reader-mindmap-toolbar" :disabled="readerDisplayMode !== 'mindmap'">
+                  <Teleport defer to="#reader-mindmap-toolbar" :disabled="readerDisplayMode !== 'mindmap'">
                   <div class="reader-mindmap-heading">
                     <div class="reader-mindmap-title-row">
                       <h2>章节脉络</h2>
                     </div>
                     <div v-if="currentMindmap?.children.length" class="reader-mindmap-tools" role="group" aria-label="导图导航">
                       <div class="reader-mindmap-search">
-                        <Input v-model:value="mindmapQuery" size="small" placeholder="搜索节点" aria-label="搜索节点" @keydown.enter="onMindmapSearchEnter" />
+                        <Input v-model="mindmapQuery" size="small" placeholder="搜索节点" :input-attrs="{ 'aria-label': '搜索节点' }" @keydown.enter="onMindmapSearchEnter" />
                         <Button size="small" type="text" aria-label="上一个匹配节点" :disabled="!mindmapMatches.length" @click="navigateMindmapMatches(-1)"><AppIcon name="chevron-up" :size="14" /></Button>
                         <Button size="small" type="text" aria-label="下一个匹配节点" :disabled="!mindmapMatches.length" @click="navigateMindmapMatches(1)"><AppIcon name="chevron-down" :size="14" /></Button>
                         <small v-if="mindmapQuery.trim()" role="status">{{ mindmapMatchIndex >= 0 ? `${mindmapMatchIndex + 1} / ${mindmapMatches.length}` : mindmapMatches.length ? `${mindmapMatches.length} 个匹配` : '无匹配节点' }}</small>

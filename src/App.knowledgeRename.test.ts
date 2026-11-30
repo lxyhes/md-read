@@ -134,7 +134,7 @@ it('filters sources, preserves the draft and opens cited evidence in local mode'
     input.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
 
     const citation = () => host.querySelector<HTMLButtonElement>('.knowledge-inline-citation')!
-    await vi.waitFor(() => expect(citation()).not.toBeNull())
+    await vi.waitFor(() => expect(citation()).not.toBeNull(), { timeout: 4_000 })
     expect(fetch).not.toHaveBeenCalled()
     expect(host.querySelector('.knowledge-message.is-assistant')?.textContent).toContain('重试次数为三次。')
     expect(host.querySelector('.knowledge-message.is-assistant')?.textContent).not.toContain('重试次数为十次。')

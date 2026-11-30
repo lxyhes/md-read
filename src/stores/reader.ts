@@ -36,6 +36,7 @@ export const useReaderStore = defineStore('reader', () => {
   const hiddenRecentDocuments = shallowRef(readHiddenRecentDocuments())
   const recentDocuments = computed(() => documents.value.filter((document) => !hiddenRecentDocuments.value.has(document.id)))
   const documentAssets = new Map<string, Record<string, string>>()
+  const pendingImports = new Map<string, ReaderDocument>()
   const restoredDocumentIds = new Set<string>()
   let openDocumentRequest = 0
   const openDocumentIds = ref<string[]>([])
@@ -126,6 +127,13 @@ export const useReaderStore = defineStore('reader', () => {
     return parseMarkdown(file.path, file.source, (url) => resolveMarkdownAssetUrl(file.path, url, assets))
   }
 
+  function publishImports() {
+    if (!pendingImports.size) return
+    const next = [...documents.value.filter(item => !pendingImports.has(item.id)), ...pendingImports.values()]
+    pendingImports.clear()
+    documents.value = next
+  }
+
   async function addOpenedFiles(files: OpenedFile[], options: {
     persist?: boolean
     localizeImages?: boolean
@@ -133,34 +141,40 @@ export const useReaderStore = defineStore('reader', () => {
   } = {}) {
     if (!files.length) return 0
     const openedIds: string[] = []
-    for (const originalFile of files) {
-      let file = originalFile
-      const normalizedPath = file.path.replace(/\\/g, '/')
-      const hasSavedDirectory = normalizedPath.startsWith('/') || /^[A-Za-z]:\//.test(normalizedPath)
-      if (hasSavedDirectory && options.localizeImages !== false) {
-        try {
-          const relativePathPrefix = (() => {
-            try { return JSON.parse(localStorage.getItem('moyue:advanced-settings') ?? '{}').relativeImagePathPrefix === true }
-            catch { return false }
-          })()
-          const localized = await downloadMarkdownImages(file.path, file.source, relativePathPrefix)
-          if (localized.count) {
-            await writeMarkdownFile(file.path, localized.source, file.source)
-            file = { ...file, source: localized.source }
+    try {
+      for (const originalFile of files) {
+        let file = originalFile
+        const normalizedPath = file.path.replace(/\\/g, '/')
+        const hasSavedDirectory = normalizedPath.startsWith('/') || /^[A-Za-z]:\//.test(normalizedPath)
+        if (hasSavedDirectory && options.localizeImages !== false) {
+          try {
+            const relativePathPrefix = (() => {
+              try { return JSON.parse(localStorage.getItem('moyue:advanced-settings') ?? '{}').relativeImagePathPrefix === true }
+              catch { return false }
+            })()
+            const localized = await downloadMarkdownImages(file.path, file.source, relativePathPrefix)
+            if (localized.count) {
+              await writeMarkdownFile(file.path, localized.source, file.source)
+              file = { ...file, source: localized.source }
+            }
+          } catch (error) {
+            console.warn(`导入时无法将远程图片保存到 Markdown 同目录：${file.path}`, error)
           }
-        } catch (error) {
-          console.warn(`导入时无法将远程图片保存到 Markdown 同目录：${file.path}`, error)
+        }
+        const document = await parseOpenedFile(file)
+        pendingImports.delete(document.id)
+        pendingImports.set(document.id, document)
+        openedIds.push(document.id)
+        if (pendingImports.size >= 32 || openedIds.length === files.length) publishImports()
+        if (options.persist !== false) {
+          try { await saveDocumentSnapshot(document) }
+          catch (error) { console.warn('无法持久化 Markdown 快照，本次仍继续打开文档', error) }
+          try { await saveDocument({ id: document.id, path: document.path, title: document.title, sourceHash: document.sourceHash, updatedAt: document.updatedAt, source: document.source }) }
+          catch (error) { console.warn('无法持久化 Markdown 元数据，本次仍继续打开文档', error) }
         }
       }
-      const document = await parseOpenedFile(file)
-      documents.value = [...documents.value.filter((item) => item.id !== document.id), document]
-      openedIds.push(document.id)
-      if (options.persist !== false) {
-        try { await saveDocumentSnapshot(document) }
-        catch (error) { console.warn('无法持久化 Markdown 快照，本次仍继续打开文档', error) }
-        try { await saveDocument({ id: document.id, path: document.path, title: document.title, sourceHash: document.sourceHash, updatedAt: document.updatedAt, source: document.source }) }
-        catch (error) { console.warn('无法持久化 Markdown 元数据，本次仍继续打开文档', error) }
-      }
+    } finally {
+      publishImports()
     }
     updateHiddenRecentDocuments([], openedIds)
     openDocumentIds.value = [...new Set([...openDocumentIds.value, ...openedIds])]
@@ -172,6 +186,7 @@ export const useReaderStore = defineStore('reader', () => {
 
   async function reloadDocument(file: OpenedFile) {
     const document = await parseOpenedFile(file)
+    if (pendingImports.has(document.id)) publishImports()
     documents.value = [...documents.value.filter((item) => item.id !== document.id), document]
     await saveDocumentSnapshot(document)
     await saveDocument({ id: document.id, path: document.path, title: document.title, sourceHash: document.sourceHash, updatedAt: document.updatedAt, source: document.source })
@@ -183,9 +198,11 @@ export const useReaderStore = defineStore('reader', () => {
   }
 
   async function replaceDocumentSource(id: string, source: string) {
+    if (pendingImports.has(id)) publishImports()
     const existing = documents.value.find((item) => item.id === id)
     if (!existing) return null
     const document = await parseOpenedFile({ path: existing.path, source })
+    if (pendingImports.has(id)) publishImports()
     documents.value = [...documents.value.filter((item) => item.id !== id), document]
     await saveDocumentSnapshot(document)
     await saveDocument({ id: document.id, path: document.path, title: document.title, sourceHash: document.sourceHash, updatedAt: document.updatedAt, source: document.source })
@@ -198,6 +215,7 @@ export const useReaderStore = defineStore('reader', () => {
   }
 
   async function renameDocument(id: string, nextPath: string, nextSource?: string) {
+    if (pendingImports.has(id)) publishImports()
     const existing = documents.value.find((item) => item.id === id)
     if (!existing) return null
     // A path-only change must not wait for image downloads or a database read.
@@ -225,6 +243,7 @@ export const useReaderStore = defineStore('reader', () => {
     if (id !== document.id) documentAssets.delete(id)
     if (id !== document.id && hiddenRecentDocuments.value.has(id)) updateHiddenRecentDocuments([document.id], [id])
     const wasCurrent = currentDocumentId.value === id
+    if (pendingImports.has(id) || pendingImports.has(document.id)) publishImports()
     documents.value = [...documents.value.filter((item) => item.id !== id && item.id !== document.id), document]
     openDocumentIds.value = openDocumentIds.value.map((item) => item === id ? document.id : item)
     if (wasCurrent) {
@@ -283,6 +302,7 @@ export const useReaderStore = defineStore('reader', () => {
   async function importFolder() { return addOpenedFiles(await openMarkdownFolder()) }
 
   async function openDocument(id: string, options: { deferProgress?: boolean; recordRecent?: boolean } = {}) {
+    if (pendingImports.has(id)) publishImports()
     const document = documents.value.find((item) => item.id === id)
     if (!document) return
     const request = ++openDocumentRequest
@@ -291,6 +311,7 @@ export const useReaderStore = defineStore('reader', () => {
       restoredDocumentIds.delete(id)
       try {
         const refreshed = await parseOpenedFile({ path: document.path, source: document.source })
+        if (pendingImports.has(id)) publishImports()
         if (documents.value.includes(document)) {
           documents.value = documents.value.map((item) => item.id === id ? refreshed : item)
           await saveDocumentSnapshot(refreshed)
@@ -331,6 +352,7 @@ export const useReaderStore = defineStore('reader', () => {
       restoredDocumentIds.delete(id)
       try {
         const refreshed = await parseOpenedFile({ path: document.path, source: document.source })
+        if (pendingImports.has(id)) publishImports()
         const latest = documents.value.find((item) => item.id === id)
         if (latest && latest.sourceHash === document.sourceHash) {
           documents.value = documents.value.map((item) => item.id === id ? refreshed : item)
@@ -360,6 +382,7 @@ export const useReaderStore = defineStore('reader', () => {
   }
 
   async function removeDocument(id: string) {
+    if (pendingImports.has(id)) publishImports()
     const documentIndex = documents.value.findIndex((item) => item.id === id)
     if (documentIndex < 0) return
     documentAssets.delete(id)
