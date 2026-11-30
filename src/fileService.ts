@@ -152,7 +152,7 @@ export function createBrowserAssetMap(files: File[]): Record<string, string> {
   const assets: Record<string, string> = {}
   for (const file of files) {
     const path = file.webkitRelativePath || file.name
-    if (!isImagePath(path)) continue
+    if (!isImagePath(path) && !/\.(?:mp4|m4v|mov|webm|ogv|ogg|vtt)$/i.test(path)) continue
     assets[assetKey(path)] = URL.createObjectURL(file)
   }
   return assets
@@ -168,7 +168,7 @@ export async function openMarkdownFile(): Promise<OpenedFile[]> {
   return new Promise((resolve) => {
     const input = document.createElement('input')
     input.type = 'file'
-    input.accept = '.md,.markdown,.qmd,text/markdown,text/x-markdown,image/*'
+    input.accept = '.md,.markdown,.qmd,text/markdown,text/x-markdown,image/*,video/*,.m4v,.ogv,.ogg,.vtt'
     input.multiple = true
     let settled = false
     const finish = async () => {

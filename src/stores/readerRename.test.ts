@@ -12,8 +12,10 @@ vi.mock('../persistence', () => ({
 }))
 vi.mock('../fileService', () => ({
   authorizeMarkdownAssets: vi.fn(), createRemoteAssetMap: vi.fn(), createTauriAssetMap: vi.fn(),
-  openMarkdownFile: vi.fn(), openMarkdownFolder: vi.fn(), resolveMarkdownAssetUrl: (_path: string, url: string, assets?: Record<string, string>) => assets?.[url] ?? url,
+  openMarkdownFile: vi.fn(), openMarkdownFolder: vi.fn(), resolveMarkdownAssetUrl: (path: string, url: string, assets?: Record<string, string>) => resolveAssetUrl(path, url, assets),
 }))
+
+const resolveAssetUrl = vi.hoisted(() => vi.fn((_path: string, url: string, assets?: Record<string, string>) => assets?.[url] ?? url))
 
 beforeEach(() => {
   vi.resetAllMocks()
@@ -26,7 +28,22 @@ beforeEach(() => {
   vi.mocked(getProgress).mockResolvedValue(null)
   vi.mocked(saveDocument).mockResolvedValue()
   vi.mocked(loadAnnotations).mockReturnValue([])
+  resolveAssetUrl.mockImplementation((_path, url, assets) => assets?.[url] ?? url)
   setActivePinia(createPinia())
+})
+
+it('resolves a local video on import even without any images', async () => {
+  const store = useReaderStore()
+  resolveAssetUrl.mockImplementation((_path, url) => `http://asset.localhost/${url}`)
+  await store.addOpenedFiles([{
+    path: 'C:/notes/video.md',
+    source: '[视频](./clip.mp4 "track=./captions.vtt")',
+  }], { persist: false, localizeImages: false })
+
+  const video = store.currentDocument?.regions[0]
+  expect(video?.type).toBe('video')
+  expect(video?.html).toContain('src="http://asset.localhost/./clip.mp4"')
+  expect(video?.html).toContain('src="http://asset.localhost/./captions.vtt"')
 })
 
 describe('path-only document rename', () => {

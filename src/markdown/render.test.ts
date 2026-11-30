@@ -1,12 +1,29 @@
 // @vitest-environment happy-dom
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createApp, h, nextTick } from 'vue'
 import { renderMarkdownFragment } from './fragment'
 import { parseMarkdown } from '../parser'
 import RegionBlock from '../components/RegionBlock.vue'
 import TreeDiagram from '../components/TreeDiagram.vue'
 import { markdownToTree } from '../asciiDiagram'
-import { resolveMarkdownAssetUrl } from '../fileService'
+import { createBrowserAssetMap, resolveMarkdownAssetUrl } from '../fileService'
+
+it('resolves browser-imported videos, posters and subtitles in Markdown', () => {
+  const files = ['clip.webm', 'cover.png', 'captions.vtt'].map(name => new File(['sample'], name))
+  const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockImplementation(file => `blob:${(file as File).name}`)
+  try {
+    const assets = createBrowserAssetMap(files)
+    const source = '[视频](clip.webm "poster=cover.png;track=captions.vtt")'
+    const html = renderMarkdownFragment(source, url => resolveMarkdownAssetUrl('video.md', url, assets))
+    const container = document.createElement('div')
+    container.innerHTML = html
+    expect(container.querySelector('video')?.getAttribute('poster')).toBe('blob:cover.png')
+    expect(container.querySelector('video')?.getAttribute('src')).toBe('blob:clip.webm')
+    expect(container.querySelector('track')?.getAttribute('src')).toBe('blob:captions.vtt')
+  } finally {
+    createObjectURL.mockRestore()
+  }
+})
 
 it.each(['![](./capture.png)', '[![][capture]](https://example.com/)'])('preserves an image-only list item without alt text (%s)', (image) => {
   const source = `## 短视频 00:53\n\n### 转战 AI 10:10\n\n- ${image}\n- 转型背景\n-\n\n[capture]: ./capture.png`

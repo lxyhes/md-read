@@ -115,8 +115,8 @@ export const useReaderStore = defineStore('reader', () => {
     try { await authorizeMarkdownAssets(file.path) } catch { /* binary loading below does not require the asset protocol */ }
     const urls: string[] = []
     const firstDocument = parseMarkdown(file.path, file.source, (url) => { urls.push(url); return url })
-    const hasImage = firstDocument.regions.some((region) => region.type === 'image' || /<img\b/i.test(region.html))
-    if (!hasImage) { documentAssets.delete(firstDocument.id); return firstDocument }
+    const hasMedia = firstDocument.regions.some((region) => region.type === 'image' || region.type === 'video' || /<(?:img|video)\b/i.test(region.html))
+    if (!hasMedia) { documentAssets.delete(firstDocument.id); return firstDocument }
     const assets = { ...documentAssets.get(firstDocument.id), ...await createTauriAssetMap(file.path, urls), ...await createRemoteAssetMap(urls), ...file.assets }
     documentAssets.set(firstDocument.id, assets)
     const hasPotentialLocalAsset = urls.some((url) => {
