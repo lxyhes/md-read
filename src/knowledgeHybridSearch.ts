@@ -1,9 +1,9 @@
 import { knowledgeEvidence, knowledgeRegionText, rankKnowledgeCandidates, selectKnowledgeMatches } from './knowledgeSearch'
 import type { ReaderDocument, ReaderRegion } from './types'
 
-export const KNOWLEDGE_EMBEDDING_MODEL = 'qwen3-embedding:0.6b'
-export const KNOWLEDGE_EMBEDDING_DIMENSIONS = 1024
-export const KNOWLEDGE_INDEX_VERSION = `2:${KNOWLEDGE_EMBEDDING_DIMENSIONS}`
+export const KNOWLEDGE_EMBEDDING_MODEL = 'embeddinggemma:latest'
+export const KNOWLEDGE_EMBEDDING_DIMENSIONS = 768
+export const KNOWLEDGE_INDEX_VERSION = `3:${KNOWLEDGE_EMBEDDING_DIMENSIONS}`
 const CHUNK_SIZE = 800
 const CANDIDATE_LIMIT = 24
 // 语义召回的余弦相似度下限。作为可配置的导出常量，便于在评测集上按
@@ -15,7 +15,7 @@ export const MIN_SIMILARITY = 0.35
 export const SCAN_CHUNK_WARNING_THRESHOLD = 20_000
 
 export function knowledgeEmbeddingQuery(query: string) {
-  return `Instruct: Given a question, retrieve relevant passages that provide evidence for the answer.\nQuery: ${query}`
+  return `task: search result | query: ${query}`
 }
 
 type KnowledgeChunk = { input: string; region: ReaderRegion; text: string }
@@ -74,7 +74,7 @@ export function knowledgeChunks(document: ReaderDocument): KnowledgeChunk[] {
   const chunks: KnowledgeChunk[] = []
   const emit = (region: ReaderRegion, text: string) => {
     const heading = [...new Set([document.title, ...path.map(item => item.text)])].join(' / ')
-    chunks.push({ input: `${heading}\n${text}`, region, text })
+    chunks.push({ input: `title: ${heading || 'none'} | text: ${text}`, region, text })
   }
   for (const region of document.regions) {
     const heading = headings.get(region.id)

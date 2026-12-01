@@ -555,6 +555,7 @@ struct AiChatRequest {
     messages: Vec<AiChatMessage>,
     reasoning: Option<serde_json::Value>,
     temperature: Option<f64>,
+    format: Option<serde_json::Value>,
 }
 
 #[derive(Serialize)]
@@ -591,6 +592,33 @@ async fn ollama_models(base_url: String) -> Result<Vec<String>, String> {
     let body = response.text().await.map_err(|error| format!("读取 Ollama 响应失败：{error}"))?;
     if !status.is_success() { return Err(format!("Ollama 服务返回 {status}")); }
     parse_ollama_models(&body)
+}
+
+#[tauri::command]
+async fn openai_models(base_url: String, api_key: String) -> Result<Vec<String>, String> {
+    let mut url = reqwest::Url::parse(base_url.trim()).map_err(|_| "AI 服务地址无效")?;
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() || !url.username().is_empty() || url.password().is_some() {
+        return Err("AI 服务地址必须是 HTTP 或 HTTPS 地址，且不能包含用户名密码".into());
+    }
+    let path = url.path().trim_end_matches('/');
+    let base_path = if path.to_ascii_lowercase().ends_with("/chat/completions") {
+        &path[..path.len() - "/chat/completions".len()]
+    } else {
+        path
+    };
+    url.set_path(&format!("{base_path}/models"));
+    let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none()).build().map_err(|error| error.to_string())?;
+    let request = client.get(url);
+    let request = if api_key.trim().is_empty() { request } else { request.bearer_auth(api_key.trim()) };
+    let response = request.send().await.map_err(|_| "无法连接 AI 服务")?;
+    if !response.status().is_success() {
+        return Err(format!("AI 服务返回 {}", response.status()));
+    }
+    let payload: serde_json::Value = response.json().await.map_err(|_| "模型列表不是有效 JSON")?;
+    let models = payload.get("data").and_then(serde_json::Value::as_array).ok_or("AI 服务没有返回模型列表")?;
+    Ok(models.iter().filter_map(|model| model.get("id").and_then(serde_json::Value::as_str))
+        .map(str::trim).filter(|id| !id.is_empty()).map(str::to_string).collect())
 }
 
 #[tauri::command]
@@ -674,6 +702,9 @@ async fn ai_chat(request: AiChatRequest) -> Result<AiChatResponse, String> {
     let mut payload = serde_json::json!({ "model": &model, "messages": messages, "stream": false });
     if provider == "ollama" {
         payload["options"] = serde_json::json!({ "temperature": request.temperature.unwrap_or(0.2) });
+        if let Some(format) = request.format {
+            payload["format"] = format;
+        }
         if let Some(value) = request.reasoning.filter(|value| value.is_boolean() || value.is_string()) {
             payload["think"] = value;
         }
@@ -1132,7 +1163,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_sql::Builder::default().build())
-        .invoke_handler(tauri::generate_handler![file_open::take_open_files, file_open::pick_markdown_files, file_move::move_path_without_overwrite, file_move::move_markdown_with_assets, knowledge_embedding::knowledge_embedding_digest, knowledge_embedding::knowledge_embed, tracked_directory, write_markdown_checked, remove_managed_asset, delete_system_entry, exit_app, allow_asset_directory, read_local_image, read_clipboard_image, read_clipboard_snapshot, read_clipboard_rich_text, read_clipboard_signature, write_clipboard_snapshot, read_remote_image, download_remote_image, upload_piclist_image, ollama_models, ollama_model_thinking, prepare_knowledge_voice, start_knowledge_voice, ai_chat, tool_fetch, open_directory, reveal_file, open_external_url, web_preview::web_preview, pandoc_import_document, pandoc_export_document, export_html_to_pdf])
+        .invoke_handler(tauri::generate_handler![file_open::take_open_files, file_open::pick_markdown_files, file_move::move_path_without_overwrite, file_move::move_markdown_with_assets, knowledge_embedding::knowledge_embedding_digest, knowledge_embedding::knowledge_embed, tracked_directory, write_markdown_checked, remove_managed_asset, delete_system_entry, exit_app, allow_asset_directory, read_local_image, read_clipboard_image, read_clipboard_snapshot, read_clipboard_rich_text, read_clipboard_signature, write_clipboard_snapshot, read_remote_image, download_remote_image, upload_piclist_image, ollama_models, openai_models, ollama_model_thinking, prepare_knowledge_voice, start_knowledge_voice, ai_chat, tool_fetch, open_directory, reveal_file, open_external_url, web_preview::web_preview, pandoc_import_document, pandoc_export_document, export_html_to_pdf])
         .build(tauri::generate_context!())
         .expect("error while building Moyue application")
         .run(|_app, _event| {

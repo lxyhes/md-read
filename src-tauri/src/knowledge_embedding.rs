@@ -3,8 +3,8 @@ use serde::Deserialize;
 use std::time::Duration;
 
 const OLLAMA: &str = "http://127.0.0.1:11434";
-const MODEL: &str = "qwen3-embedding:0.6b";
-const DIMENSIONS: usize = 1024;
+const MODEL: &str = "embeddinggemma:latest";
+const DIMENSIONS: usize = 768;
 const BATCH_SIZE: usize = 8;
 
 #[derive(Deserialize)]

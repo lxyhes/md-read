@@ -640,6 +640,10 @@ html, body, #app { background: var(--app-bg, #070d22); }
 .knowledge-model-name:is(:hover, :focus-visible) { border-color: var(--accent); background: var(--accent-soft); }
 .knowledge-model-name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .knowledge-model-change { display: inline-flex; flex: none; align-items: center; gap: 5px; color: var(--accent); font: 600 11px var(--ui-font); }
+.knowledge-model-editor { display: grid; gap: 4px; min-width: 0; }
+.knowledge-model-list { display: grid; gap: 2px; max-height: 152px; overflow: auto; }
+.knowledge-model-list button { min-width: 0; min-height: 32px; padding: 0 9px; overflow: hidden; border-radius: 7px; background: transparent; color: var(--ink); text-align: start; text-overflow: ellipsis; white-space: nowrap; }
+.knowledge-model-list button:is(:hover, :focus-visible, [aria-current="true"]) { background: var(--accent-soft); }
 .knowledge-model-panel p { margin: 0; padding: 0 3px; color: var(--muted); text-align: center; font-size: 11px; }
 .knowledge-configure-ai { justify-self: center; }
 .knowledge-model-edit { display: flex; align-items: center; gap: 4px; min-width: 0; }

@@ -52,13 +52,14 @@ it('preserves the migrated source and cites its new location when a pending answ
       expect(conversation.sourceIds).toEqual([store.documents[0].id])
     })
 
-    const content = JSON.stringify({ claims: [{ text: source, citations: [1] }], insufficient: false })
+    const content = JSON.stringify({ claims: [{ text: '可以重试三次。', sources: [1] }], insufficient: false })
     resolveResponse(Response.json({ message: { content } }))
     await vi.waitFor(async () => {
       const [conversation] = await loadKnowledgeConversations()
       const renamed = store.documents[0]
       expect(conversation.sourceIds).toEqual([renamed.id])
       expect(conversation.messages).toHaveLength(2)
+      expect(conversation.messages[1].content).toBe('• 可以重试三次。 [1]')
       expect(conversation.messages[1].citations[0]).toMatchObject({
         documentId: renamed.id,
         documentPath: renamed.path,
@@ -66,6 +67,182 @@ it('preserves the migrated source and cites its new location when a pending answ
         excerpt: source,
       })
     })
+  } finally {
+    app.unmount()
+    host.remove()
+    localStorage.clear()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('answers what it can do without selected sources or a model request', async () => {
+  localStorage.clear()
+  const pinia = createPinia()
+  vi.spyOn(useReaderStore(pinia), 'bootstrap').mockResolvedValue()
+  const fetch = vi.fn()
+  vi.stubGlobal('fetch', fetch)
+  const host = document.createElement('div')
+  document.body.append(host)
+  const app = createApp(App).use(pinia)
+  app.mount(host)
+  try {
+    await vi.waitFor(() => expect(host.querySelector('.workspace-rail button[title="AI 知识库"]')).not.toBeNull())
+    host.querySelector<HTMLButtonElement>('.workspace-rail button[title="AI 知识库"]')!.click()
+    await nextTick()
+    const input = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="询问知识库"]')!
+    const send = host.querySelector<HTMLButtonElement>('button[aria-label="发送问题"]')!
+    input.value = '这份资料能解决什么问题？'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await nextTick()
+    expect(send.disabled).toBe(true)
+
+    input.value = '你可以帮助我解决什么问题？'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await vi.waitFor(() => expect(send.disabled).toBe(false))
+    send.click()
+    await vi.waitFor(() => expect(host.querySelector('.knowledge-message.is-assistant')?.textContent).toContain('把相关片段归纳成要点'), { timeout: 5_000 })
+    expect(host.querySelector('.knowledge-citations')).toBeNull()
+    expect(fetch).not.toHaveBeenCalled()
+  } finally {
+    app.unmount()
+    host.remove()
+    localStorage.clear()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('clarifies an ambiguous review and only sends the named article for evaluation', async () => {
+  localStorage.clear()
+  const pinia = createPinia()
+  const store = useReaderStore(pinia)
+  vi.spyOn(store, 'bootstrap').mockResolvedValue()
+  await store.addOpenedFiles([
+    { path: '创业.md', source: '# 创业\n\n先验证有没有人愿意付钱。' },
+    { path: '墨阅.md', source: '# 墨阅\n\n支持全文搜索。' },
+  ], { persist: false })
+  localStorage.setItem('moyue:knowledge-documents', JSON.stringify(store.documents.map(document => document.id)))
+  localStorage.setItem('moyue:ai-settings', JSON.stringify({ enabled: true }))
+  const fetch = vi.fn(async (_url: string, _request: RequestInit) => Response.json({ message: {
+    content: JSON.stringify({ claims: [{ text: '建议可操作，因为文章给出了付费验证方法。', sources: [2] }], insufficient: false }),
+  } }))
+  vi.stubGlobal('fetch', fetch)
+  const host = document.createElement('div')
+  document.body.append(host)
+  const app = createApp(App).use(pinia)
+  app.mount(host)
+  try {
+    await vi.waitFor(() => expect(host.querySelector('.save-pasted-button')).not.toBeNull())
+    host.querySelector<HTMLButtonElement>('.workspace-rail button[title="AI 知识库"]')!.click()
+    const submit = async (question: string) => {
+      const input = await vi.waitFor(() => {
+        const field = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="询问知识库"]')
+        expect(field).not.toBeNull()
+        return field!
+      })
+      input.value = question
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      const send = host.querySelector<HTMLButtonElement>('button[aria-label="发送问题"]')!
+      await vi.waitFor(() => expect(send.disabled).toBe(false))
+      send.click()
+    }
+    await submit('你感觉这篇文章怎么样')
+    await vi.waitFor(async () => expect((await loadKnowledgeConversations())[0].messages.at(-1)?.content).toContain('你想评价哪一篇'))
+    expect(fetch).not.toHaveBeenCalled()
+
+    await submit('请评价《创业》')
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+    const body = JSON.parse(fetch.mock.calls[0][1].body as string)
+    expect(body.messages[0].content).toContain('直接给出基于本轮片段的评价')
+    expect(body.messages.at(-1).content).toContain('先验证有没有人愿意付钱')
+    expect(body.messages.at(-1).content).not.toContain('支持全文搜索')
+    await vi.waitFor(async () => expect((await loadKnowledgeConversations())[0].messages).toHaveLength(4))
+  } finally {
+    app.unmount()
+    host.remove()
+    localStorage.clear()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('shows the Ollama preset before installation without replacing a saved model', async () => {
+  const pinia = createPinia()
+  const store = useReaderStore(pinia)
+  vi.spyOn(store, 'bootstrap').mockResolvedValue()
+  await store.addOpenedFiles([{ path: 'guide.md', source: '使用手册' }], { persist: false })
+  localStorage.setItem('moyue:ai-settings', JSON.stringify({ provider: 'ollama', model: 'custom-model' }))
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ models: [] }))
+    .mockResolvedValueOnce(Response.json({ models: [{ name: 'gemma4:e2b' }, { name: 'custom-model' }] }))
+  vi.stubGlobal('fetch', fetch)
+  const host = document.createElement('div')
+  document.body.append(host)
+  const app = createApp(App).use(pinia)
+  app.mount(host)
+  try {
+    await vi.waitFor(() => expect(host.querySelector('.save-pasted-button')).not.toBeNull())
+    host.querySelector<HTMLButtonElement>('.workspace-rail button[title="设置"]')!.click()
+    const settings = await vi.waitFor(() => {
+      const card = host.querySelector('.ai-settings-card')
+      expect(card).not.toBeNull()
+      return card!
+    })
+    const read = settings.querySelector<HTMLButtonElement>('.ai-model-picker button')!
+    expect(settings.textContent).toContain('ollama pull gemma4:e2b')
+    read.click()
+    await vi.waitFor(() => expect(settings.textContent).toContain('gemma4:e2b · 未安装'))
+    read.click()
+    await vi.waitFor(() => expect(settings.textContent).toContain('gemma4:e2b · 已安装'))
+    expect(settings.querySelector('.ai-model-picker')?.textContent).toContain('custom-model')
+    expect(settings.textContent).not.toContain('ollama pull gemma4:e2b')
+  } finally {
+    app.unmount()
+    host.remove()
+    localStorage.clear()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('switches to a listed OpenAI-compatible model and allows manual entry when listing fails', async () => {
+  const pinia = createPinia()
+  const store = useReaderStore(pinia)
+  vi.spyOn(store, 'bootstrap').mockResolvedValue()
+  await store.addOpenedFiles([{ path: 'guide.md', source: '使用手册' }], { persist: false })
+  localStorage.setItem('moyue:ai-settings', JSON.stringify({
+    enabled: true, provider: 'openai-compatible', baseUrl: 'https://example.test/v1/chat/completions', model: 'qwen2.5:7b',
+  }))
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ data: [{ id: 'qwen2.5:7b' }, { id: 'model-b' }] }))
+    .mockResolvedValueOnce(new Response(null, { status: 404 }))
+  vi.stubGlobal('fetch', fetch)
+
+  const host = document.createElement('div')
+  document.body.append(host)
+  const app = createApp(App).use(pinia)
+  app.mount(host)
+  try {
+    await vi.waitFor(() => expect(host.querySelector('.reader-page')).not.toBeNull())
+    host.querySelector<HTMLButtonElement>('.workspace-rail button[title="AI 知识库"]')!.click()
+    await nextTick()
+    host.querySelector<HTMLButtonElement>('.knowledge-model-trigger')!.click()
+    const modelButton = () => host.querySelector<HTMLButtonElement>('.knowledge-model-name')
+    await vi.waitFor(() => expect(modelButton()?.textContent).toContain('qwen2.5:7b'))
+    modelButton()!.click()
+
+    const options = () => host.querySelectorAll<HTMLButtonElement>('.knowledge-model-list button')
+    await vi.waitFor(() => expect(options()).toHaveLength(2))
+    expect(fetch).toHaveBeenCalledWith('https://example.test/v1/models', expect.any(Object))
+    expect(options()[0].getAttribute('aria-current')).toBe('true')
+    options()[1].click()
+    await vi.waitFor(() => expect(modelButton()?.textContent).toContain('model-b'))
+    expect(document.activeElement).toBe(modelButton())
+
+    modelButton()!.click()
+    await vi.waitFor(() => expect(host.querySelector('.knowledge-model-editor [role="status"]')?.textContent).toContain('可手动输入'))
+    const input = host.querySelector<HTMLInputElement>('.knowledge-model-edit input')!
+    input.value = 'custom-model'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await vi.waitFor(() => expect(modelButton()?.textContent).toContain('custom-model'))
   } finally {
     app.unmount()
     host.remove()

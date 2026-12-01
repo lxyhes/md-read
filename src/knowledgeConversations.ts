@@ -53,14 +53,28 @@ export function messagesForKnowledgeQuestion(messages: KnowledgeMessage[], quest
   return [...messages, createKnowledgeMessage('user', question)]
 }
 
+export function isKnowledgeCapabilityQuestion(question: string) {
+  const normalized = question.trim().replace(/^(?:请问[，,]?\s*)/, '').replace(/[？?。！!]+$/, '').trim()
+  return /^(?:你|墨阅|知识库助手)(?:都|还)?(?:可以|能)(?:(?:做|干)(?:什么|些什么)|(?:帮(?:助)?我)?(?:解决|回答)(?:什么|哪些)(?:问题|类型的问题)|(?:帮|帮助)我(?:做)?(?:什么|些什么))$/.test(normalized)
+    || /^(?:你|墨阅|知识库助手)(?:都|还)?有(?:什么|哪些)功能$/.test(normalized)
+}
+
+export function knowledgeArticleReview(question: string, sources: ReaderDocument[]) {
+  const title = question.match(/《([^》]+)》/)?.[1].trim()
+  if (!title && !/(?:这|那)(?:一)?(?:篇|份(?:文档|资料)|个(?:文档|资料))/.test(question)) return null
+  if (!/(?:评价|点评|怎么看|怎么样|好不好|写得如何)/.test(question)) return null
+  const matching = title ? sources.filter(source => source.title.replace(/\.(?:md|markdown|qmd)$/i, '') === title) : sources
+  return { source: matching.length === 1 ? matching[0] : undefined }
+}
+
 export function validatedKnowledgeAnswer(content: string, citations: KnowledgeCitation[]) {
-  const unverified = { content: '现有资料不足以生成可核对的回答。', citations: [] }
-  const structured = content.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')
+  const invalidFormat = { content: 'AI 返回的内容不符合总结格式。', citations: [] }
+  const structured = content.match(/```(?:json)?\s*(\{[\s\S]*?\})\s*```/i)?.[1] ?? content.trim()
   let payload: { claims?: unknown; insufficient?: unknown } | null
   try {
     payload = JSON.parse(structured) as typeof payload
-  } catch { return unverified }
-  if (!Array.isArray(payload?.claims) || typeof payload.insufficient !== 'boolean') return unverified
+  } catch { return invalidFormat }
+  if (!Array.isArray(payload?.claims) || typeof payload.insufficient !== 'boolean') return invalidFormat
   if (!payload.claims.length && payload.insufficient) return { content: '现有资料不足以回答这个问题。', citations: [] }
 
   const normalize = (text: string) => text.replace(/\s+/g, ' ').trim()
@@ -72,16 +86,26 @@ export function validatedKnowledgeAnswer(content: string, citations: KnowledgeCi
   const used = new Set<number>()
   const claims = payload.claims.flatMap((value: unknown) => {
     if (!value || typeof value !== 'object') return []
-    const claim = value as { text?: unknown; citations?: unknown }
-    if (typeof claim.text !== 'string' || !Array.isArray(claim.citations)) return []
+    const claim = value as { text?: unknown; sources?: unknown; citations?: unknown }
+    if (typeof claim.text !== 'string') return []
     const text = normalize(claim.text)
     if (!text) return []
-    const indexes = [...new Set<number>(claim.citations)].filter(index => excerpts.get(index)?.has(text))
+    const references = Array.isArray(claim.sources)
+      ? claim.sources.filter((index: unknown): index is number => typeof index === 'number' && excerpts.has(index))
+      : Array.isArray(claim.citations) ? claim.citations.flatMap((citation: unknown) => {
+        if (typeof citation === 'number') return excerpts.get(citation)?.has(text) ? [citation] : []
+        if (!citation || typeof citation !== 'object') return []
+        const { index, quote } = citation as { index?: unknown; quote?: unknown }
+        if (typeof index !== 'number' || typeof quote !== 'string') return []
+        const evidence = normalize(quote)
+        return evidence && excerpts.get(index)?.has(evidence) ? [index] : []
+      }) : []
+    const indexes = [...new Set(references)]
     if (!indexes.length) return []
     indexes.forEach(index => used.add(index))
     return [`• ${text} ${indexes.map(index => `[${index}]`).join('')}`]
   })
-  if (!claims.length) return unverified
+  if (!claims.length) return { content: 'AI 返回的要点没有可核对的原文引用。', citations: [] }
   if (payload.insufficient || claims.length < payload.claims.length) claims.push('现有资料无法确认其余部分。')
   return { content: claims.join('\n'), citations: citations.filter(citation => used.has(citation.index)) }
 }

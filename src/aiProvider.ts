@@ -3,6 +3,7 @@ export type AiRole = 'system' | 'user' | 'assistant'
 export type AiMessage = { role: AiRole; content: string }
 export type AiReasoning = string | boolean
 export const openAiReasoningLevels = ['low', 'medium', 'high'] as const
+export const DEFAULT_OLLAMA_CHAT_MODEL = 'gemma4:e2b'
 
 export type AiSettings = {
   enabled: boolean
@@ -18,7 +19,7 @@ export const defaultAiSettings: AiSettings = {
   semanticSearch: false,
   provider: 'ollama',
   baseUrl: 'http://127.0.0.1:11434',
-  model: 'qwen2.5:7b',
+  model: DEFAULT_OLLAMA_CHAT_MODEL,
   apiKey: '',
 }
 
@@ -31,6 +32,20 @@ export function aiEndpoint(settings: Pick<AiSettings, 'provider' | 'baseUrl'>) {
 export function ollamaTagsEndpoint(baseUrl: string) {
   const base = baseUrl.trim().replace(/\/+$/, '').replace(/\/api\/(?:chat|tags)$/i, '')
   return `${base}/api/tags`
+}
+
+export function openAiModelsEndpoint(baseUrl: string) {
+  const url = new URL(baseUrl.trim())
+  url.pathname = url.pathname.replace(/\/+$/, '').replace(/\/chat\/completions$/i, '') + '/models'
+  return url.href
+}
+
+export function openAiModelNames(payload: unknown) {
+  const models = (payload as { data?: unknown } | null)?.data
+  if (!Array.isArray(models)) return []
+  return models
+    .map((model) => typeof model?.id === 'string' ? model.id.trim() : '')
+    .filter(Boolean)
 }
 
 export function ollamaShowEndpoint(baseUrl: string) {
@@ -64,10 +79,10 @@ export function ollamaModelNames(payload: unknown) {
     .filter(Boolean)
 }
 
-export function aiPayload(settings: Pick<AiSettings, 'provider' | 'model'>, messages: AiMessage[], reasoning?: AiReasoning) {
+export function aiPayload(settings: Pick<AiSettings, 'provider' | 'model'>, messages: AiMessage[], reasoning?: AiReasoning, format?: Record<string, unknown>) {
   const common = { model: settings.model.trim(), messages, stream: false }
   return settings.provider === 'ollama'
-    ? { ...common, options: { temperature: aiTemperature(settings) }, ...(reasoning !== undefined && { think: reasoning }) }
+    ? { ...common, options: { temperature: aiTemperature(settings) }, ...(reasoning !== undefined && { think: reasoning }), ...(format && { format }) }
     : { ...common, ...(reasoning !== undefined && { reasoning_effort: reasoning }), temperature: aiTemperature(settings, reasoning) }
 }
 

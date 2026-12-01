@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { citationsForMatches, citationRegionId } from './knowledgeConversations'
-import { KNOWLEDGE_EMBEDDING_DIMENSIONS, knowledgeChunks, normalizeKnowledgeVector, searchKnowledgeHybrid } from './knowledgeHybridSearch'
+import { KNOWLEDGE_EMBEDDING_DIMENSIONS, KNOWLEDGE_EMBEDDING_MODEL, KNOWLEDGE_INDEX_VERSION, knowledgeChunks, knowledgeEmbeddingQuery, normalizeKnowledgeVector, searchKnowledgeHybrid } from './knowledgeHybridSearch'
 import { parseMarkdown } from './parser'
 
 function axis(index: number) {
@@ -8,6 +8,14 @@ function axis(index: number) {
 }
 
 describe('hybrid knowledge retrieval', () => {
+  it('uses the EmbeddingGemma prompts and rejects legacy vector dimensions', () => {
+    const document = parseMarkdown('墨阅.md', '# 墨阅\n\n支持全文检索。')
+    expect(KNOWLEDGE_EMBEDDING_MODEL).toBe('embeddinggemma:latest')
+    expect(KNOWLEDGE_INDEX_VERSION).toBe('3:768')
+    expect(knowledgeChunks(document)[0].input).toBe('title: 墨阅 | text: 支持全文检索。')
+    expect(knowledgeEmbeddingQuery('如何检索？')).toBe('task: search result | query: 如何检索？')
+    expect(() => normalizeKnowledgeVector(Array(1024).fill(1))).toThrow('向量维度或数值无效')
+  })
   it('retrieves a paraphrase within the selected scope and links to the cited paragraph', () => {
     const document = parseMarkdown('access.md', '# 权限手册\n\n## 回收\n\n人员离岗当日注销凭证。\n\n## 入职\n\n需要主管批准。')
     const outside = parseMarkdown('private.md', '# 私人资料\n\n年底请假。')

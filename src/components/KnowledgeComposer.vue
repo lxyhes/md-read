@@ -3,7 +3,7 @@ import Button from './AppButton.vue'
 import Textarea from './AppTextarea.vue'
 import AppIcon from './AppIcon.vue'
 
-defineProps<{ modelValue: string; disabled: boolean; busy: boolean; hasSources: boolean }>()
+defineProps<{ modelValue: string; disabled: boolean; busy: boolean; hasSources: boolean; canAskWithoutSources?: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string]; submit: [] }>()
 function onKeydown(event: KeyboardEvent) {
   if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return
@@ -14,7 +14,7 @@ function onKeydown(event: KeyboardEvent) {
 </script>
 
 <template>
-  <form class="knowledge-ask-form" @submit.prevent="!disabled && !busy && hasSources && modelValue.trim() && emit('submit')">
+  <form class="knowledge-ask-form" @submit.prevent="!disabled && !busy && (hasSources || canAskWithoutSources) && modelValue.trim() && emit('submit')">
     <slot name="tools" />
     <Textarea
       :model-value="modelValue"
@@ -29,7 +29,7 @@ function onKeydown(event: KeyboardEvent) {
       <div class="knowledge-composer-controls">
         <slot name="mode" />
         <slot name="voice" />
-        <Button class="knowledge-send" shape="circle" html-type="submit" :aria-label="busy ? '整理中' : '发送问题'" :title="busy ? '整理中' : '发送问题'" :loading="busy" :disabled="disabled || busy || !hasSources || !modelValue.trim()">
+        <Button class="knowledge-send" shape="circle" html-type="submit" :aria-label="busy ? '整理中' : '发送问题'" :title="busy ? '整理中' : '发送问题'" :loading="busy" :disabled="disabled || busy || !(hasSources || canAskWithoutSources) || !modelValue.trim()">
           <template v-if="!busy" #icon><AppIcon name="arrow-up" :size="17" /></template>
         </Button>
       </div>

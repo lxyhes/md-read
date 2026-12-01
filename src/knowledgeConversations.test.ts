@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { availableKnowledgeSourceIds, citationRegionId, citationState, createKnowledgeMessage, filterKnowledgeConversations, knowledgeRetrievalQuery, localDayKey, messagesForKnowledgeQuestion, migrateKnowledgeDocument, recentKnowledgeContext, summarizeKnowledgeActivity, validatedKnowledgeAnswer, type KnowledgeCitation, type KnowledgeMessage, type KnowledgeConversation } from './knowledgeConversations'
+import { availableKnowledgeSourceIds, citationRegionId, citationState, createKnowledgeMessage, filterKnowledgeConversations, knowledgeArticleReview, knowledgeRetrievalQuery, localDayKey, messagesForKnowledgeQuestion, migrateKnowledgeDocument, recentKnowledgeContext, summarizeKnowledgeActivity, validatedKnowledgeAnswer, type KnowledgeCitation, type KnowledgeMessage, type KnowledgeConversation } from './knowledgeConversations'
 import { parseMarkdown } from './parser'
 
 describe('knowledge conversation helpers', () => {
@@ -60,9 +60,41 @@ describe('knowledge conversation helpers', () => {
       .toEqual({ content: '• 重试次数为三次。 [1]\n现有资料无法确认其余部分。', citations: [citations[0]] })
     expect(validatedKnowledgeAnswer('```json\n{"claims":[],"insufficient":true}\n```', citations))
       .toEqual({ content: '现有资料不足以回答这个问题。', citations: [] })
-    for (const content of ['重试次数为三次。 [1]', '{"claims":[{"text":"重试次数为三次。","citations":[1]}', '{"claims":[{"text":"重试次数为十次。","citations":[1]}],"insufficient":false}']) {
-      expect(validatedKnowledgeAnswer(content, citations)).toEqual({ content: '现有资料不足以生成可核对的回答。', citations: [] })
+    for (const content of ['重试次数为三次。 [1]', '{"claims":[{"text":"重试次数为三次。","citations":[1]}']) {
+      expect(validatedKnowledgeAnswer(content, citations)).toEqual({ content: 'AI 返回的内容不符合总结格式。', citations: [] })
     }
+    expect(validatedKnowledgeAnswer('{"claims":[{"text":"重试次数为十次。","citations":[1]}],"insufficient":false}', citations))
+      .toEqual({ content: 'AI 返回的要点没有可核对的原文引用。', citations: [] })
+  })
+
+  it('accepts a summary with original evidence and rejects misattributed or truncated quotes', () => {
+    const citations = ['发布前必须审批。', '回滚前不需要审批。'].map((excerpt, offset) => ({ index: offset + 1, documentId: 'doc', documentTitle: 'Doc', documentPath: 'doc.md', regionId: `region-${offset}`, excerpt, sourceHash: 'hash' }))
+    const content = JSON.stringify({
+      claims: [
+        { text: '审批要求因操作而异：发布需要，回滚无需。', citations: [{ index: 1, quote: citations[0].excerpt }, { index: 2, quote: citations[1].excerpt }] },
+        { text: '回滚也要审批。', citations: [{ index: 2, quote: citations[0].excerpt }, { index: 2, quote: '需要审批。' }] },
+      ],
+      insufficient: false,
+    })
+    expect(validatedKnowledgeAnswer(content, citations)).toEqual({
+      content: '• 审批要求因操作而异：发布需要，回滚无需。 [1][2]\n现有资料无法确认其余部分。',
+      citations,
+    })
+    const response = '总结如下：\n```json\n{"claims":[{"text":"发布必须先获批。","sources":[1]},{"text":"回滚可以直接执行。","sources":[2]},{"text":"所有操作都需由主管签字。","sources":[9]}],"insufficient":false}\n```'
+    expect(validatedKnowledgeAnswer(response, citations)).toEqual({
+      content: '• 发布必须先获批。 [1]\n• 回滚可以直接执行。 [2]\n现有资料无法确认其余部分。',
+      citations,
+    })
+  })
+
+  it('resolves a single article for evaluations and asks for a title when the scope is ambiguous', () => {
+    const first = parseMarkdown('创业.md', '# 创业\n\n创业需要控制风险。')
+    const second = parseMarkdown('墨阅.md', '# 墨阅\n\n墨阅支持全文搜索。')
+    expect(knowledgeArticleReview('你感觉这篇文章怎么样', [first, second])).toEqual({ source: undefined })
+    expect(knowledgeArticleReview('你感觉这篇文章怎么样', [first])).toEqual({ source: first })
+    expect(knowledgeArticleReview('请评价《墨阅》', [first, second])).toEqual({ source: second })
+    expect(knowledgeArticleReview('把资料的核心观点总结成 3 条', [first, second])).toBeNull()
+    expect(knowledgeArticleReview('你觉得这个方法怎么样', [first, second])).toBeNull()
   })
 
   it('keeps only available unique sources for a new conversation', () => {

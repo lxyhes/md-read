@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { aiEndpoint, aiPayload, aiResponseText, ollamaModelNames, ollamaReasoningLevels, ollamaShowEndpoint, ollamaTagsEndpoint } from './aiProvider'
+import { aiEndpoint, aiPayload, aiResponseText, defaultAiSettings, ollamaModelNames, ollamaReasoningLevels, ollamaShowEndpoint, ollamaTagsEndpoint } from './aiProvider'
 
 describe('AI provider adapters', () => {
   it('builds Ollama and OpenAI-compatible requests', () => {
+    expect(defaultAiSettings).toMatchObject({ provider: 'ollama', model: 'gemma4:e2b' })
     expect(aiEndpoint({ provider: 'ollama', baseUrl: 'http://127.0.0.1:11434/' })).toBe('http://127.0.0.1:11434/api/chat')
     expect(aiEndpoint({ provider: 'openai-compatible', baseUrl: 'https://api.example.com/v1' })).toBe('https://api.example.com/v1/chat/completions')
     expect(aiPayload({ provider: 'ollama', model: 'qwen2.5:7b' }, [{ role: 'user', content: '你好' }])).toMatchObject({ model: 'qwen2.5:7b', stream: false })
+    const format = { type: 'object' }
+    expect(aiPayload({ provider: 'ollama', model: 'gemma4:e2b' }, [], undefined, format)).toMatchObject({ format })
+    expect(aiPayload({ provider: 'openai-compatible', model: 'test' }, [], undefined, format)).not.toHaveProperty('format')
   })
 
   it('reads both response shapes', () => {
