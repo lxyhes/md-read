@@ -723,9 +723,15 @@ async fn ai_chat(request: AiChatRequest) -> Result<AiChatResponse, String> {
             builder = builder.bearer_auth(key.trim());
         }
     }
-    let response = builder.send().await.map_err(|error| format!("连接 AI 服务失败：{error}"))?;
+    let response = builder.send().await.map_err(|error| {
+        if error.is_timeout() { "等待 AI 服务回复超时（120 秒）".into() }
+        else { format!("连接 AI 服务失败：{error}") }
+    })?;
     let status = response.status();
-    let body = response.text().await.map_err(|error| format!("读取 AI 响应失败：{error}"))?;
+    let body = response.text().await.map_err(|error| {
+        if error.is_timeout() { "等待 AI 服务回复超时（120 秒）".into() }
+        else { format!("读取 AI 响应失败：{error}") }
+    })?;
     if !status.is_success() {
         let detail = body.chars().take(600).collect::<String>();
         return Err(if detail.is_empty() { format!("AI 服务返回 {status}") } else { format!("AI 服务返回 {status}：{detail}") });

@@ -82,11 +82,17 @@ function indexFor(document: ReaderDocument) {
   return created
 }
 
-function sampledRegionIndexes(document: ReaderDocument, limit: number) {
+function sampledRegionIndexes(document: ReaderDocument, limit: number, includeHeadings = true) {
   const meaningful = document.regions.flatMap((region, index) =>
-    region.textContent.trim() && !['thematic-break', 'image', 'video'].includes(region.type) ? [index] : [])
+    region.textContent.trim() && (includeHeadings || region.type !== 'heading') && !['thematic-break', 'image', 'video'].includes(region.type) ? [index] : [])
   if (meaningful.length <= limit) return meaningful
   return Array.from({ length: limit }, (_, index) => meaningful[Math.round(index * (meaningful.length - 1) / Math.max(1, limit - 1))])
+}
+
+export function knowledgeOverviewMatches(document: ReaderDocument, limit = 8): KnowledgeSearchMatch[] {
+  const body = sampledRegionIndexes(document, limit, false)
+  return (body.length ? body : sampledRegionIndexes(document, limit))
+    .map(index => knowledgeEvidence(document, document.regions[index], '', 1))
 }
 
 function excerpt(text: string, query: string, terms: string[], limit = 1200) {

@@ -156,6 +156,18 @@ it('clarifies an ambiguous review and only sends the named article for evaluatio
     expect(body.messages.at(-1).content).toContain('先验证有没有人愿意付钱')
     expect(body.messages.at(-1).content).not.toContain('支持全文搜索')
     await vi.waitFor(async () => expect((await loadKnowledgeConversations())[0].messages).toHaveLength(4))
+
+    fetch.mockResolvedValueOnce(Response.json({ message: {
+      content: JSON.stringify({ claims: [{ text: '文章介绍如何验证创业需求。', sources: [1] }], insufficient: false }),
+    } }))
+    await submit('「创业.md」讲了什么？')
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    const overview = JSON.parse(fetch.mock.calls[1][1].body as string)
+    expect(overview.think).toBe(false)
+    expect(overview.messages).toHaveLength(2)
+    expect(overview.messages[1].content).toContain('先验证有没有人愿意付钱')
+    expect(overview.messages[1].content).not.toContain('"context":')
+    await vi.waitFor(async () => expect((await loadKnowledgeConversations())[0].messages.at(-1)?.content).toBe('• 文章介绍如何验证创业需求。 [1]'))
   } finally {
     app.unmount()
     host.remove()
@@ -316,8 +328,14 @@ it('filters sources, preserves the draft and opens cited evidence in local mode'
     expect(host.querySelector('.knowledge-message.is-assistant')?.textContent).toContain('重试次数为三次。')
     expect(host.querySelector('.knowledge-message.is-assistant')?.textContent).not.toContain('重试次数为十次。')
     citation().click()
-    expect(host.querySelector<HTMLDetailsElement>('.knowledge-citations')?.open).toBe(true)
-    expect(host.querySelector<HTMLDetailsElement>('.knowledge-citation')?.open).toBe(true)
+    await vi.waitFor(() => expect(host.querySelector('.knowledge-citation-panel mark')?.textContent).toBe('重试次数为三次。'))
+    expect(citation().getAttribute('aria-expanded')).toBe('true')
+    expect(host.querySelector('.knowledge-ask')).not.toBeNull()
+    const closePreview = host.querySelector<HTMLButtonElement>('button[aria-label="关闭原文预览"]')!
+    expect(document.activeElement).toBe(closePreview)
+    closePreview.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await vi.waitFor(() => expect(host.querySelector('.knowledge-citation-panel')).toBeNull())
+    expect(document.activeElement).toBe(citation())
 
     input.value = '待发送的追问'
     input.dispatchEvent(new Event('input', { bubbles: true }))

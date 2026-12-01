@@ -67,6 +67,19 @@ export function knowledgeArticleReview(question: string, sources: ReaderDocument
   return { source: matching.length === 1 ? matching[0] : undefined }
 }
 
+export function knowledgeDocumentOverview(question: string, sources: ReaderDocument[]) {
+  const match = /^(?:请\s*)?(?:[「《]([^」》]+)[」》]\s*(?:讲了什么|主要讲什么|的(?:核心观点|主要内容)是什么)|(?:总结|概括|介绍)\s*[「《]([^」》]+)[」》](?:的(?:核心观点|主要内容))?)[？?。!！]*$/u.exec(question.trim())
+  if (!match) return []
+  const name = (match[1] ?? match[2]).trim().replace(/\\/g, '/').toLowerCase()
+  return sources.filter(source => {
+    const path = source.path.replace(/\\/g, '/')
+    return [source.title, path, path.split('/').at(-1) ?? ''].some(value => {
+      const normalized = value.toLowerCase()
+      return normalized === name || normalized.replace(/\.(?:md|markdown|qmd)$/i, '') === name
+    })
+  })
+}
+
 export function validatedKnowledgeAnswer(content: string, citations: KnowledgeCitation[]) {
   const invalidFormat = { content: 'AI 返回的内容不符合总结格式。', citations: [] }
   const structured = content.match(/```(?:json)?\s*(\{[\s\S]*?\})\s*```/i)?.[1] ?? content.trim()
@@ -240,4 +253,23 @@ export function citationState(citation: KnowledgeCitation, documents: ReaderDocu
   if (!document) return 'removed'
   if (!citationRegionId(citation, documents)) return 'position-missing'
   return document.sourceHash === citation.sourceHash ? 'current' : 'updated'
+}
+
+export function knowledgeCitationContext(citation: KnowledgeCitation, document: ReaderDocument | undefined) {
+  const empty = { before: '', after: '' }
+  if (!document || document.sourceHash !== citation.sourceHash) return empty
+  const regionId = citationRegionId(citation, [document])
+  const index = document.regions.findIndex(region => region.id === regionId)
+  if (index < 0) return empty
+  const text = document.regions[index].textContent.replace(/\s+/g, ' ').trim()
+  const excerpt = citation.excerpt.trim().replace(/^…|…$/g, '').replace(/\s+/g, ' ').trim()
+  const offset = excerpt ? text.indexOf(excerpt) : -1
+  const before = offset < 0 ? '' : text.slice(0, offset).trim()
+  const after = offset < 0 ? '' : text.slice(offset + excerpt.length).trim()
+  const previous = [document.regions[index - 1]?.textContent.trim(), before].filter(Boolean).join('\n\n')
+  const next = [after, document.regions[index + 1]?.textContent.trim()].filter(Boolean).join('\n\n')
+  return {
+    before: previous.length > 480 ? `…${previous.slice(-480)}` : previous,
+    after: next.length > 480 ? `${next.slice(0, 480)}…` : next,
+  }
 }

@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { aiEndpoint, aiPayload, aiResponseText, defaultAiSettings, ollamaModelNames, ollamaReasoningLevels, ollamaShowEndpoint, ollamaTagsEndpoint } from './aiProvider'
+import { aiEndpoint, aiPayload, aiRequestErrorMessage, aiResponseText, defaultAiSettings, ollamaModelNames, ollamaReasoningLevels, ollamaShowEndpoint, ollamaTagsEndpoint } from './aiProvider'
 
 describe('AI provider adapters', () => {
+  it('preserves native command errors and explains browser timeouts', () => {
+    expect(aiRequestErrorMessage('连接 Ollama 失败', 'AI 回答失败')).toBe('连接 Ollama 失败')
+    expect(aiRequestErrorMessage(new DOMException('', 'TimeoutError'), 'AI 回答失败')).toBe('等待 AI 服务回复超时（120 秒）')
+    expect(aiRequestErrorMessage('', 'AI 回答失败')).toBe('AI 回答失败')
+  })
   it('builds Ollama and OpenAI-compatible requests', () => {
     expect(defaultAiSettings).toMatchObject({ provider: 'ollama', model: 'gemma4:e2b' })
     expect(aiEndpoint({ provider: 'ollama', baseUrl: 'http://127.0.0.1:11434/' })).toBe('http://127.0.0.1:11434/api/chat')

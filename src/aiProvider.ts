@@ -5,6 +5,12 @@ export type AiReasoning = string | boolean
 export const openAiReasoningLevels = ['low', 'medium', 'high'] as const
 export const DEFAULT_OLLAMA_CHAT_MODEL = 'gemma4:e2b'
 
+export function aiRequestErrorMessage(error: unknown, fallback: string) {
+  if (error instanceof Error && error.name === 'TimeoutError') return '等待 AI 服务回复超时（120 秒）'
+  const detail = typeof error === 'string' ? error : error instanceof Error ? error.message : ''
+  return detail.trim() || fallback
+}
+
 export type AiSettings = {
   enabled: boolean
   semanticSearch: boolean

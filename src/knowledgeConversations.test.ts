@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { availableKnowledgeSourceIds, citationRegionId, citationState, createKnowledgeMessage, filterKnowledgeConversations, knowledgeArticleReview, knowledgeRetrievalQuery, localDayKey, messagesForKnowledgeQuestion, migrateKnowledgeDocument, recentKnowledgeContext, summarizeKnowledgeActivity, validatedKnowledgeAnswer, type KnowledgeCitation, type KnowledgeMessage, type KnowledgeConversation } from './knowledgeConversations'
+import { availableKnowledgeSourceIds, citationRegionId, citationState, createKnowledgeMessage, filterKnowledgeConversations, knowledgeArticleReview, knowledgeCitationContext, knowledgeDocumentOverview, knowledgeRetrievalQuery, localDayKey, messagesForKnowledgeQuestion, migrateKnowledgeDocument, recentKnowledgeContext, summarizeKnowledgeActivity, validatedKnowledgeAnswer, type KnowledgeCitation, type KnowledgeMessage, type KnowledgeConversation } from './knowledgeConversations'
 import { parseMarkdown } from './parser'
 
 describe('knowledge conversation helpers', () => {
@@ -97,6 +97,15 @@ describe('knowledge conversation helpers', () => {
     expect(knowledgeArticleReview('你觉得这个方法怎么样', [first, second])).toBeNull()
   })
 
+  it('matches file overviews by filename or path and leaves section questions to search', () => {
+    const first = parseMarkdown('docs/AGENTS.md', '# 项目约定\n\n逐项核对。')
+    const second = parseMarkdown('archive/AGENTS.md', '# 历史约定\n\n旧工作流。')
+    expect(knowledgeDocumentOverview('「AGENTS.md」讲了什么？', [first])).toEqual([first])
+    expect(knowledgeDocumentOverview('「AGENTS.md」讲了什么？', [first, second])).toEqual([first, second])
+    expect(knowledgeDocumentOverview('「docs\\AGENTS.md」讲了什么？', [first, second])).toEqual([first])
+    expect(knowledgeDocumentOverview('「Windows 工作流」讲了什么？', [first, second])).toEqual([])
+  })
+
   it('keeps only available unique sources for a new conversation', () => {
     expect(availableKnowledgeSourceIds(['a', 'missing', 'a', 'b'], ['a', 'b', 'c'])).toEqual(['a', 'b'])
   })
@@ -107,6 +116,15 @@ describe('knowledge conversation helpers', () => {
     const outsideWindow = new Date(2026, 9, 5, 15)
     expect(summarizeKnowledgeActivity({ [localDayKey(now)]: 2, [localDayKey(yesterday)]: 1, [localDayKey(outsideWindow)]: 5 }, now))
       .toEqual({ activeDays: 2, answers: 3 })
+  })
+
+  it('keeps the cited snapshot separate from nearby text in a changed document', () => {
+    const document = parseMarkdown('guide.md', '# Guide\n\n前一段。\n\n句首。引用这句。句尾。\n\n后一段。')
+    const region = document.regions.find(item => item.textContent.includes('引用这句。'))!
+    const citation: KnowledgeCitation = { index: 1, documentId: document.id, documentTitle: document.title, documentPath: document.path, regionId: region.id, excerpt: '引用这句。', sourceHash: document.sourceHash }
+    expect(knowledgeCitationContext(citation, document)).toEqual({ before: '前一段。\n\n句首。', after: '句尾。\n\n后一段。' })
+    expect(knowledgeCitationContext(citation, { ...document, sourceHash: 'changed' })).toEqual({ before: '', after: '' })
+    expect(knowledgeCitationContext(citation, undefined)).toEqual({ before: '', after: '' })
   })
 
   it('marks a citation as current, updated, missing, or removed', () => {
