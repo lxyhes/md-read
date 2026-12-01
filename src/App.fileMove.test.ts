@@ -36,7 +36,7 @@ it('moves an open file from the tree into a collapsed folder and keeps the tree 
     if (path === root) return [{ path: folder, name: 'archive', isDirectory: true }, ...(moved ? [] : [file])]
     return path === folder && moved ? [file] : []
   })
-  vi.mocked(moveFilePath).mockImplementation(async () => { moved = true; return null })
+  vi.mocked(moveFilePath).mockImplementation(async () => { moved = true; return { source: null, retainedAssets: 0 } })
 
   const pinia = createPinia()
   const store = useReaderStore(pinia)

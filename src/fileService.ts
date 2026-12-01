@@ -616,7 +616,7 @@ export async function renameMarkdownPath(path: string, nextPath: string): Promis
   return updatedSource
 }
 
-export async function moveFilePath(path: string, nextPath: string): Promise<string | null> {
+export async function moveFilePath(path: string, nextPath: string): Promise<{ source: string | null; retainedAssets: number }> {
   if (!isTauri()) throw new Error('浏览器预览无法移动文件，请使用桌面端打开')
   if (/\.(md|markdown|qmd)$/i.test(path)) {
     const source = await readTextFile(path)
@@ -649,12 +649,26 @@ export async function moveFilePath(path: string, nextPath: string): Promise<stri
       for (const { from, to, url } of replacements.sort((a, b) => b.from - a.from)) {
         nextSource = nextSource.slice(0, from) + url + nextSource.slice(to)
       }
-      await invoke('move_markdown_with_assets', { path, nextPath, expectedSource: source, nextSource, assetFolder, assets: [...copies.keys()] })
-      return nextSource
+      const assets = [...copies.keys()]
+      let sharedAssets = assets
+      if (assets.length) {
+        try {
+          const directory = dirnameOf(path)
+          const siblings = (await readDir(directory))
+            .filter(entry => !entry.isDirectory && /\.(md|markdown|qmd)$/i.test(entry.name))
+            .map(entry => `${directory.replace(/[\\/]$/, '')}/${entry.name}`)
+            .filter(sibling => assetKey(sibling) !== assetKey(path))
+          const otherSources = await Promise.all(siblings.map(sibling => readTextFile(sibling)))
+          const references = otherSources.map(text => text.replace(/(?:%[0-9a-f]{2})+/gi, decodeUrlPath).toLowerCase())
+          sharedAssets = assets.filter(asset => references.some(text => text.includes(asset.split('/').pop()!.toLowerCase())))
+        } catch { /* Preserve originals if we cannot check nearby documents. */ }
+      }
+      const retainedAssets = await invoke<number>('move_markdown_with_assets', { path, nextPath, expectedSource: source, nextSource, assetFolder, assets, sharedAssets })
+      return { source: nextSource, retainedAssets }
     }
   }
   await invoke('move_path_without_overwrite', { path, nextPath })
-  return null
+  return { source: null, retainedAssets: 0 }
 }
 
 export async function copyMarkdownPath(path: string, nextPath: string): Promise<void> {

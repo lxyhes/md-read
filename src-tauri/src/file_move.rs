@@ -25,7 +25,8 @@ pub(crate) fn move_markdown_with_assets(
     next_source: String,
     asset_folder: String,
     assets: Vec<String>,
-) -> Result<(), String> {
+    shared_assets: Vec<String>,
+) -> Result<usize, String> {
     let original = Path::new(&path);
     let destination = Path::new(&next_path);
     let is_markdown = |file: &Path| {
@@ -52,6 +53,7 @@ pub(crate) fn move_markdown_with_assets(
     let next_source = if disk.starts_with('\u{feff}') { format!("\u{feff}{next_source}") } else { next_source };
 
     let mut published_assets = None;
+    let mut originals = Vec::new();
     if !assets.is_empty() {
         let source_dir = original.parent().unwrap().canonicalize().map_err(|error| error.to_string())?;
         let destination_dir = destination.parent().unwrap().canonicalize().map_err(|error| error.to_string())?;
@@ -70,12 +72,19 @@ pub(crate) fn move_markdown_with_assets(
         for (index, asset) in assets.iter().enumerate() {
             let source = Path::new(asset);
             let resolved = source.canonicalize().map_err(|error| format!("无法读取图片 {asset}：{error}"))?;
-            if !resolved.starts_with(&source_dir) || !resolved.is_file() {
+            let is_media = super::is_image(&resolved) || matches!(
+                resolved.extension().and_then(|ext| ext.to_str()).map(str::to_ascii_lowercase).as_deref(),
+                Some("mp4" | "webm" | "mov" | "m4v" | "ogv" | "ogg" | "vtt")
+            );
+            if !resolved.starts_with(&source_dir) || !resolved.is_file() || !is_media {
                 return Err(format!("图片不在原文档目录内：{asset}"));
             }
             let name = source.file_name().and_then(|part| part.to_str()).ok_or("无效的图片文件名")?;
             fs::copy(&resolved, staged.path().join(format!("{}-{name}", index + 1)))
                 .map_err(|error| format!("无法复制图片 {asset}：{error}"))?;
+            if !shared_assets.contains(asset) && fs::symlink_metadata(source).is_ok_and(|metadata| metadata.is_file()) {
+                originals.push(resolved);
+            }
         }
         let published = assets_dir.join(asset_folder);
         rename_without_overwrite(staged.path(), &published).map_err(|error| format!("无法保存图片：{error}"))?;
@@ -99,7 +108,11 @@ pub(crate) fn move_markdown_with_assets(
             let _ = fs::remove_dir_all(directory);
         }
     }
-    result
+    result?;
+    // The new document and its images are already readable. Report any originals
+    // that could not be removed without discarding the completed move.
+    let removed = originals.iter().filter(|asset| fs::remove_file(asset).is_ok()).count();
+    Ok(assets.len() - removed)
 }
 
 #[cfg(windows)]
@@ -130,16 +143,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn copies_shared_images_only_when_the_document_can_move() {
+    fn moves_owned_images_and_keeps_shared_images_only_when_the_document_can_move() {
         let root = tempfile::tempdir().unwrap();
         let folder = root.path().join("目标");
         fs::create_dir(&folder).unwrap();
         let source = root.path().join("文档.md");
         let destination = folder.join("文档.md");
         let image = root.path().join("封面.png");
+        let shared = root.path().join("共享.png");
         let asset = folder.join(".moyue-assets/moved-test/1-封面.png");
         fs::write(&source, "\u{feff}![封面](封面.png)\r\n").unwrap();
         fs::write(&image, b"image").unwrap();
+        fs::write(&shared, b"shared").unwrap();
         fs::write(&destination, "同名").unwrap();
         let move_file = || {
             move_markdown_with_assets(
@@ -148,19 +163,22 @@ mod tests {
                 "![封面](封面.png)\r\n".into(),
                 "![封面](.moyue-assets/moved-test/1-封面.png)\r\n".into(),
                 "moved-test".into(),
-                vec![image.to_string_lossy().into_owned()],
+                vec![image.to_string_lossy().into_owned(), shared.to_string_lossy().into_owned()],
+                vec![shared.to_string_lossy().into_owned()],
             )
         };
 
         assert!(move_file().is_err());
         assert!(source.exists());
+        assert!(image.exists());
         assert_eq!(fs::read_to_string(&destination).unwrap(), "同名");
         assert!(!asset.exists());
 
         fs::remove_file(&destination).unwrap();
-        move_file().unwrap();
+        assert_eq!(move_file().unwrap(), 1);
         assert!(!source.exists());
-        assert_eq!(fs::read(&image).unwrap(), b"image");
+        assert!(!image.exists());
+        assert_eq!(fs::read(&shared).unwrap(), b"shared");
         assert_eq!(fs::read(&asset).unwrap(), b"image");
         assert_eq!(
             fs::read_to_string(destination).unwrap(),

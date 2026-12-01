@@ -1,12 +1,12 @@
 import { expect, it, vi } from 'vitest'
 import { invoke } from '@tauri-apps/api/core'
-import { readTextFile, stat } from '@tauri-apps/plugin-fs'
+import { readDir, readTextFile, stat } from '@tauri-apps/plugin-fs'
 import { moveFilePath } from './fileService'
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), isTauri: () => true }))
-vi.mock('@tauri-apps/plugin-fs', () => ({ readTextFile: vi.fn(), stat: vi.fn() }))
+vi.mock('@tauri-apps/plugin-fs', () => ({ readDir: vi.fn(), readTextFile: vi.fn(), stat: vi.fn() }))
 
-it('keeps moved Markdown images readable while retaining the original files and Markdown formatting', async () => {
+it('moves Markdown images, detects shared originals, and preserves Markdown formatting', async () => {
   const original = 'E:/notes/draft.md'
   const destination = 'E:/notes/archive/draft.md'
   const lines = [
@@ -26,9 +26,12 @@ it('keeps moved Markdown images readable while retaining the original files and 
     '```',
   ]
   const source = lines.join('\r\n')
-  vi.mocked(readTextFile).mockResolvedValueOnce(source)
+  vi.mocked(readTextFile).mockResolvedValueOnce(source).mockResolvedValueOnce('![共享](images/封%20面.png)')
+  vi.mocked(readDir).mockResolvedValue([{ name: 'draft.md', isFile: true, isDirectory: false, isSymlink: false }, { name: 'other.md', isFile: true, isDirectory: false, isSymlink: false }])
   vi.mocked(stat).mockResolvedValue({ isFile: true } as Awaited<ReturnType<typeof stat>>)
-  const moved = await moveFilePath(original, destination)
+  vi.mocked(invoke).mockResolvedValueOnce(1)
+  const { source: moved, retainedAssets } = await moveFilePath(original, destination)
+  expect(retainedAssets).toBe(1)
 
   const [, args] = vi.mocked(invoke).mock.calls[0]
   const assetFolder = args && 'assetFolder' in args ? args.assetFolder : undefined
@@ -52,5 +55,6 @@ it('keeps moved Markdown images readable while retaining the original files and 
     nextSource: moved,
     assetFolder,
     assets: ['E:/notes/images/封 面.png', 'E:/notes/images/absolute.png'],
+    sharedAssets: ['E:/notes/images/封 面.png'],
   })
 })

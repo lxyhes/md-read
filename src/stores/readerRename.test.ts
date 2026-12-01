@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { parseMarkdown } from '../parser'
 import { useReaderStore } from './reader'
 import { saveDocument, deleteDocument, loadAnnotations, loadDocumentSnapshots, loadDocumentSnapshotsAsync, saveDocumentSnapshot, getProgress } from '../persistence'
-import { createRemoteAssetMap } from '../fileService'
+import { createRemoteAssetMap, createTauriAssetMap, readMarkdownPath } from '../fileService'
 
 vi.mock('../persistence', () => ({
   deleteAnnotation: vi.fn(), deleteDocument: vi.fn(), getLocalProgress: vi.fn(),
@@ -12,6 +12,7 @@ vi.mock('../persistence', () => ({
 }))
 vi.mock('../fileService', () => ({
   authorizeMarkdownAssets: vi.fn(), createRemoteAssetMap: vi.fn(), createTauriAssetMap: vi.fn(),
+  readMarkdownPath: vi.fn(),
   openMarkdownFile: vi.fn(), openMarkdownFolder: vi.fn(), resolveMarkdownAssetUrl: (path: string, url: string, assets?: Record<string, string>) => resolveAssetUrl(path, url, assets),
 }))
 
@@ -211,5 +212,34 @@ describe('restoring saved reader documents', () => {
     await store.openDocument(second.id)
     expect(createRemoteAssetMap).toHaveBeenCalledTimes(1)
     vi.unstubAllGlobals()
+  })
+
+  it.each([true, false])('resolves local images before activating a restored tab (disk readable: %s)', async (readable) => {
+    vi.stubGlobal('document', {
+      documentElement: { style: { setProperty: vi.fn() } },
+      getElementById: () => ({ textContent: '' }),
+    })
+    try {
+      const path = 'C:/BaiduSyncdisk/note.md'
+      const saved = parseMarkdown(path, '![图片](old.png)')
+      const imagePath = readable ? './.moyue-assets/diagram.png' : 'old.png'
+      vi.mocked(loadDocumentSnapshotsAsync).mockResolvedValue([saved])
+      if (readable) vi.mocked(readMarkdownPath).mockResolvedValue(`![图片](${imagePath})`)
+      else vi.mocked(readMarkdownPath).mockRejectedValue(new Error('File unavailable'))
+      let finishImages!: (assets: Record<string, string>) => void
+      vi.mocked(createTauriAssetMap).mockReturnValue(new Promise(resolve => { finishImages = resolve }))
+      const store = useReaderStore()
+
+      const opening = store.bootstrap()
+      await vi.waitFor(() => expect(createTauriAssetMap).toHaveBeenCalledWith(path, expect.arrayContaining([imagePath])))
+      expect(readMarkdownPath).toHaveBeenCalledExactlyOnceWith(path)
+      expect(store.currentDocument).toBeNull()
+      finishImages({ [imagePath]: 'blob:resolved-diagram' })
+      await opening
+
+      expect(store.currentDocument?.regions[0]?.html).toContain('blob:resolved-diagram')
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

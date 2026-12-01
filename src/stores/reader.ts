@@ -1,7 +1,7 @@
 import { computed, ref, shallowRef } from 'vue'
 import { defineStore } from 'pinia'
 import { deleteAnnotation, deleteDocument, getLocalProgress, getProgress, loadAnnotations, loadDocumentSnapshots, loadDocumentSnapshotsAsync, saveAnnotation, saveDocument, saveDocumentSnapshot, saveProgress } from '../persistence'
-import { authorizeMarkdownAssets, createRemoteAssetMap, createTauriAssetMap, downloadMarkdownImages, openMarkdownFile, openMarkdownFolder, resolveMarkdownAssetUrl, writeMarkdownFile, type OpenedFile } from '../fileService'
+import { authorizeMarkdownAssets, createRemoteAssetMap, createTauriAssetMap, downloadMarkdownImages, openMarkdownFile, openMarkdownFolder, readMarkdownPath, resolveMarkdownAssetUrl, writeMarkdownFile, type OpenedFile } from '../fileService'
 import { builtInThemes, cssVariables, defaultTokens } from '../themes'
 import { interfaceFont } from '../fonts'
 import { parseMarkdown } from '../parser'
@@ -37,7 +37,7 @@ export const useReaderStore = defineStore('reader', () => {
   const recentDocuments = computed(() => documents.value.filter((document) => !hiddenRecentDocuments.value.has(document.id)))
   const documentAssets = new Map<string, Record<string, string>>()
   const pendingImports = new Map<string, ReaderDocument>()
-  const restoredDocumentIds = new Set<string>()
+  const restoredDocuments = new Map<string, Promise<void> | null>()
   let openDocumentRequest = 0
   const openDocumentIds = ref<string[]>([])
   const currentDocumentId = ref<string | null>(null)
@@ -285,7 +285,7 @@ export const useReaderStore = defineStore('reader', () => {
         try { return parseMarkdown(document.path, document.source) }
         catch { return document }
       })
-      saved.forEach((document) => restoredDocumentIds.add(document.id))
+      saved.forEach((document) => restoredDocuments.set(document.id, null))
     }
     else {
       const { parseMarkdown } = await import('../parser')
@@ -301,25 +301,37 @@ export const useReaderStore = defineStore('reader', () => {
   async function importFiles() { return addOpenedFiles(await openMarkdownFile()) }
   async function importFolder() { return addOpenedFiles(await openMarkdownFolder()) }
 
+  async function refreshRestoredDocument(document: ReaderDocument) {
+    try {
+      let source = document.source
+      if (/^(?:[A-Za-z]:[\\/]|\/|\\\\)/.test(document.path)) {
+        try { source = await readMarkdownPath(document.path) }
+        catch { /* Keep the snapshot readable when the original file is unavailable. */ }
+      }
+      if (pendingImports.has(document.id)) publishImports()
+      if (!documents.value.includes(document)) return
+      const refreshed = await parseOpenedFile({ path: document.path, source })
+      if (pendingImports.has(document.id)) publishImports()
+      if (!documents.value.includes(document)) return
+      documents.value = documents.value.map((item) => item === document ? refreshed : item)
+      await saveDocumentSnapshot(refreshed)
+    } catch {
+      // Keep the snapshot readable if asset resolution or persistence fails.
+    } finally {
+      restoredDocuments.delete(document.id)
+    }
+  }
+
   async function openDocument(id: string, options: { deferProgress?: boolean; recordRecent?: boolean } = {}) {
     if (pendingImports.has(id)) publishImports()
     const document = documents.value.find((item) => item.id === id)
     if (!document) return
     const request = ++openDocumentRequest
-    const needsRestoreRefresh = restoredDocumentIds.has(id)
-    if (needsRestoreRefresh && !options.deferProgress) {
-      restoredDocumentIds.delete(id)
-      try {
-        const refreshed = await parseOpenedFile({ path: document.path, source: document.source })
-        if (pendingImports.has(id)) publishImports()
-        if (documents.value.includes(document)) {
-          documents.value = documents.value.map((item) => item.id === id ? refreshed : item)
-          await saveDocumentSnapshot(refreshed)
-        }
-      } catch {
-        // Keep the persisted snapshot available when a local asset cannot be refreshed.
-      }
-      if (request !== openDocumentRequest) return
+    if (restoredDocuments.has(id)) {
+      const refreshing = restoredDocuments.get(id) ?? refreshRestoredDocument(document)
+      restoredDocuments.set(id, refreshing)
+      await refreshing
+      if (request !== openDocumentRequest || !documents.value.some(item => item.id === id)) return
     }
     const keepCleanMode = mode.value === 'clean'
     if (options.recordRecent !== false) updateHiddenRecentDocuments([], [id])
@@ -347,20 +359,6 @@ export const useReaderStore = defineStore('reader', () => {
       }).catch(() => {})
     } else {
       applyProgress(await getProgress(id))
-    }
-    if (needsRestoreRefresh && options.deferProgress) {
-      restoredDocumentIds.delete(id)
-      try {
-        const refreshed = await parseOpenedFile({ path: document.path, source: document.source })
-        if (pendingImports.has(id)) publishImports()
-        const latest = documents.value.find((item) => item.id === id)
-        if (latest && latest.sourceHash === document.sourceHash) {
-          documents.value = documents.value.map((item) => item.id === id ? refreshed : item)
-          await saveDocumentSnapshot(refreshed)
-        }
-      } catch {
-        // Keep the persisted snapshot visible when a local asset cannot be refreshed.
-      }
     }
   }
 

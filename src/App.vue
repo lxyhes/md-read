@@ -5069,7 +5069,7 @@ async function moveFileToDirectory(file: FileTreeEntry, directory: string) {
   busyAction.value = 'file'
   filesystemMovingSource.value = sourceKey
   try {
-    const movedSource = await moveFilePath(file.path, nextPath)
+    const { source: movedSource, retainedAssets } = await moveFilePath(file.path, nextPath)
     const document = store.documents.find(item => filePathKey(item.path) === filePathKey(file.path))
     let syncFailed = false
     try {
@@ -5092,7 +5092,8 @@ async function moveFileToDirectory(file: FileTreeEntry, directory: string) {
     await refreshFilesystemDirectory(directory)
     const destination = filesystemNodeAt(directory)
     if (destination) await expandFilesystemTree(destination)
-    notify(`已移动到 ${directory}${syncFailed ? '，但阅读记录同步失败' : ''}`)
+    const retainedNotice = retainedAssets ? `，原目录保留 ${retainedAssets} 个共享或无法清理的资源` : ''
+    notify(`已移动到 ${directory}${retainedNotice}${syncFailed ? '，但阅读记录同步失败' : ''}`)
   } catch (error) {
     notify(`${file.name} 移动失败：${error instanceof Error ? error.message : String(error)}`)
   } finally {
