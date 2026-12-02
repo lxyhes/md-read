@@ -13,7 +13,7 @@ it('keeps document tabs and view controls usable when switching documents in the
   vi.spyOn(store, 'bootstrap').mockResolvedValue()
   await store.addOpenedFiles([
     { path: 'plain.md', source: '没有章节的正文。' },
-    { path: 'outline.md', source: '# 大纲\n\n## 章节\n\n章节内容。' },
+    { path: 'outline.md', source: '# 大纲\n\n这是文档的导读。\n\n## 章节\n\n章节内容。' },
     { path: 'flow.md', source: '# 流程\n\n## 流程章节\n\n```mermaid\nflowchart LR\nA --> B\n```' },
   ], { persist: false })
   const host = document.body.appendChild(document.createElement('div'))
@@ -45,6 +45,13 @@ it('keeps document tabs and view controls usable when switching documents in the
 
     tab('outline.md').click()
     await vi.waitFor(() => expect(host.querySelector('.tree-root')?.textContent).toContain('大纲'))
+    const intro = host.querySelector<HTMLButtonElement>('.tree-root-intro .tree-summary-leaf')!
+    expect(intro.dataset.mindmapNode).toBe('0.0')
+    expect(host.querySelector('.tree-root-children .tree-branch-label')?.getAttribute('data-mindmap-node')).toBe('0.1')
+    intro.click()
+    await nextTick()
+    expect(intro.closest('.tree-root-intro')?.classList.contains('is-intro-selected')).toBe(true)
+    expect(document.querySelector('.tree-summary-popover')?.textContent).toContain('这是文档的导读。')
     mode('Markdown').click()
     await nextTick()
     expect(mode('Markdown').getAttribute('aria-selected')).toBe('true')
@@ -56,10 +63,7 @@ it('keeps document tabs and view controls usable when switching documents in the
   }
 })
 
-it.each([
-  { tab: '思维导图', branch: '.tree-branch-toggle' },
-  { tab: '并排', branch: '.reader-mindmap summary' },
-])('opens the shared image viewer from $tab', async ({ tab, branch }) => {
+it.each(['思维导图', '并排'])('opens the shared image viewer from %s', async (tab) => {
   const pinia = createPinia()
   const store = useReaderStore(pinia)
   vi.spyOn(store, 'bootstrap').mockResolvedValue()
@@ -87,14 +91,14 @@ it.each([
       const canvas = host.querySelector('.reader-mindmap-scroll')!
       const motion = host.querySelector<HTMLButtonElement>('.reader-mindmap-options [aria-pressed]')!
       expect(canvas).toBe(host.querySelector('.reader-viewport'))
-      expect(canvas.classList.contains('has-animated-branches')).toBe(true)
+      expect(canvas.classList.contains('has-mindmap-path-motion')).toBe(true)
       expect(motion.getAttribute('aria-pressed')).toBe('true')
       motion.click()
       await nextTick()
-      expect(canvas.classList.contains('has-animated-branches')).toBe(false)
+      expect(canvas.classList.contains('has-mindmap-path-motion')).toBe(false)
       expect(motion.getAttribute('aria-pressed')).toBe('false')
     }
-    host.querySelector<HTMLElement>(branch)!.click()
+    host.querySelector<HTMLButtonElement>('.tree-node-row > .tree-expand-step')!.click()
     await nextTick()
     host.querySelector<HTMLElement>('.tree-summary-leaf')!.click()
     await nextTick()
@@ -209,7 +213,7 @@ it('opens flowchart playback from the mind map and lets the reader stop it', asy
   }
 })
 
-it('reveals folded matches and returns to the exact node after reading its source', async () => {
+it('selects titles separately, disambiguates matches, and preserves branches after reading the source', async () => {
   const pinia = createPinia()
   const store = useReaderStore(pinia)
   vi.spyOn(store, 'bootstrap').mockResolvedValue()
@@ -224,6 +228,8 @@ it('reveals folded matches and returns to the exact node after reading its sourc
   app.mount(host)
   const button = (label: string) => [...host.querySelectorAll('button')].find(element => element.textContent?.trim() === label)!
   const selected = () => host.querySelector<HTMLElement>('.is-mindmap-selected')
+  const node = (path: string) => host.querySelector<HTMLElement>(`[data-mindmap-node="${path}"]`)
+  const toggle = (path: string) => node(path)!.parentElement!.querySelector<HTMLButtonElement>('.tree-expand-step')!
   try {
     await vi.waitFor(() => expect(button('思维导图')).toBeDefined())
     button('思维导图').click()
@@ -231,6 +237,16 @@ it('reveals folded matches and returns to the exact node after reading its sourc
     const toolbar = host.querySelector('.reader-mindmap-heading')
     const viewport = host.querySelector('.reader-viewport')!
     expect(toolbar?.parentElement?.nextElementSibling).toBe(viewport)
+    node('0.0')!.click()
+    await nextTick()
+    expect(selected()).toBe(node('0.0'))
+    expect(toggle('0.0').getAttribute('aria-expanded')).toBe('false')
+    toggle('0.0').click()
+    await nextTick()
+    node('0.0')!.click()
+    await nextTick()
+    expect(toggle('0.0').getAttribute('aria-expanded')).toBe('true')
+    expect(node('0.0.0')).not.toBeNull()
     const search = host.querySelector<HTMLInputElement>('input[aria-label="搜索节点"]')!
     search.value = '当前受理额度'
     search.dispatchEvent(new Event('input', { bubbles: true }))
@@ -241,6 +257,15 @@ it('reveals folded matches and returns to the exact node after reading its sourc
     host.querySelector<HTMLButtonElement>('[aria-label="下一个匹配节点"]')!.click()
     await nextTick()
     expect(selected()?.dataset.mindmapNode).toBe('0.1.0')
+    host.querySelector<HTMLButtonElement>('[aria-label="上一个匹配节点"]')!.click()
+    await nextTick()
+    const matches = [...host.querySelectorAll<HTMLButtonElement>('.reader-mindmap-results button')]
+    expect(matches.map(match => match.textContent)).toEqual(['第一章 → 当前受理额度', '第二章 → 当前受理额度'])
+    matches[1].click()
+    await nextTick()
+    expect(selected()).toBe(node('0.1.0'))
+    expect(document.activeElement).toBe(selected())
+    expect(host.querySelector('.reader-mindmap-results')).toBeNull()
 
     button('聚焦分支').click()
     await nextTick()
@@ -256,16 +281,27 @@ it('reveals folded matches and returns to the exact node after reading its sourc
     expect(splitMap?.previousElementSibling).toBe(toolbar)
     expect(splitMap?.querySelector('.is-mindmap-selected')?.getAttribute('data-mindmap-node')).toBe('0.1.0')
     expect(store.activeHeadingId).toBe(store.currentDocument?.headings.filter(heading => heading.text === '当前受理额度')[1]?.id)
+    expect(toggle('0.0').getAttribute('aria-expanded')).toBe('false')
+    toggle('0.0').click()
+    await nextTick()
+    expect(selected()).toBe(node('0.1.0'))
+    expect(toggle('0.0').getAttribute('aria-expanded')).toBe('true')
+    toggle('0.0').click()
+    await nextTick()
+    node('0.0')!.click()
+    await nextTick()
+    expect(toggle('0.0').getAttribute('aria-expanded')).toBe('false')
 
     button('回到导图节点').click()
     await nextTick()
     expect(button('思维导图').getAttribute('aria-selected')).toBe('true')
     expect(toolbar?.parentElement?.nextElementSibling).toBe(viewport)
     expect(selected()?.dataset.mindmapNode).toBe('0.1.0')
+    expect(toggle('0.0').getAttribute('aria-expanded')).toBe('true')
     button('回到中心').click()
     await nextTick()
     expect(selected()?.dataset.mindmapNode).toBe('0')
-    expect(host.querySelector('[data-mindmap-node="0.1"]')?.getAttribute('aria-expanded')).toBe('true')
+    expect(toggle('0.1').getAttribute('aria-expanded')).toBe('true')
   } finally {
     app.unmount()
     host.remove()

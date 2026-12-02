@@ -870,10 +870,12 @@ const readerAtBottom = computed(() => readerScrollPercent.value >= 0.99)
 const readerDisplayMode = ref<'markdown' | 'mindmap' | 'split' | 'html'>('markdown')
 const mindmapMotion = ref(true)
 const mindmapQuery = ref('')
+const mindmapResultsOpen = ref(false)
+const mindmapSearchInput = ref<InstanceType<typeof Input> | null>(null)
 const mindmapSelectedPath = ref('')
 const mindmapFocusedPath = ref('')
 const mindmapReturnPath = ref('')
-const mindmapReveal = ref<{ path: string; openTarget?: boolean }>()
+const mindmapBranches = ref({ mindmap: new Set(['0']), split: new Set(['0']) })
 const mindmapPanel = ref<HTMLElement | null>(null)
 const splitMindmapViewport = ref<HTMLElement | null>(null)
 const readerSidebarAvailable = computed(() => store.mode !== 'focus' && store.mode !== 'clean')
@@ -914,11 +916,28 @@ const mindmapMatches = computed(() => {
 })
 const mindmapMatchIndex = computed(() => mindmapMatches.value.indexOf(mindmapSelectedPath.value))
 const mindmapSelectedNode = computed(() => mindmapNodes.value.get(mindmapSelectedPath.value))
+const mindmapExpanded = computed(() => mindmapBranches.value[readerDisplayMode.value === 'split' ? 'split' : 'mindmap'])
 const mindmapNavigation = computed(() => ({
   selected: mindmapSelectedPath.value,
   focused: mindmapFocusedPath.value,
-  reveal: mindmapReveal.value,
+  expanded: mindmapExpanded.value,
+  setExpanded: setMindmapExpanded,
 }))
+function setMindmapExpanded(path: string, open: boolean, all: boolean) {
+  const paths = all
+    ? [...mindmapNodes.value].filter(([key, node]) => node.children.length && (key === path || key.startsWith(path + '.'))).map(([key]) => key)
+    : [path]
+  for (const key of paths) {
+    if (open) mindmapExpanded.value.add(key)
+    else mindmapExpanded.value.delete(key)
+  }
+}
+function openMindmapPath(path: string, expanded: Set<string>, openTarget = false) {
+  if (openTarget && mindmapNodes.value.get(path)?.children.length) expanded.add(path)
+  for (let end = path.lastIndexOf('.'); end >= 0; end = path.lastIndexOf('.', end - 1)) {
+    expanded.add(path.slice(0, end))
+  }
+}
 function centerSplitMindmapNode(element: HTMLElement) {
   const viewport = splitMindmapViewport.value
   if (!viewport || getComputedStyle(viewport).overflowY !== 'auto') return false
@@ -929,7 +948,7 @@ function centerSplitMindmapNode(element: HTMLElement) {
 }
 function revealMindmapNode(path: string, focus = false, openTarget = false) {
   mindmapSelectedPath.value = path
-  mindmapReveal.value = { path, openTarget }
+  openMindmapPath(path, mindmapExpanded.value, openTarget)
   void nextTick(() => {
     const element = mindmapPanel.value?.querySelector<HTMLElement>(`[data-mindmap-node="${path}"]`)
     if (!element) return
@@ -941,15 +960,35 @@ function revealMindmapNode(path: string, focus = false, openTarget = false) {
 }
 function selectMindmapNode(path: string) {
   mindmapSelectedPath.value = path
-  mindmapReveal.value = undefined
+}
+function mindmapResultLabel(path: string) {
+  const labels = [mindmapNodes.value.get(path)?.label]
+  for (let end = path.lastIndexOf('.'); end > 1; end = path.lastIndexOf('.', end - 1)) {
+    labels.unshift(mindmapNodes.value.get(path.slice(0, end))?.label)
+  }
+  return labels.join(' → ')
+}
+function chooseMindmapMatch(path: string, focus = false) {
+  mindmapFocusedPath.value = ''
+  if (focus) mindmapResultsOpen.value = false
+  revealMindmapNode(path, focus)
+}
+function onMindmapSearchFocusout(event: FocusEvent) {
+  if (!(event.currentTarget instanceof HTMLElement) || !(event.relatedTarget instanceof Node)
+    || !event.currentTarget.contains(event.relatedTarget)) mindmapResultsOpen.value = false
+}
+function closeMindmapResults(event: KeyboardEvent) {
+  if (!mindmapResultsOpen.value || !mindmapMatches.value.length || event.isComposing || event.keyCode === 229) return
+  event.stopPropagation()
+  mindmapSearchInput.value?.focus()
+  mindmapResultsOpen.value = false
 }
 function navigateMindmapMatches(direction: number) {
   const count = mindmapMatches.value.length
   if (!count) return
   const index = mindmapMatchIndex.value
   const next = index < 0 ? (direction > 0 ? 0 : count - 1) : (index + direction + count) % count
-  if (mindmapFocusedPath.value) mindmapFocusedPath.value = ''
-  revealMindmapNode(mindmapMatches.value[next])
+  chooseMindmapMatch(mindmapMatches.value[next])
 }
 function onMindmapSearchEnter(event: KeyboardEvent) {
   if (event.isComposing || event.keyCode === 229) return
@@ -970,7 +1009,7 @@ function jumpFromMindmapToSource() {
   if (!regionId) return
   const enteringSplit = readerDisplayMode.value === 'mindmap'
   mindmapReturnPath.value = mindmapSelectedPath.value
-  if (enteringSplit) mindmapReveal.value = { path: mindmapSelectedPath.value }
+  if (enteringSplit) openMindmapPath(mindmapSelectedPath.value, mindmapBranches.value.split)
   scrollToHeading(regionId)
   if (enteringSplit) void nextTick(() => {
     const selected = splitMindmapViewport.value?.querySelector<HTMLElement>('.is-mindmap-selected')
@@ -985,10 +1024,11 @@ function returnToMindmapNode() {
 }
 watch(() => [store.currentDocumentId, store.currentDocument?.sourceHash], () => {
   mindmapQuery.value = ''
+  mindmapResultsOpen.value = false
   mindmapSelectedPath.value = ''
   mindmapFocusedPath.value = ''
   mindmapReturnPath.value = ''
-  mindmapReveal.value = undefined
+  mindmapBranches.value = { mindmap: new Set(['0']), split: new Set(['0']) }
 })
 const mindmapFlowcharts = computed(() => {
   let heading = ''
@@ -6374,6 +6414,7 @@ function onReaderWheel(event: WheelEvent) {
     return
   }
   if (event.ctrlKey || event.metaKey || event.shiftKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return
+  if (event.target instanceof Element && event.target.closest('.reader-mindmap-results')) return
   const mindmapViewport = splitMindmapViewport.value
   if (event.target instanceof Node && mindmapViewport?.contains(event.target)
     && mindmapViewport.scrollHeight > mindmapViewport.clientHeight) return
@@ -7812,7 +7853,7 @@ async function requestFullscreen() {
           <div class="reader-column">
             <div id="reader-mindmap-toolbar"></div>
             <div ref="readerViewport" class="reader-viewport"
-              v-bind="!editorOpen && readerDisplayMode === 'mindmap' ? { class: ['reader-mindmap-scroll', { 'has-animated-branches': mindmapMotion }], role: 'region', 'aria-label': '思维导图画布', tabindex: 0 } : {}"
+              v-bind="!editorOpen && readerDisplayMode === 'mindmap' ? { class: ['reader-mindmap-scroll', { 'has-mindmap-path-motion': mindmapMotion }], role: 'region', 'aria-label': '思维导图画布', tabindex: 0 } : {}"
               @scroll="onReaderScroll" @wheel="onReaderWheel" @pointerdown="onReaderPointerDown" @mouseup="captureSelection">
               <div v-if="exporting" class="editor-safety-notice" role="status">正在生成完整导出文件…</div>
               <div v-if="editorOpen" class="editor-surface" :class="{ 'editor-typewriter-mode': advancedSettings.typewriterMode, 'is-course-outline': editorCourseOutline }" @contextmenu="openEditorContextMenu">
@@ -7904,13 +7945,13 @@ async function requestFullscreen() {
                 </TextSelectionSurface>
                 <div v-if="readerDisplayMode === 'mindmap' || readerDisplayMode === 'split'" ref="mindmapPanel" class="reader-mindmap">
                   <Teleport defer to="#reader-mindmap-toolbar" :disabled="readerDisplayMode !== 'mindmap'">
-                  <div class="reader-mindmap-heading">
+                  <div class="reader-mindmap-heading" @focusout="onMindmapSearchFocusout" @keydown.esc="closeMindmapResults">
                     <div class="reader-mindmap-title-row">
                       <h2>章节脉络</h2>
                     </div>
                     <div v-if="currentMindmap?.children.length" class="reader-mindmap-tools" role="group" aria-label="导图导航">
                       <div class="reader-mindmap-search">
-                        <Input v-model="mindmapQuery" size="small" placeholder="搜索节点" :input-attrs="{ 'aria-label': '搜索节点' }" @keydown.enter="onMindmapSearchEnter" />
+                        <Input ref="mindmapSearchInput" v-model="mindmapQuery" size="small" placeholder="搜索节点" :input-attrs="{ 'aria-label': '搜索节点' }" @focus="mindmapResultsOpen = true" @click="mindmapResultsOpen = true" @update:model-value="mindmapResultsOpen = true" @keydown.enter="onMindmapSearchEnter" />
                         <Button size="small" type="text" aria-label="上一个匹配节点" :disabled="!mindmapMatches.length" @click="navigateMindmapMatches(-1)"><AppIcon name="chevron-up" :size="14" /></Button>
                         <Button size="small" type="text" aria-label="下一个匹配节点" :disabled="!mindmapMatches.length" @click="navigateMindmapMatches(1)"><AppIcon name="chevron-down" :size="14" /></Button>
                         <small v-if="mindmapQuery.trim()" role="status">{{ mindmapMatchIndex >= 0 ? `${mindmapMatchIndex + 1} / ${mindmapMatches.length}` : mindmapMatches.length ? `${mindmapMatches.length} 个匹配` : '无匹配节点' }}</small>
@@ -7927,12 +7968,16 @@ async function requestFullscreen() {
                       </Button>
                     </div>
                     <div v-if="readerDisplayMode === 'mindmap' && currentMindmap?.children.length" class="reader-mindmap-options">
-                      <Button type="text" size="small" :aria-pressed="mindmapMotion" @click="mindmapMotion = !mindmapMotion">连线动效</Button>
-                      <Popover trigger="click" placement="bottomRight" content="点击节点展开一层，点击双箭头展开或收起整个分支。">
+                      <Button type="text" size="small" :aria-pressed="mindmapMotion" @click="mindmapMotion = !mindmapMotion">路径淡入</Button>
+                      <Popover trigger="click" placement="bottomRight" content="点击标题选中节点，点击加减号展开或收起一层，点击双箭头操作整个分支。">
                         <Button type="text" size="small" aria-label="导图操作说明"><AppIcon name="info" :size="16" /></Button>
                       </Popover>
                     </div>
-                    <small v-else-if="readerDisplayMode === 'split' && currentMindmap">点击节点展开一层，点击双箭头展开或收起整个分支</small>
+                    <ul v-if="mindmapResultsOpen && mindmapMatches.length" class="reader-mindmap-results" aria-label="节点搜索结果">
+                      <li v-for="path in mindmapMatches" :key="path">
+                        <button type="button" :aria-current="path === mindmapSelectedPath ? 'true' : undefined" @click="chooseMindmapMatch(path, true)">{{ mindmapResultLabel(path) }}</button>
+                      </li>
+                    </ul>
                   </div>
                   </Teleport>
                   <TreeDiagram v-if="currentMindmap && readerDisplayMode === 'mindmap'" :node="currentMindmap" root horizontal node-path="0" :navigation="mindmapNavigation" :resolve-url="resolveMindmapUrl" @select-node="selectMindmapNode" @open-link="openExternalLink" @open-image="openDocumentImage" />

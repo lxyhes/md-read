@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>墨阅 · 阅读工作台</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --canvas: #f5f5f7;
+      --glass: rgba(255, 255, 255, .8);
+      --ink: #1d1d1f;
+      --muted: #86868b;
+      --secondary-ink: #626268;
+      --blue: #0071e3;
+      --blue-ink: #0059b8;
+      --hairline: rgba(29, 29, 31, .09);
+      --radius: 24px;
+      --spring: cubic-bezier(.22, 1.35, .38, 1);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+      color: var(--ink);
+      background: var(--canvas);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; font-size: 15px; line-height: 1.55; }
+    button, input { font: inherit; }
+    button { cursor: pointer; }
+    button:disabled { cursor: default; }
+    button:focus-visible, a:focus-visible, summary:focus-visible {
+      outline: 3px solid rgb(0 113 227 / 55%);
+      outline-offset: 3px;
+    }
+    h1, h2, h3, p { margin: 0; }
+    h1, h2, h3 { font-weight: 700; }
+    .icon { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+    .icon-library { position: absolute; width: 0; height: 0; overflow: hidden; }
+
+    /* 光球在独立背景层移动，卡片只模糊背后的颜色。 */
+    .ambient { position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: -1; }
+    .orb { position: absolute; border-radius: 50%; filter: blur(80px); animation: drift 18s ease-in-out infinite alternate; }
+    .orb-blue { width: 430px; height: 360px; background: #c7e1ff; top: 6%; left: -80px; }
+    .orb-violet { width: 490px; height: 410px; background: #e2d7ff; top: 20%; right: -110px; animation-delay: -7s; }
+    .orb-ice { width: 350px; height: 340px; background: #d9eeff; bottom: -165px; left: 39%; animation-delay: -12s; }
+    @keyframes drift { to { transform: translate3d(42px, -32px, 0) scale(1.12); } }
+
+    .top { border-bottom: 1px solid var(--hairline); background: rgb(245 245 247 / 78%); backdrop-filter: blur(20px); }
+    .top-inner, main { width: min(1120px, calc(100% - 48px)); margin-inline: auto; }
+    .top-inner { min-height: 65px; display: flex; align-items: center; justify-content: space-between; gap: 18px; }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: inherit; text-decoration: none; white-space: nowrap; }
+    .brand-icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 11px; color: #fff; background: linear-gradient(150deg, #338ef6, #005bbf); box-shadow: inset 0 1px 0 rgb(255 255 255 / 35%); }
+    .brand-icon .icon { width: 19px; height: 19px; }
+    .search { display: flex; align-items: center; gap: 8px; width: min(100%, 244px); padding: 6px 8px 6px 11px; background: #eaecef; border: 1px solid transparent; border-radius: 10px; color: var(--secondary-ink); }
+    .search:focus-within { border-color: var(--blue); box-shadow: 0 0 0 3px rgb(0 113 227 / 19%); }
+    .search .icon { width: 16px; height: 16px; }
+    .search input { width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--ink); font-size: 13px; }
+    .search kbd { flex: none; padding: 1px 5px; border: 1px solid var(--hairline); border-radius: 5px; color: var(--secondary-ink); font: 11px/1.5 var(--system-font, system-ui); white-space: nowrap; }
+
+    main { padding-block: 42px 48px; }
+    .page-heading { display: flex; justify-content: space-between; align-items: end; gap: 16px; margin-bottom: 28px; }
+    .page-heading h1 { font-size: clamp(34px, 5vw, 52px); line-height: 1.12; letter-spacing: -.055em; }
+    .page-heading p { margin-top: 7px; color: var(--secondary-ink); }
+    .button { display: inline-flex; justify-content: center; align-items: center; gap: 7px; min-height: 40px; padding: 8px 15px; border: 1px solid transparent; border-radius: 12px; white-space: nowrap; font-size: 13px; font-weight: 600; transition: transform .3s var(--spring), filter .2s; }
+    .button:hover { transform: scale(1.035); filter: brightness(1.06); }
+    .button:active { transform: scale(.97); }
+    .button .icon { width: 17px; height: 17px; }
+    .primary { background: var(--blue); color: #fff; }
+    .secondary { background: #e9eaee; color: var(--ink); }
+
+    /* 两列 Bento 在窄屏堆叠。实底声明为不支持 backdrop-filter 的浏览器保留对比度。 */
+    .bento { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: 28px; }
+    .card {
+      min-width: 0;
+      padding: 26px;
+      border: 1px solid rgb(255 255 255 / 85%);
+      border-radius: var(--radius);
+      background: #fff;
+      box-shadow: 0 1px 0 var(--hairline), 0 12px 28px rgb(30 46 75 / 6%);
+      animation: rise .55s var(--spring) both;
+      transition: box-shadow .3s, transform .35s var(--spring);
+    }
+    @supports (backdrop-filter: blur(20px)) {
+      .card { background: var(--glass); backdrop-filter: blur(20px); }
+    }
+    .card:hover { transform: translateY(-2px); box-shadow: 0 1px 0 var(--hairline), 0 18px 34px rgb(30 46 75 / 10%); }
+    .card:nth-child(2) { animation-delay: .06s; }
+    .card:nth-child(3) { animation-delay: .12s; }
+    .card:nth-child(4) { animation-delay: .18s; }
+    @keyframes rise { from { opacity: 0; translate: 0 12px; } to { opacity: 1; translate: 0 0; } }
+    .card-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 17px; }
+    .card-heading h2 { font-size: 20px; letter-spacing: -.025em; }
+    .card-icon { display: grid; width: 34px; height: 34px; place-items: center; border-radius: 11px; background: #e7f1fd; color: var(--blue-ink); }
+    .card-icon .icon { width: 18px; height: 18px; }
+    .caption { font-size: 12px; color: var(--secondary-ink); }
+    .quiet-icon { color: var(--muted); }
+    .preview { display: flex; min-height: 308px; flex-direction: column; }
+    .doc-page {
+      flex: 1;
+      max-height: 185px;
+      min-height: 158px;
+      overflow: auto;
+      padding: 16px 18px;
+      border: 1px solid var(--hairline);
+      border-radius: 16px;
+      background: linear-gradient(150deg, #fff 35%, #f7f9ff);
+      scrollbar-width: thin;
+    }
+    .doc-page:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+    .doc-page h3 { margin-block: 3px 7px; font-size: clamp(19px, 3vw, 24px); line-height: 1.3; overflow-wrap: anywhere; }
+    .doc-page p { max-width: 65ch; color: var(--secondary-ink); font-size: 13px; }
+    .doc-page p + p { margin-top: 9px; }
+    .doc-page h4 { margin: 14px 0 4px; font-size: 14px; }
+    .doc-page pre { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); font: 12px/1.6 ui-monospace, monospace; }
+    .preview-actions { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 14px; }
+    .preview-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    .progress { display: flex; flex-direction: column; }
+    .progress-content { display: flex; flex: 1; align-items: center; gap: clamp(16px, 3vw, 34px); padding-block: 6px 14px; }
+    .ring {
+      --amount: 0%;
+      display: grid;
+      flex: 0 0 auto;
+      width: clamp(94px, 12vw, 120px);
+      aspect-ratio: 1;
+      place-items: center;
+      border-radius: 50%;
+      background: conic-gradient(var(--blue) 0 var(--amount), #e8edf6 var(--amount) 100%);
+    }
+    .ring span { display: grid; width: 84%; height: 84%; place-items: center; border-radius: 50%; background: #fff; font-size: clamp(21px, 3vw, 30px); font-weight: 700; font-variant-numeric: tabular-nums; }
+    .progress-detail { min-width: 0; }
+    .progress-detail strong { display: block; overflow-wrap: anywhere; font-size: 15px; }
+    .progress-detail p { margin-top: 3px; }
+    .metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; padding-top: 13px; border-top: 1px solid var(--hairline); }
+    .metrics div + div { padding-inline-start: 14px; border-inline-start: 1px solid var(--hairline); }
+    .metrics dt { font-size: 12px; color: var(--secondary-ink); }
+    .metrics dd { margin: 2px 0 0; font-size: 21px; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+    .rows { display: grid; }
+    .row { display: flex; width: 100%; align-items: center; gap: 11px; min-height: 48px; padding: 6px 8px; border: 0; border-bottom: 1px solid var(--hairline); border-radius: 8px; background: transparent; color: var(--ink); text-align: start; transition: background .2s; }
+    .row:last-child { border-bottom-color: transparent; }
+    .row:hover, .row[aria-current="true"] { background: #eaf3ff; }
+    .row .icon { width: 17px; height: 17px; color: var(--blue-ink); }
+    .row > span { min-width: 0; flex: 1; overflow-wrap: anywhere; font-size: 14px; }
+    .row > small { color: var(--secondary-ink); font-size: 12px; white-space: nowrap; }
+    .outline .row { min-height: 42px; }
+    .outline .row .icon { color: var(--muted); }
+    .empty { padding: 14px 8px; color: var(--secondary-ink); font-size: 13px; }
+    .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    #notice { margin-top: 14px; color: var(--secondary-ink); }
+    #notice:empty { display: none; }
+
+    @media (max-width: 730px) {
+      .bento { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+      .top-inner, main { width: calc(100% - 32px); }
+      main { padding-block: 30px; }
+      .card { padding: 20px; }
+      .progress-content { padding-block: 0 16px; }
+    }
+    @media (max-width: 410px) {
+      .top-inner { gap: 10px; }
+      .brand { gap: 7px; }
+      .search kbd { display: none; }
+      .page-heading { align-items: start; flex-direction: column; margin-bottom: 24px; }
+      .preview-actions { align-items: start; flex-wrap: wrap; }
+      .preview-path { max-width: 100%; }
+    }
+    /* 保留可见的交互反馈，同时尊重减少动态效果设置。 */
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+      .card:hover, .button:hover { transform: none; }
+    }
+  </style>
+</head>
+<body>
+  <!-- 单文件预览使用原创线性图标，保留 SF Symbols 式的圆头笔画和统一尺寸。 -->
+  <svg class="icon-library" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6.5c-2.5-2-5.7-2.4-9-1.1v13c3.3-1.3 6.5-.9 9 1.1 2.5-2 5.7-2.4 9-1.1v-13c-3.3-1.3-6.5-.9-9 1.1v13"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 4.5 4.5"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3.5h8l4 4v13H6zM14 3.5v4h4M9 12h6m-6 4h6"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h1M4 12h1M4 18h1"/></symbol>
+  </svg>
+  <div class="ambient" aria-hidden="true"><i class="orb orb-blue"></i><i class="orb orb-violet"></i><i class="orb orb-ice"></i></div>
+
+  <header class="top">
+    <div class="top-inner">
+      <a class="brand" href="#main"><span class="brand-icon"><svg class="icon" aria-hidden="true"><use href="#i-book"/></svg></span>墨阅</a>
+      <label class="search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><span class="visually-hidden">搜索最近文档</span><input id="search" type="search" placeholder="搜索最近文档"><kbd id="shortcut" aria-hidden="true">Ctrl K</kbd></label>
+    </div>
+  </header>
+
+  <main id="main">
+    <header class="page-heading">
+      <div><h1>阅读工作台</h1><p>打开本地 Markdown，接着上次的位置读。</p></div>
+      <button class="button primary" id="open-file" type="button"><svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg>打开 Markdown</button>
+      <input id="file" type="file" accept=".md,.markdown,.qmd,text/markdown,text/plain" hidden>
+    </header>
+
+    <div class="bento">
+      <section class="card preview" aria-labelledby="preview-title">
+        <header class="card-heading"><h2 id="preview-title">继续阅读</h2><span class="card-icon"><svg class="icon" aria-hidden="true"><use href="#i-book"/></svg></span></header>
+        <article class="doc-page" id="document" tabindex="0" aria-label="文档预览"></article>
+        <div class="preview-actions">
+          <span class="caption preview-path" id="document-path"></span>
+          <button class="button secondary" id="continue" type="button">阅读正文<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+        </div>
+      </section>
+
+      <section class="card progress" aria-labelledby="progress-title">
+        <header class="card-heading"><h2 id="progress-title">阅读进度</h2><span class="card-icon"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg></span></header>
+        <div class="progress-content">
+          <div class="ring" id="ring"><span id="percent">0%</span></div>
+          <div class="progress-detail"><strong id="progress-doc"></strong><p class="caption" id="chapter-count"></p></div>
+        </div>
+        <dl class="metrics"><div><dt>文档字数</dt><dd id="character-count">0</dd></div><div><dt>预计阅读</dt><dd id="reading-time">1 分钟</dd></div></dl>
+      </section>
+
+      <section class="card" id="recent" aria-labelledby="recent-title">
+        <header class="card-heading"><h2 id="recent-title">最近文档</h2><span class="caption" id="recent-count"></span></header>
+        <div class="rows" id="recent-list"></div>
+        <p class="empty" id="search-empty" hidden>没有匹配的文档，试试其他名称。</p>
+      </section>
+
+      <section class="card outline" aria-labelledby="outline-title">
+        <header class="card-heading"><h2 id="outline-title">文档大纲</h2><svg class="icon quiet-icon" aria-hidden="true"><use href="#i-list"/></svg></header>
+        <div class="rows" id="outline-list"></div>
+        <p class="empty" id="outline-empty" hidden>这篇文档没有 Markdown 小标题。</p>
+      </section>
+    </div>
+    <p id="notice" role="status"></p>
+  </main>
+
+  <script>
+    // 预览交互使用本地文件 API，文档内容按文本插入 DOM。
+    const docs = [
+      {
+        name: '一次安静的阅读.md',
+        content: '# 一次安静的阅读\n\n把一篇文档读完，需要的只是安静的内容区、随时可用的大纲，以及你自己的节奏。\n\n## 从一篇文档开始\n\n先通读标题，再挑一段最想理解的内容。遇到疑问时，把它记在段落旁边。\n\n## 给长文留出结构\n\n标题让你看到文章的路线。通过大纲在章节间移动，回顾时也能找到读到的位置。\n\n## 读完再记一笔\n\n用一句话概括刚读完的内容。如果还能想起一个具体例子，就把它一起记下来。',
+      },
+      {
+        name: '设计札记.md',
+        content: '# 设计札记\n\n界面的层次可以通过色彩、排版和间隔表达。每个控件都应该让下一步操作更容易理解。\n\n## 密度与留白\n\n常看常用的内容可以更紧凑。较大的间距留给章节边界与不同任务之间的切换。\n\n## 交互状态\n\n持续显示当前选择。让键盘焦点和悬停各有清晰的反馈。',
+      },
+      {
+        name: '周五读书清单.md',
+        content: '# 周五读书清单\n\n把本周重要的三篇文章放在一起，选一篇从头读完。\n\n## 复读\n\n回到两篇上周的笔记，检查有没有值得留下的摘录。\n\n## 整理\n\n给读完的文档补上关键字，下次查找时更快。',
+      },
+    ];
+    const $ = id => document.getElementById(id);
+    const surface = $('document');
+    const search = $('search');
+    const fileInput = $('file');
+    const isMac = /Mac/.test(navigator.platform);
+    const chapters = [];
+    let current = docs[0];
+    $('shortcut').textContent = isMac ? '⌘ K' : 'Ctrl K';
+
+    function row(icon, title, detail) {
+      const button = document.createElement('button');
+      button.className = 'row';
+      button.type = 'button';
+      button.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-' + icon + '"/></svg>';
+      const label = document.createElement('span');
+      label.textContent = title;
+      button.append(label);
+      if (detail) {
+        const meta = document.createElement('small');
+        meta.textContent = detail;
+        button.append(meta);
+      }
+      return button;
+    }
+
+    function renderRecent() {
+      const needle = search.value.trim().toLocaleLowerCase();
+      const matches = docs.filter(doc => doc.name.toLocaleLowerCase().includes(needle));
+      $('recent-list').replaceChildren(...matches.map(doc => {
+        const button = row('file', doc.name, doc === current ? '当前阅读' : '');
+        if (doc === current) button.setAttribute('aria-current', 'true');
+        button.addEventListener('click', () => {
+          selectDoc(doc);
+          surface.focus();
+        });
+        return button;
+      }));
+      $('recent-count').textContent = matches.length + ' 篇';
+      $('search-empty').hidden = matches.length > 0;
+    }
+
+    function selectDoc(doc) {
+      current = doc;
+      chapters.length = 0;
+      surface.replaceChildren();
+      const blocks = doc.content.replace(/\r\n?/g, '\n').split(/\n{2,}/);
+      let title = doc.name.replace(/\.[^.]+$/, '');
+      const first = blocks[0]?.match(/^#\s+([^\n]+)$/);
+      if (first) {
+        title = first[1];
+        blocks.shift();
+      }
+      const heading = document.createElement('h3');
+      heading.textContent = title;
+      surface.append(heading);
+      for (const text of blocks) {
+        if (!text.trim()) continue;
+        const chapter = text.match(/^#{1,6}\s+([^\n]+)(?:\n([\s\S]*))?$/);
+        if (chapter) {
+          const section = document.createElement('h4');
+          section.textContent = chapter[1];
+          surface.append(section);
+          chapters.push(section);
+          if (!chapter[2]) continue;
+        }
+        const paragraph = document.createElement(text.startsWith('```') ? 'pre' : 'p');
+        paragraph.textContent = chapter?.[2] ?? text;
+        surface.append(paragraph);
+      }
+      $('outline-list').replaceChildren(...chapters.map((chapter, index) => {
+        const button = row('list', chapter.textContent, String(index + 1).padStart(2, '0'));
+        button.addEventListener('click', () => {
+          surface.scrollTop += chapter.getBoundingClientRect().top - surface.getBoundingClientRect().top - 12;
+          updateProgress();
+        });
+        return button;
+      }));
+      $('outline-empty').hidden = chapters.length > 0;
+      $('document-path').textContent = doc.name;
+      $('progress-doc').textContent = title;
+      $('chapter-count').textContent = chapters.length ? chapters.length + ' 个章节' : '无章节标题';
+      const count = [...doc.content.replace(/\s/g, '')].length;
+      $('character-count').textContent = count.toLocaleString('zh-CN');
+      $('reading-time').textContent = Math.max(1, Math.ceil(count / 400)) + ' 分钟';
+      surface.scrollTop = doc.scrollTop ?? 0;
+      updateProgress();
+      renderRecent();
+    }
+
+    function updateProgress() {
+      current.scrollTop = surface.scrollTop;
+      const travel = surface.scrollHeight - surface.clientHeight;
+      const value = travel > 0 ? Math.max(0, Math.min(100, Math.round(100 * surface.scrollTop / travel))) : 0;
+      $('ring').style.setProperty('--amount', value + '%');
+      $('percent').textContent = value + '%';
+      const top = surface.getBoundingClientRect().top;
+      const active = chapters.findLastIndex(chapter => chapter.getBoundingClientRect().top <= top + 24);
+      [...$('outline-list').children].forEach((button, index) => {
+        if (active === index) button.setAttribute('aria-current', 'true');
+        else button.removeAttribute('aria-current');
+      });
+    }
+
+    $('open-file').addEventListener('click', () => fileInput.click());
+    $('continue').addEventListener('click', () => surface.focus());
+    surface.addEventListener('scroll', updateProgress, { passive: true });
+    window.addEventListener('resize', updateProgress);
+    search.addEventListener('input', renderRecent);
+    document.addEventListener('keydown', event => {
+      if ((isMac ? event.metaKey : event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        search.focus();
+      }
+    });
+    fileInput.addEventListener('change', async () => {
+      const file = fileInput.files[0];
+      if (!file) return;
+      try {
+        const doc = { name: file.name, content: await file.text() };
+        docs.unshift(doc);
+        search.value = '';
+        selectDoc(doc);
+        $('notice').textContent = '已打开 ' + file.name;
+        surface.focus();
+      } catch {
+        $('notice').textContent = '无法读取这份文件。请重新选择本地 Markdown。';
+      } finally {
+        fileInput.value = '';
+      }
+    });
+    selectDoc(current);
+  </script>
+</body>
+</html>

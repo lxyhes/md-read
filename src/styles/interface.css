@@ -1,0 +1,570 @@
+/* Keep the document palette inherited from the root available inside the light workspace. */
+:root {
+  --document-background: var(--app-bg);
+  --document-surface: var(--surface);
+  --document-raised: var(--surface-raised);
+  --document-text: var(--ink);
+  --document-muted: var(--muted);
+  --document-accent: var(--accent);
+  --document-selection: var(--accent-soft);
+  --document-border: var(--border);
+  --document-code: var(--code-bg);
+  --interface-selection: color-mix(in srgb, var(--interface-accent) 13%, var(--interface-surface));
+}
+
+:root :is(.app-shell:not(.is-focus), body > .ant-dropdown, body > .ant-select-dropdown,
+  body > .ant-modal-root, body > .ant-tooltip, body > .ant-message, body > .ant-notification) {
+  color-scheme: light;
+  --app-bg: var(--interface-sidebar);
+  --surface: var(--interface-surface);
+  --surface-raised: var(--interface-surface);
+  --ink: var(--interface-text);
+  --muted: var(--interface-muted);
+  --accent: var(--interface-accent);
+  --accent-soft: var(--interface-selection);
+  --border: var(--interface-border);
+  --code-bg: var(--interface-sidebar);
+}
+
+.app-shell:not(.is-focus) :is(.reader-viewport, .editor-workspace, .viewer-stage, .font-reading-preview) {
+  --app-bg: var(--document-background);
+  --surface: var(--document-surface);
+  --surface-raised: var(--document-raised);
+  --ink: var(--document-text);
+  --muted: var(--document-muted);
+  --accent: var(--document-accent);
+  --accent-soft: var(--document-selection);
+  --border: var(--document-border);
+  --code-bg: var(--document-code);
+}
+
+:root .app-shell:not(.is-focus) {
+  background: var(--surface);
+  color: var(--ink);
+  font: 13px/1.5 var(--ui-font);
+}
+
+:root .app-shell:not(.is-focus)::before,
+:root .app-shell:not(.is-focus) :is(.reader-page, .library-page, .settings-page)::before {
+  display: none;
+}
+
+:root .app-shell:not(.is-focus) :is(.main-shell, .reader-page, .topbar, .page, .clipboard-page) {
+  background: var(--surface);
+  box-shadow: none;
+}
+
+:root .app-shell:not(.is-focus) .global-nav {
+  width: 144px;
+  flex: 0 0 144px;
+  align-items: stretch;
+  border-inline-end: 1px solid var(--border);
+  background: var(--app-bg);
+  box-shadow: none;
+}
+
+:root .app-shell.is-editor-studio:not(.is-focus) .global-nav {
+  width: 0;
+  flex-basis: 0;
+  border: 0;
+}
+
+.app-shell:not(.is-focus) .workspace-rail {
+  align-items: stretch;
+  gap: 3px;
+  padding: 6px 8px 10px;
+}
+
+:root .app-shell:not(.is-focus) .rail-item {
+  width: 100%;
+  height: 32px;
+  flex: 0 0 32px;
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  box-shadow: none;
+  transform: none;
+}
+
+:root .app-shell:not(.is-focus) .rail-collapse {
+  width: 32px;
+  justify-content: center;
+  align-self: center;
+  padding: 0;
+}
+
+.app-shell:not(.is-focus) .rail-item > span:not(.app-icon) { font: 500 13px/1 var(--ui-font); }
+.app-shell:not(.is-focus) .rail-item > span > small { display: none; }
+.app-shell:not(.is-focus) .rail-item:not(.rail-collapse) .app-icon-vector { width: 16px; height: 16px; }
+.app-shell:not(.is-focus) .rail-divider { width: auto; margin: 5px 8px; background: var(--border); }
+
+:root .app-shell:not(.is-focus) :is(.rail-item, .note-list-item, .knowledge-history-item).active,
+:root .app-shell:not(.is-focus) :is(.clipboard-item.selected, .settings-tabs button.active, .segmented-tabs button.active) {
+  background: var(--accent-soft);
+  color: var(--ink);
+  box-shadow: none;
+}
+
+:root .app-shell:not(.is-focus) .rail-item:hover:not(.active) { background: var(--border); color: var(--ink); }
+
+:root .app-shell:not(.is-focus) .topbar {
+  min-height: 50px;
+  height: 50px;
+  flex: 0 0 50px;
+  gap: 10px;
+  padding-inline: 20px;
+  border-block-end: 1px solid var(--border);
+}
+
+.app-shell:not(.is-focus) .topbar .crumbs { flex: 1; min-width: 0; }
+.app-shell:not(.is-focus) .topbar .crumbs h1 {
+  margin: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font: 650 20px/1.25 var(--ui-font);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root .app-shell:not(.is-focus) .command-trigger {
+  height: 32px;
+  min-height: 32px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--app-bg);
+  color: var(--muted);
+  box-shadow: none;
+}
+
+.app-shell:not(.is-focus) .command-trigger kbd { white-space: nowrap; }
+
+:root .app-shell:not(.is-focus) :is(.primary-button, .ghost-button, .icon-button) {
+  min-height: 32px;
+  border-radius: 8px;
+  box-shadow: none;
+  transform: none;
+}
+
+:root .app-shell:not(.is-focus) .primary-button {
+  background: var(--accent);
+  color: var(--surface);
+}
+
+:root .app-shell:not(.is-focus) .primary-button:disabled { opacity: .55; }
+
+:root .app-shell:not(.is-focus) .ghost-button {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+:root .app-shell:not(.is-focus) :is(.ghost-button, .icon-button, .command-trigger):hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+:root :is(.app-shell:not(.is-focus), .ant-dropdown, .ant-modal, .ant-select-dropdown)
+  :is(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--interface-accent);
+  outline-offset: -2px;
+}
+
+/* Reading controls use the workspace colors. The scrolling documents retain their theme. */
+:root .app-shell:not(.is-focus) :is(.outline-panel:not(.is-collapsed), .context-panel, .editor-outline, .editor-menu-bar) {
+  background: var(--app-bg);
+  box-shadow: none;
+}
+
+:root .app-shell:not(.is-focus) .reader-viewport,
+:root .app-shell:not(.is-focus) .editor-preview-pane {
+  background: var(--surface-raised);
+  color: var(--ink);
+}
+
+:root .app-shell:not(.is-focus) .reader-content.reader-display-markdown {
+  width: min(var(--reader-width), calc(100% - clamp(28px, 7vw, 76px))) !important;
+  margin-inline: auto;
+  text-align: start;
+}
+
+.app-shell:not(.is-focus) .reader-content .region-content { text-align: start; }
+
+:root .app-shell:not(.is-focus):not(.is-editor-studio) .reader-main-column {
+  display: flex;
+  flex-direction: column;
+}
+
+:root .app-shell:not(.is-focus):not(.is-editor-studio) .reader-main-column > .reader-tabbar {
+  flex: 0 0 38px;
+  min-height: 38px;
+  height: 38px;
+  border-inline-end: 0;
+  border-block-end: 1px solid var(--border);
+  background: var(--app-bg);
+  box-shadow: none;
+}
+
+:root .app-shell:not(.is-focus):not(.is-editor-studio) .reader-tabbar .reader-tab[aria-selected="true"] {
+  border-color: transparent;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--ink);
+  box-shadow: none;
+}
+
+:root .app-shell:not(.is-focus):not(.is-editor-studio) .reader-main-column > .reader-toolbar-slot {
+  flex: 0 0 auto;
+  overflow: visible;
+}
+
+:root .app-shell:not(.is-focus):not(.is-editor-studio) .reader-toolbar-slot > .reader-meta-topbar {
+  display: flex;
+  height: auto;
+  min-height: 44px;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 5px 12px;
+  background: var(--surface);
+}
+
+:root .app-shell:not(.is-focus):not(.is-editor-studio) .reader-meta-topbar .reader-meta-document {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.app-shell:not(.is-focus) .reader-meta-document .reader-path {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink);
+  font: 600 13px/1.4 var(--ui-font);
+}
+
+.reader-path .app-icon { flex-shrink: 0; }
+.reader-path-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+:root .app-shell:not(.is-focus):not(.is-editor-studio) .reader-meta-document .reader-progress-label {
+  display: inline;
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+:root .app-shell:not(.is-focus):not(.is-editor-studio) .reader-meta-topbar .reader-meta-tools {
+  display: flex;
+  width: auto;
+  min-width: 0;
+  min-height: 0;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px 8px;
+}
+
+:root .app-shell:not(.is-focus):not(.is-editor-studio) .reader-meta-topbar :is(.reader-edit-actions, .reader-reading-actions) {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 4px;
+}
+
+.reader-meta-topbar .reader-edit-actions { order: 1; }
+
+:root .app-shell:not(.is-focus):not(.is-editor-studio) .reader-meta-topbar .reader-display-switch {
+  min-width: 0;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--app-bg);
+}
+
+:root .app-shell:not(.is-focus) .reader-display-switch button {
+  min-height: 26px;
+  padding-inline: 8px;
+  border-radius: 6px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+:root .app-shell:not(.is-focus) .reader-display-switch button.active {
+  background: var(--accent-soft);
+  color: var(--ink);
+  box-shadow: none;
+}
+
+:root .app-shell:not(.is-focus):not(.is-editor-studio) .reader-meta-topbar .reader-edit-actions > button,
+:root .app-shell:not(.is-focus):not(.is-editor-studio) .reader-meta-topbar .reader-more-menu > button {
+  height: 32px;
+  min-height: 32px;
+  border-radius: 8px;
+}
+
+.reader-menu-group { display: grid; padding-bottom: 4px; border-block-end: 1px solid var(--border); }
+.reader-more-popover .reader-menu-ai { color: var(--ink); font: 13px/1.5 var(--ui-font); }
+.reader-menu-ai summary { padding: 6px 9px; cursor: pointer; border-radius: 8px; }
+.reader-menu-ai summary:hover { background: var(--accent-soft); }
+.reader-menu-ai small { margin-inline-start: 8px; color: var(--muted); }
+
+:root .ant-dropdown :is(.reader-more-popover, .library-more-popover, .ai-web-menu),
+:root .app-shell .search-dialog {
+  border: 1px solid var(--interface-border);
+  border-radius: 8px;
+  background: var(--interface-surface);
+  color: var(--interface-text);
+  box-shadow: 0 10px 28px rgb(32 36 42 / 15%);
+}
+
+:root .ant-dropdown :is(.reader-more-popover, .library-more-popover) button {
+  min-height: 32px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+/* Collections use compact, scannable rows and keep each document action in place. */
+:root .app-shell:not(.is-focus) :is(.page, .clipboard-page) {
+  padding: 20px clamp(12px, 3vw, 32px) 32px;
+}
+
+:root .app-shell:not(.is-focus) :is(.page-heading, .page-toolbar, .theme-center-toolbar) {
+  min-height: 0;
+  margin-block: 0 12px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+:root .app-shell :is(.notes-page, .settings-page, .themes-page) > .page-heading {
+  justify-content: flex-end;
+}
+
+:root .app-shell:not(.is-focus) :is(.library-toolbar-heading h2, .clipboard-library-heading h2,
+  .knowledge-ask-heading h2, .knowledge-history-heading h2, .settings-card > h2) {
+  color: var(--ink);
+  font: 650 16px/1.35 var(--ui-font);
+}
+
+.library-continue {
+  display: flex;
+  width: min(100%, 1120px);
+  align-items: center;
+  gap: 10px;
+  margin: 0 auto 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--app-bg);
+  color: var(--ink);
+  text-align: start;
+}
+
+.library-continue:hover { background: var(--accent-soft); }
+.library-continue > span { flex-shrink: 0; color: var(--accent); }
+.library-continue > strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.library-continue > small { margin-inline-start: auto; color: var(--muted); white-space: nowrap; }
+.library-continue > .app-icon { flex-shrink: 0; }
+
+:root .app-shell:not(.is-focus) :is(.document-grid, .collection-grid) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+
+:root .app-shell:not(.is-focus) :is(.document-card, .collection-card, .import-card, .clipboard-item, .note-list-item) {
+  position: relative;
+  min-height: 42px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: none;
+  transform: none;
+}
+
+:root .app-shell:not(.is-focus) :is(.document-card, .collection-card, .import-card, .clipboard-item, .note-list-item):hover {
+  border-color: var(--border);
+  background: var(--accent-soft);
+  box-shadow: none;
+}
+
+:root .app-shell :is(.document-card-main, .collection-card-main) {
+  display: grid;
+  width: 100%;
+  min-height: 0;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 10px;
+  padding: 8px 106px 8px 10px;
+  background: transparent;
+  text-align: start;
+}
+
+:root .app-shell :is(.document-card-main, .collection-card-main) :is(h3, p, small, .card-footer) {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+:root .app-shell :is(.document-card-main, .collection-card-main) h3 {
+  overflow: hidden;
+  color: var(--ink);
+  font: 600 13px/1.5 var(--ui-font);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root .app-shell :is(.document-card-main, .collection-card-main) :is(p, small, .card-footer) {
+  color: var(--muted);
+  font: 12px/1.4 var(--ui-font);
+}
+
+.document-card-main .card-topline > span + span,
+.document-card-main .card-footer .arrow { display: none; }
+.document-card-main .card-footer,
+.collection-card-main > small { grid-column: 2 / -1; }
+.document-card-main .card-footer > span:first-child,
+.collection-card-main > small { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+:root .app-shell :is(.document-card .card-actions, .collection-card-action) {
+  position: absolute;
+  inset: 50% 8px auto auto;
+  margin: 0;
+  transform: translateY(-50%);
+}
+
+:root .app-shell:not(.is-focus) .import-card {
+  justify-content: flex-start;
+  gap: 10px;
+  padding-inline: 10px;
+  border-color: var(--border);
+  text-align: start;
+}
+
+:root .app-shell .import-card small { margin: 0; }
+
+:root .app-shell:not(.is-focus) :is(.collection-empty, .library-empty, .clipboard-empty, .theme-empty-state, .note-empty) {
+  min-height: 148px;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--app-bg);
+  color: var(--muted);
+  box-shadow: none;
+}
+
+:root .app-shell:not(.is-focus) :is(.notes-list, .note-editor, .settings-card, .theme-editor, .knowledge-ask,
+  .knowledge-history, .knowledge-source-preview, .knowledge-manager, .knowledge-composer) {
+  border-color: var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: none;
+}
+
+:root .app-shell:not(.is-focus) :is(.notes-list, .knowledge-history, .knowledge-source-preview) {
+  background: var(--app-bg);
+}
+
+:root .app-shell:not(.is-focus) :is(.setting-row, .setting-toggle-row, .setting-input, .shortcut-row, .knowledge-history-select) {
+  font: 13px/1.5 var(--ui-font);
+}
+
+:root .app-shell:not(.is-focus) :is(.note-list-item, .clipboard-item) { padding: 8px 10px; }
+
+:root .app-shell:not(.is-focus) .clipboard-hero {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.app-shell:not(.is-focus) .clipboard-toolbar,
+.app-shell:not(.is-focus) .clipboard-workspace { margin-block-start: 10px; }
+
+@container reader-main (max-width: 740px) {
+  :root .app-shell:not(.is-focus):not(.is-editor-studio) .reader-toolbar-slot > .reader-meta-topbar {
+    flex-wrap: wrap;
+  }
+
+  :root .app-shell:not(.is-focus):not(.is-editor-studio) .reader-meta-topbar .reader-meta-document {
+    flex-basis: 100%;
+  }
+
+  :root .app-shell:not(.is-focus):not(.is-editor-studio) .reader-meta-topbar .reader-meta-tools {
+    flex-basis: 100%;
+    justify-content: space-between;
+  }
+}
+
+@container reader-main (max-width: 520px) {
+  :root .app-shell:not(.is-focus) .reader-tabbar .reader-tab-status { display: none; }
+}
+
+@media (max-width: 980px) {
+  :root .app-shell:not(.is-focus):not(.is-editor-studio) :is(.topbar, .reader-meta-topbar) .command-trigger {
+    width: 32px;
+    min-width: 32px;
+    flex: 0 0 32px;
+    justify-content: center;
+    padding: 0;
+  }
+
+  :root .app-shell:not(.is-focus) .command-trigger > :is(span:not(.app-icon), kbd) { display: none; }
+  .app-shell:not(.is-focus) .library-continue > small { display: none; }
+}
+
+@media (max-width: 720px) {
+  :root .app-shell:not(.is-focus):not(.is-editor-studio) .global-nav {
+    width: 94px;
+    flex-basis: 94px;
+  }
+
+  .app-shell:not(.is-focus) .workspace-rail { padding-inline: 4px; }
+  :root .app-shell:not(.is-focus) .rail-item { gap: 4px; padding-inline: 5px; }
+  .app-shell:not(.is-focus) .rail-item > span:not(.app-icon) { font-size: 12px; }
+  :root .app-shell:not(.is-focus) .topbar { gap: 4px; padding-inline: 8px; }
+  .app-shell:not(.is-focus) .topbar .crumbs h1 { font-size: clamp(16px, 4.5vw, 20px); }
+  :root .app-shell:not(.is-focus) .topbar > .top-actions .icon-button { width: 28px; }
+
+  :root .app-shell:not(.is-focus):not(.is-editor-studio) .reader-layout:not(.clean-layout) {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  :root .app-shell:not(.is-focus):not(.is-editor-studio) .reader-layout > .outline-panel:not(.is-collapsed) {
+    position: absolute;
+    inset: 0 auto 0 0;
+    z-index: 8;
+    width: min(var(--outline-panel-width), 85%);
+    border-inline-end: 1px solid var(--border);
+    box-shadow: 8px 0 20px rgb(32 36 42 / 12%);
+  }
+
+  :root .app-shell:not(.is-focus):not(.is-editor-studio) .reader-layout > .context-panel {
+    position: absolute;
+    inset: 0 0 0 auto;
+    z-index: 7;
+    width: min(260px, 85%);
+  }
+
+  :root .app-shell:not(.is-focus) .reader-display-switch button { padding-inline: 5px; font-size: 11px; }
+  :root .app-shell .document-card-main { padding-inline-end: 68px; }
+  :root .app-shell .collection-card-main { padding-inline-end: 92px; }
+  :root .app-shell :is(.document-card-main, .collection-card-main) > p { grid-column: 2 / -1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-shell:not(.is-focus) :is(.rail-item, .document-card, .collection-card, .command-trigger, .clipboard-item) {
+    transition: none;
+  }
+}

@@ -5,14 +5,23 @@ import type { MarkdownUrlResolver } from '../markdown/shared'
 import { writeTextToClipboard } from '../nativeClipboard'
 import AppIcon from './AppIcon.vue'
 import MarkdownContent from './MarkdownContent.vue'
+import MindmapConnections from './MindmapConnections.vue'
 import TextSelectionSurface from './TextSelectionSurface.vue'
 
 type BranchExpansion = { open: boolean }
-type MindmapNavigation = { selected: string; focused: string; reveal?: { path: string; openTarget?: boolean } }
+type MindmapNavigation = {
+  selected: string
+  focused: string
+  expanded: ReadonlySet<string>
+  setExpanded: (path: string, open: boolean, all: boolean) => void
+}
 const props = defineProps<{ node: AsciiTreeNode; root?: boolean; depth?: number; compact?: boolean; directory?: boolean; horizontal?: boolean; resolveUrl?: MarkdownUrlResolver; expandRequest?: BranchExpansion; nodePath?: string; navigation?: MindmapNavigation; copyText?: string }>()
 const emit = defineEmits<{ 'open-link': [url: string]; 'open-image': [image: HTMLImageElement]; 'select-node': [path: string] }>()
 const branchDepth = props.depth ?? 0
-const expanded = ref(props.expandRequest?.open ?? Boolean(props.root || (!props.horizontal && !props.compact && branchDepth <= 1)))
+const localExpanded = ref(props.expandRequest?.open ?? Boolean(props.root || (!props.horizontal && !props.compact && branchDepth <= 1)))
+const expanded = computed(() => props.nodePath && props.navigation
+  ? props.navigation.expanded.has(props.nodePath)
+  : localExpanded.value)
 const expandRequest = ref(props.expandRequest)
 const branchDetails = ref<HTMLDetailsElement | null>(null)
 const selected = computed(() => Boolean(props.nodePath && props.navigation?.selected === props.nodePath))
@@ -24,25 +33,39 @@ const outsideFocus = computed(() => {
   return focused.startsWith(parentPath + '.')
 })
 const childPath = (index: number) => props.nodePath ? `${props.nodePath}.${index}` : undefined
+const rootIntro = computed(() => {
+  const first = props.node.children[0]
+  return props.root && props.horizontal && first?.detail && !first.children.length && first.label.startsWith('导读：')
+    ? first
+    : undefined
+})
+const firstBranch = computed(() => rootIntro.value ? 1 : 0)
+const rootBranches = computed(() => rootIntro.value ? props.node.children.slice(1) : props.node.children)
+const selectedChild = computed(() => {
+  const path = props.nodePath
+  const target = props.navigation?.selected
+  if (path && target?.startsWith(path + '.')) return Number(target.slice(path.length + 1).split('.')[0])
+})
+const selectedRootBranch = computed(() => selectedChild.value === undefined ? undefined : selectedChild.value - firstBranch.value)
 const selectNode = () => { if (props.nodePath) emit('select-node', props.nodePath) }
 const canExpandAll = computed(() => !props.directory && (props.horizontal || props.compact)
   && props.node.children.some(child => child.children.length > 0))
-const bulkOpen = computed(() => expandRequest.value?.open === true)
+function isSubtreeExpanded(node: AsciiTreeNode, path: string, open: ReadonlySet<string>): boolean {
+  return !node.children.length || (open.has(path) && node.children.every((child, index) => isSubtreeExpanded(child, `${path}.${index}`, open)))
+}
+const bulkOpen = computed(() => props.nodePath && props.navigation
+  ? canExpandAll.value && isSubtreeExpanded(props.node, props.nodePath, props.navigation.expanded)
+  : expandRequest.value?.open === true)
 const bulkAction = computed(() => bulkOpen.value ? '收起全部子节点' : '展开全部子节点')
+const stepAction = computed(() => expanded.value ? '收起一层' : '展开一层')
 function applyExpandRequest(request: BranchExpansion) {
-  expanded.value = request.open
+  localExpanded.value = request.open
   expandRequest.value = request
   if (branchDetails.value) branchDetails.value.open = request.open
 }
 watch(() => props.expandRequest, request => {
   if (request) applyExpandRequest(request)
 })
-watch(() => props.navigation?.reveal, request => {
-  if (!props.nodePath || !request) return
-  if (!request.path.startsWith(props.nodePath + '.') && !(request.openTarget && request.path === props.nodePath)) return
-  expanded.value = true
-  if (branchDetails.value) branchDetails.value.open = true
-}, { immediate: true })
 const horizontalChildren = ref<HTMLElement | null>(null)
 const summaryOpen = ref(false)
 const summaryId = useId()
@@ -76,16 +99,20 @@ async function copyDirectoryTree() {
   }
 }
 const toggleBranch = (event: MouseEvent) => {
-  selectNode()
   const restorePosition = captureNodePosition(event)
-  expanded.value = !expanded.value
-  if (!expanded.value) expandRequest.value = undefined
+  const open = !expanded.value
+  if (props.nodePath && props.navigation) props.navigation.setExpanded(props.nodePath, open, false)
+  else {
+    localExpanded.value = open
+    if (!open) expandRequest.value = undefined
+  }
   restorePosition?.()
 }
 const toggleAll = (event: MouseEvent) => {
   const restorePosition = captureNodePosition(event)
   const open = !bulkOpen.value
-  applyExpandRequest({ open })
+  if (props.nodePath && props.navigation) props.navigation.setExpanded(props.nodePath, open, true)
+  else applyExpandRequest({ open })
   restorePosition?.()
 }
 const resetBulkOnNativeClose = () => {
@@ -191,30 +218,40 @@ watch(summaryOpen, (open, _, onCleanup) => {
 
 <template>
   <div v-if="root" class="tree-diagram" :class="{ 'is-compact': compact, 'is-directory': directory, 'is-horizontal': horizontal }">
-    <div class="tree-root-row" :class="{ 'has-expand-all': canExpandAll, 'has-copy': copyText }">
-      <button class="tree-root" :class="{ collapsed: !expanded, 'is-mindmap-selected': selected }" type="button" :data-mindmap-node="nodePath" :title="node.label" :aria-label="node.label" :aria-expanded="expanded" @click="toggleBranch">
-        <AppIcon v-if="directory" name="chevron-right" :size="14" />
-        <AppIcon v-if="directory" name="folder" :size="16" />
-        <span class="tree-node-label">{{ rootLabel }}</span>
-      </button>
-      <button v-if="canExpandAll" class="tree-expand-all" :class="{ 'is-expanded': bulkOpen }" type="button" :title="bulkAction" :aria-label="`${bulkAction}：${rootLabel}`" @click="toggleAll"><AppIcon name="chevrons-right" :size="16" /></button>
-      <button v-if="copyText" class="code-copy tree-copy" type="button" :title="`复制目录树：${rootLabel}`" @click.stop="copyDirectoryTree">
-        <AppIcon :name="copyStatus === '已复制' ? 'check' : 'copy'" :size="14" />
-        <span aria-live="polite">{{ copyStatus || '复制目录树' }}</span>
-      </button>
+    <div class="tree-root-column" :class="{ 'has-intro': rootIntro && expanded }">
+      <div class="tree-root-row" :class="{ 'has-branch-toggle': navigation, 'has-expand-all': canExpandAll, 'has-copy': copyText }">
+        <button class="tree-root" :class="{ collapsed: !expanded, 'is-mindmap-selected': selected }" type="button" :data-mindmap-node="nodePath" :title="node.label" :aria-label="node.label" :aria-expanded="navigation ? undefined : expanded" @click="navigation ? selectNode() : toggleBranch($event)">
+          <AppIcon v-if="directory" name="chevron-right" :size="14" />
+          <AppIcon v-if="directory" name="folder" :size="16" />
+          <span class="tree-node-label">{{ rootLabel }}</span>
+        </button>
+        <button v-if="navigation && node.children.length" class="tree-expand-step" type="button" :title="stepAction" :aria-label="`${stepAction}：${rootLabel}`" :aria-expanded="expanded" @click="toggleBranch">{{ expanded ? '−' : '+' }}</button>
+        <button v-if="canExpandAll" class="tree-expand-all" :class="{ 'is-expanded': bulkOpen }" type="button" :title="bulkAction" :aria-label="`${bulkAction}：${rootLabel}`" @click="toggleAll"><AppIcon name="chevrons-right" :size="16" /></button>
+        <button v-if="copyText" class="code-copy tree-copy" type="button" :title="`复制目录树：${rootLabel}`" @click.stop="copyDirectoryTree">
+          <AppIcon :name="copyStatus === '已复制' ? 'check' : 'copy'" :size="14" />
+          <span aria-live="polite">{{ copyStatus || '复制目录树' }}</span>
+        </button>
+      </div>
+      <ul v-if="rootIntro && expanded" class="tree-root-intro" :class="{ 'is-intro-selected': selectedChild === 0 }" role="list" aria-label="导读">
+        <TreeDiagram :node="rootIntro" :depth="branchDepth + 1" horizontal :resolve-url="resolveUrl" :node-path="childPath(0)" :navigation="navigation" @select-node="emit('select-node', $event)" @open-link="emit('open-link', $event)" @open-image="emit('open-image', $event)" />
+      </ul>
     </div>
-    <ul v-if="node.children.length && (directory || expanded)" v-show="expanded" class="tree-children tree-root-children" role="list">
-      <TreeDiagram v-for="(child, index) in node.children" :key="`${child.label}-${index}`" :node="child" :depth="branchDepth + 1" :compact="compact" :directory="directory" :horizontal="horizontal" :resolve-url="resolveUrl" :expand-request="expandRequest" :node-path="childPath(index)" :navigation="navigation" @select-node="emit('select-node', $event)" @open-link="emit('open-link', $event)" @open-image="emit('open-image', $event)" />
+    <ul v-if="rootBranches.length && (directory || expanded)" v-show="expanded" class="tree-children tree-root-children" role="list">
+      <TreeDiagram v-for="(child, index) in rootBranches" :key="`${child.label}-${index}`" :node="child" :depth="branchDepth + 1" :compact="compact" :directory="directory" :horizontal="horizontal" :resolve-url="resolveUrl" :expand-request="expandRequest" :node-path="childPath(index + firstBranch)" :navigation="navigation" @select-node="emit('select-node', $event)" @open-link="emit('open-link', $event)" @open-image="emit('open-image', $event)" />
+      <MindmapConnections v-if="horizontal" :children="rootBranches" :selected-child="selectedRootBranch" />
     </ul>
   </div>
   <li v-else class="tree-item" :class="{ 'is-mindmap-dimmed': outsideFocus }">
     <div v-if="node.children.length" class="tree-node-row">
-      <button v-if="horizontal" class="tree-branch-toggle" :class="{ 'is-mindmap-selected': selected }" type="button" :data-mindmap-node="nodePath" :title="expanded ? '收起当前层' : '展开一层'" :aria-expanded="expanded" @click="toggleBranch">
+      <button v-if="navigation" class="tree-branch-label" :class="{ 'is-mindmap-selected': selected }" type="button" :data-mindmap-node="nodePath" :title="nodeLabel" @click="selectNode">
+        <span class="tree-node-label">{{ nodeLabel }}</span>
+      </button>
+      <button v-else-if="horizontal" class="tree-branch-toggle" type="button" :title="stepAction" :aria-expanded="expanded" @click="toggleBranch">
         <span class="tree-node-label">{{ nodeLabel }}</span>
         <span class="tree-branch-indicator" aria-hidden="true">{{ expanded ? '−' : '+' }}</span>
       </button>
       <details v-else ref="branchDetails" :open="expanded" @toggle="resetBulkOnNativeClose">
-        <summary :class="{ 'is-mindmap-selected': selected }" :data-mindmap-node="nodePath" @click="selectNode">
+        <summary>
           <AppIcon v-if="directory" name="chevron-right" :size="14" />
           <AppIcon v-if="directory" name="folder" :size="16" />
           <span class="tree-node-label">{{ nodeLabel }}</span>
@@ -223,11 +260,13 @@ watch(summaryOpen, (open, _, onCleanup) => {
           <TreeDiagram v-for="(child, index) in node.children" :key="`${child.label}-${index}`" :node="child" :depth="branchDepth + 1" :compact="compact" :directory="directory" :resolve-url="resolveUrl" :expand-request="expandRequest" :node-path="childPath(index)" :navigation="navigation" @select-node="emit('select-node', $event)" @open-link="emit('open-link', $event)" @open-image="emit('open-image', $event)" />
         </ul>
       </details>
+      <button v-if="navigation" class="tree-expand-step" type="button" :title="stepAction" :aria-label="`${stepAction}：${nodeLabel}`" :aria-expanded="expanded" @click="toggleBranch">{{ expanded ? '−' : '+' }}</button>
       <button v-if="canExpandAll" class="tree-expand-all" :class="{ 'is-expanded': bulkOpen }" type="button" :title="bulkAction" :aria-label="`${bulkAction}：${nodeLabel}`" @click="toggleAll"><AppIcon name="chevrons-right" :size="16" /></button>
       <a v-if="node.href" class="tree-timestamp-link" :href="node.href" target="_blank" rel="noreferrer" :aria-label="nodeLinkLabel(node.label)" :title="node.href" @click="openNodeLink">{{ linkText }}</a>
     </div>
     <div v-else class="tree-leaf-row">
       <button v-if="isSummaryLeaf" ref="summaryTarget" type="button" class="tree-leaf tree-summary-leaf" :class="{ 'is-summary-open': summaryOpen, 'is-mindmap-selected': selected }" :data-mindmap-node="nodePath" :aria-expanded="summaryOpen" :aria-controls="summaryOpen ? summaryId : undefined" @click="toggleSummary" @keydown.esc="onSummaryKeydown">
+        <span v-if="node.detail && node.label.startsWith('导读：')" class="tree-intro-label">导读</span>
         <span class="tree-leaf-text">{{ summaryText(nodeLabel) }}</span>
         <span class="tree-leaf-more">{{ summaryOpen ? '收起全文' : '查看全文' }}<AppIcon name="chevron-right" :size="11" /></span>
       </button>
@@ -240,8 +279,9 @@ watch(summaryOpen, (open, _, onCleanup) => {
       </span>
       <a v-if="node.href" class="tree-timestamp-link" :href="node.href" target="_blank" rel="noreferrer" :aria-label="nodeLinkLabel(node.label)" :title="node.href" @click="openNodeLink">{{ linkText }}</a>
     </div>
-    <ul v-if="horizontal && expanded && node.children.length" ref="horizontalChildren" class="tree-children tree-horizontal-children" role="list">
-      <TreeDiagram v-for="(child, index) in node.children" :key="`${child.label}-${index}`" :node="child" horizontal :resolve-url="resolveUrl" :expand-request="expandRequest" :node-path="childPath(index)" :navigation="navigation" @select-node="emit('select-node', $event)" @open-link="emit('open-link', $event)" @open-image="emit('open-image', $event)" />
+    <ul v-if="(horizontal || navigation) && expanded && node.children.length" ref="horizontalChildren" class="tree-children" :class="{ 'tree-horizontal-children': horizontal, 'tree-compact-children': compact }" role="list">
+      <TreeDiagram v-for="(child, index) in node.children" :key="`${child.label}-${index}`" :node="child" :depth="branchDepth + 1" :horizontal="horizontal" :compact="compact" :resolve-url="resolveUrl" :expand-request="expandRequest" :node-path="childPath(index)" :navigation="navigation" @select-node="emit('select-node', $event)" @open-link="emit('open-link', $event)" @open-image="emit('open-image', $event)" />
+      <MindmapConnections v-if="horizontal" :children="node.children" :selected-child="selectedChild" />
     </ul>
     <Teleport to="body">
       <div v-if="isSummaryLeaf && summaryOpen" :id="summaryId" ref="summaryPopover" class="tree-summary-popover" role="dialog" aria-label="完整内容" tabindex="-1" :style="summaryPopoverStyle" @keydown.esc="onSummaryKeydown" @focusout="onSummaryFocusout">
