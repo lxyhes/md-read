@@ -213,6 +213,62 @@ it('opens flowchart playback from the mind map and lets the reader stop it', asy
   }
 })
 
+it('opens the mind map at the exact reading heading and restores the Markdown scroll position', async () => {
+  const pinia = createPinia()
+  const store = useReaderStore(pinia)
+  vi.spyOn(store, 'bootstrap').mockResolvedValue()
+  await store.addOpenedFiles([{
+    path: 'notes/reading-position.md',
+    source: '# 文档\n\n## 第一章\n\n### 注意事项\n\n第一章正文。\n\n## 第二章\n\n### 注意事项\n\n第二章正文。',
+  }], { persist: false })
+
+  const host = document.body.appendChild(document.createElement('div'))
+  const app = createApp(App).use(pinia)
+  app.mount(host)
+  const mode = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('.reader-display-switch button')]
+    .find(button => button.textContent?.trim() === label)!
+  const heading = store.currentDocument!.headings.filter(item => item.text === '注意事项')[1]
+  try {
+    await vi.waitFor(() => expect(mode('思维导图')).toBeDefined())
+    const outlineTab = [...host.querySelectorAll<HTMLButtonElement>('.panel-tabs button')]
+      .find(button => button.textContent?.trim() === '大纲')!
+    outlineTab.click()
+    const outlineButton = await vi.waitFor(() => {
+      const button = host.querySelector<HTMLButtonElement>(`[data-outline-id="${heading.id}"]`)
+      expect(button).not.toBeNull()
+      return button!
+    })
+    outlineButton.click()
+    expect(store.activeHeadingId).toBe(heading.id)
+    const viewport = host.querySelector<HTMLElement>('.reader-viewport')!
+    viewport.scrollTop = 360
+    const restore = vi.spyOn(viewport, 'scrollTo')
+    const center = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
+    try {
+      mode('思维导图').click()
+      await nextTick()
+      const selected = host.querySelector<HTMLElement>('.is-mindmap-selected')
+      expect(selected?.dataset.mindmapNode).toBe('0.1.0')
+      expect(center).toHaveBeenCalledWith({ block: 'center', inline: 'center' })
+      expect(center.mock.contexts).toContain(selected)
+      expect(host.querySelector('[data-mindmap-node="0.0.0"]')).toBeNull()
+
+      viewport.scrollTop = 36
+      viewport.dispatchEvent(new Event('scroll'))
+      expect(store.activeHeadingId).toBe(heading.id)
+      mode('Markdown').click()
+      await nextTick()
+      expect(restore).toHaveBeenCalledWith({ top: 360, left: 0, behavior: 'instant' })
+    } finally {
+      center.mockRestore()
+    }
+  } finally {
+    app.unmount()
+    host.remove()
+    localStorage.clear()
+  }
+})
+
 it('selects titles separately, disambiguates matches, and preserves branches after reading the source', async () => {
   const pinia = createPinia()
   const store = useReaderStore(pinia)

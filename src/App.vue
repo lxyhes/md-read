@@ -878,6 +878,7 @@ const mindmapReturnPath = ref('')
 const mindmapBranches = ref({ mindmap: new Set(['0']), split: new Set(['0']) })
 const mindmapPanel = ref<HTMLElement | null>(null)
 const splitMindmapViewport = ref<HTMLElement | null>(null)
+let mindmapSourcePosition: { documentId: string; top: number; left: number } | undefined
 const readerSidebarAvailable = computed(() => store.mode !== 'focus' && store.mode !== 'clean')
 const readerContextVisible = computed(() => contextPanelOpen.value && readerSidebarAvailable.value && readerDisplayMode.value !== 'html' && !hasWebPreviews.value)
 const readerWebPreviewColumns = computed(() => {
@@ -1023,6 +1024,7 @@ function returnToMindmapNode() {
   revealMindmapNode(path, true)
 }
 watch(() => [store.currentDocumentId, store.currentDocument?.sourceHash], () => {
+  mindmapSourcePosition = undefined
   mindmapQuery.value = ''
   mindmapResultsOpen.value = false
   mindmapSelectedPath.value = ''
@@ -3289,9 +3291,45 @@ async function showReaderHtmlPreview() {
 }
 
 function setReaderDisplayMode(mode: 'markdown' | 'mindmap' | 'split') {
-  const leavingHtmlPreview = readerDisplayMode.value === 'html'
+  const previousMode = readerDisplayMode.value
+  if (previousMode === mode) return
+  const viewport = readerViewport.value
+  let readingPath: string | undefined
+  if (previousMode === 'markdown' && mode === 'mindmap' && viewport && store.currentDocumentId) {
+    const trackingPending = scrollFrame !== null || readerHighlightTimer !== null
+    const region = readerScrollTargetId ?? (trackingPending ? regionAtScrollPosition(viewport, store.currentDocumentId) : null)
+    const headingId = region ? headingIdForRegion(region) : store.activeHeadingId
+    if (region) syncActiveHeading(region)
+    const heading = store.currentDocument?.headings.find(item => item.id === headingId)
+    if (heading) {
+      for (const [path, node] of mindmapNodes.value) {
+        if (node.regionId !== heading.regionId) continue
+        readingPath = path
+        break
+      }
+    }
+    mindmapSourcePosition = { documentId: store.currentDocumentId, top: viewport.scrollTop, left: viewport.scrollLeft }
+    mindmapSelectedPath.value = ''
+    mindmapFocusedPath.value = ''
+    mindmapReturnPath.value = ''
+    cancelReaderHighlight()
+    if (scrollFrame !== null) window.cancelAnimationFrame(scrollFrame)
+    scrollFrame = null
+  }
   readerDisplayMode.value = mode
-  if (leavingHtmlPreview) {
+  if (readingPath) revealMindmapNode(readingPath)
+  if (previousMode === 'mindmap') {
+    const position = mindmapSourcePosition
+    mindmapSourcePosition = undefined
+    if (mode === 'markdown' && position && viewport) {
+      void nextTick(() => {
+        if (store.currentDocumentId !== position.documentId || readerDisplayMode.value !== 'markdown' || readerViewport.value !== viewport) return
+        viewport.scrollTo({ top: position.top, left: position.left, behavior: 'instant' })
+        syncVirtualViewport()
+      })
+    }
+  }
+  if (previousMode === 'html') {
     pendingHtmlHeading = undefined
     restoreViewportPercent(readerHtmlReturnScrollPercent.value)
   }
@@ -6459,10 +6497,12 @@ function onReaderPointerDown() {
   readerScrollTargetId = null
 }
 function onReaderScroll() {
+  if (readerDisplayMode.value === 'mindmap') return
   cancelReaderHighlight()
   if (scrollFrame !== null) return
   scrollFrame = window.requestAnimationFrame(() => {
     scrollFrame = null
+    if (readerDisplayMode.value === 'mindmap') return
     const element = readerViewport.value
     const document = store.currentDocument
     if (!element || !document) return
@@ -6477,7 +6517,7 @@ function onReaderScroll() {
     const mode = store.mode
     readerHighlightTimer = window.setTimeout(() => {
       readerHighlightTimer = null
-      if (readerViewport.value === element && store.currentDocumentId === document.id && store.mode === mode && !editorOpen.value && readerScrollTargetId === null) {
+      if (readerDisplayMode.value !== 'mindmap' && readerViewport.value === element && store.currentDocumentId === document.id && store.mode === mode && !editorOpen.value && readerScrollTargetId === null) {
         commitReaderScroll(element, document.id, percent)
       }
     }, 180)
@@ -7739,7 +7779,9 @@ async function requestFullscreen() {
                   <div v-for="document in store.openDocuments" :key="document.id" class="reader-tab" :class="{ active: store.currentDocumentId === document.id }" role="tab" :aria-selected="store.currentDocumentId === document.id" :aria-label="`打开 ${tabLabel(document)}`" :title="`${tabLabel(document)}\n${document.path}`" tabindex="0" @click="chooseDocument(document.id)" @contextmenu.prevent="openTabContextMenu($event, document.id)" @keydown.shift.f10.prevent.stop="openTabContextMenu($event, document.id)" @auxclick="onTabAuxClick($event, document.id)" @keydown.enter="chooseDocument(document.id)" @keydown.space.prevent="chooseDocument(document.id)">
                     <span><AppIcon name="reader" :size="15" /></span>
                     <strong>{{ tabLabel(document) }}</strong>
-                    <IconButton icon="close" size="sm" :label="`关闭 ${tabLabel(document)}`" :show-title="false" @click.stop="closeDocument(document.id)" />
+                    <button class="reader-tab-close" type="button" :aria-label="`关闭 ${tabLabel(document)}`" @click.stop="closeDocument(document.id)" @keydown.enter.stop @keydown.space.stop>
+                      <AppIcon name="close" :size="14" />
+                    </button>
                   </div>
                 </div>
                 <div class="reader-tab-actions">

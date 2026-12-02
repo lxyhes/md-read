@@ -1982,16 +1982,28 @@ button:focus-visible,
   max-width: none;
   flex: 1;
 }
-.reader-tab .icon-button {
-  flex: 0 0 auto;
+.app-shell .reader-tab > button.reader-tab-close {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 34px;
+  flex: 0 0 24px;
   margin-left: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
   opacity: 0;
   transition: opacity .16s ease, background .16s ease, color .16s ease;
 }
-.reader-tab:hover .icon-button,
-.reader-tab:focus-visible .icon-button,
-.reader-tab[aria-selected="true"] .icon-button {
+.reader-tab:is(:hover, :focus-within, [aria-selected="true"]) > button.reader-tab-close {
   opacity: 1;
+}
+.app-shell .reader-tab > button.reader-tab-close:hover {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--ink);
 }
 .reader-tab-actions {
   position: relative;

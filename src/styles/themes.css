@@ -391,9 +391,8 @@
   color: var(--muted);
   font: 12px var(--ui-font);
 }
-.reader-display-switch button:hover,
-.reader-display-switch button.active {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
+.reader-display-switch button:hover {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
   color: var(--ink);
 }
 .app-shell .reader-layout .reader-column > .reader-viewport > .reader-content.reader-display-html {
@@ -2633,10 +2632,10 @@ body.is-resizing-outline * {
   font-size: 12px;
   white-space: nowrap;
 }
-.reader-display-switch button.active {
-  background: var(--accent);
-  box-shadow: 0 3px 10px color-mix(in srgb, var(--accent) 22%, transparent);
-  color: var(--surface);
+.app-shell .reader-display-switch button.active {
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-weight: 600;
 }
 .reader-navigation {
   min-width: 180px;
