@@ -1,7 +1,7 @@
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { KNOWLEDGE_EMBEDDING_DIMENSIONS, KNOWLEDGE_INDEX_VERSION, knowledgeChunks, knowledgeEmbeddingQuery, normalizeKnowledgeVector, searchKnowledgeHybrid, type IndexedKnowledgeDocument } from './knowledgeHybridSearch'
-import { deleteKnowledgeVectors, loadKnowledgeVectors, saveKnowledgeVectors } from './persistence'
+import { clearKnowledgeVectorCache, deleteKnowledgeVectors, loadKnowledgeVectors, saveKnowledgeVectors } from './persistence'
 import { searchKnowledge } from './knowledgeSearch'
 import type { ReaderDocument } from './types'
 
@@ -50,6 +50,8 @@ export function useKnowledgeIndex(sources: () => ReaderDocument[], allDocuments:
   let revision = 0
   let modelCheck = 0
   let running = false
+  let clearing: Promise<void> | undefined
+  let pendingWrite: Promise<void> | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   const versions = computed(() => JSON.stringify(sources().map(document => [document.id, document.sourceHash]).sort()))
 
@@ -83,7 +85,7 @@ export function useKnowledgeIndex(sources: () => ReaderDocument[], allDocuments:
 
   async function indexSources(job: number) {
     const model = await checkModel()
-    const current = () => job === revision && model === digest.value && enabled() && active()
+    const current = () => job === revision && model === digest.value && enabled() && active() && !clearing
     if (!model || !current()) return
     for (const document of sources()) {
       if (!current()) return
@@ -99,7 +101,9 @@ export function useKnowledgeIndex(sources: () => ReaderDocument[], allDocuments:
             vectors.push(...await embed(chunks.slice(offset, offset + BATCH_SIZE).map(chunk => chunk.input), model))
             if (!current()) return
           }
-          await saveKnowledgeVectors(document.id, document.sourceHash, model, KNOWLEDGE_INDEX_VERSION, packVectors(vectors))
+          pendingWrite = saveKnowledgeVectors(document.id, document.sourceHash, model, KNOWLEDGE_INDEX_VERSION, packVectors(vectors))
+          try { await pendingWrite }
+          finally { pendingWrite = undefined }
           if (!allDocuments().some(item => item.id === document.id)) await deleteKnowledgeVectors(document.id)
           if (!current()) return
         }
@@ -112,7 +116,7 @@ export function useKnowledgeIndex(sources: () => ReaderDocument[], allDocuments:
   }
 
   async function run() {
-    if (running || !enabled() || !active() || !sources().length) return
+    if (running || clearing || !enabled() || !active() || !sources().length) return
     running = true
     indexing.value = true
     const job = revision
@@ -130,6 +134,20 @@ export function useKnowledgeIndex(sources: () => ReaderDocument[], allDocuments:
     updateCount()
     clearTimeout(timer)
     timer = setTimeout(() => { void run() }, 180)
+  }
+
+  function clearCache() {
+    if (clearing) return clearing
+    revision += 1
+    clearing = (pendingWrite?.catch(() => {}) ?? Promise.resolve()).then(async () => {
+      await clearKnowledgeVectorCache()
+      indexes.clear()
+      updateCount()
+    }).finally(() => {
+      clearing = undefined
+      if (active()) schedule()
+    })
+    return clearing
   }
 
   watch([versions, enabled, active], () => {
@@ -162,5 +180,5 @@ export function useKnowledgeIndex(sources: () => ReaderDocument[], allDocuments:
     }
   }
 
-  return { indexCount, indexing, error, checkModel, schedule, search }
+  return { indexCount, indexing, error, checkModel, schedule, search, clearCache }
 }

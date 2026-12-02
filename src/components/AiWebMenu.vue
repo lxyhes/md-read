@@ -1,0 +1,80 @@
+<script setup lang="ts">
+import { domesticAiWebModels, type AiWebModel } from '../aiWebModels'
+import AppDropdown from './AppDropdown.vue'
+
+const props = defineProps<{
+  previews: readonly { id: AiWebModel['id'] }[]
+  forSelection?: boolean
+}>()
+const emit = defineEmits<{ select: [model: AiWebModel] }>()
+</script>
+
+<template>
+  <AppDropdown :panel-class="props.forSelection ? 'ai-web-menu selection-ai-menu' : 'ai-web-menu'"
+    :position="props.forSelection ? 'bl' : 'br'" focus-on-open initial-focus="button">
+    <template #default="{ open }">
+      <button type="button" :aria-expanded="open" @keydown.enter.stop>{{ props.forSelection ? '问 AI' : '打开 AI' }}</button>
+    </template>
+    <template #menu>
+      <button v-for="model in domesticAiWebModels" :key="model.id" type="button" class="ai-web-option"
+        @keydown.enter.stop @click="emit('select', model)">
+        <img :src="model.logo" alt="" width="28" height="28" />
+        <span>{{ model.name }}</span>
+        <small v-if="props.previews.some(({ id }) => id === model.id)">已打开</small>
+      </button>
+    </template>
+  </AppDropdown>
+</template>
+
+<style scoped>
+:global(.ai-web-menu) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+  width: min(328px, calc(100vw - 24px));
+  max-height: min(70vh, 420px);
+  overflow-y: auto;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-raised);
+  box-shadow: 0 12px 28px rgb(0 0 0 / 14%);
+}
+
+.ai-web-option {
+  display: grid;
+  grid-template-rows: 28px auto 13px;
+  justify-items: center;
+  align-items: center;
+  gap: 3px;
+  padding: 8px 4px 5px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font: 500 12px/1.3 var(--ui-font);
+  text-align: center;
+  cursor: pointer;
+}
+
+.ai-web-option:has(small),
+.ai-web-option:hover {
+  background: var(--accent-soft);
+}
+
+.ai-web-option:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.ai-web-option img {
+  display: block;
+  border-radius: 5px;
+  object-fit: contain;
+}
+
+.ai-web-option small {
+  color: var(--muted);
+  font-size: 10px;
+}
+</style>

@@ -488,6 +488,16 @@
   color: var(--muted);
   font: 12px/1.6 var(--ui-font);
 }
+.reader-display-mindmap:has(> .reader-mindmap > .reader-mindmap-empty) {
+  display: grid;
+  min-height: 100%;
+  place-items: center;
+}
+.reader-mindmap-empty {
+  margin: 0;
+  padding: 24px;
+  text-align: center;
+}
 .reader-mindmap-tools {
   display: flex;
   align-items: center;

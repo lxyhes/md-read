@@ -43,6 +43,8 @@ import MarkdownSyntaxGuide from './components/MarkdownSyntaxGuide.vue'
 import { insertSyntaxExample, type SyntaxExample } from './markdown/syntaxGuide'
 import EditorContextActions, { type ContextAction } from './components/EditorContextActions.vue'
 import AppDropdown from './components/AppDropdown.vue'
+import AiWebMenu from './components/AiWebMenu.vue'
+import StorageSettings from './components/StorageSettings.vue'
 import { interfaceFont } from './fonts'
 import { defaultTokens } from './themes'
 import type { FileSystemTreeNode } from './components/FileSystemTree.vue'
@@ -81,7 +83,7 @@ import { useKnowledgeVoice } from './useKnowledgeVoice'
 import { KNOWLEDGE_EMBEDDING_MODEL } from './knowledgeHybridSearch'
 import { knowledgeOverviewMatches, type KnowledgeSearchMatch } from './knowledgeSearch'
 import { aiEndpoint, aiPayload, aiRequestErrorMessage, aiResponseText, aiTemperature, DEFAULT_OLLAMA_CHAT_MODEL, defaultAiSettings, ollamaModelNames, ollamaReasoningLevels, ollamaShowEndpoint, ollamaTagsEndpoint, openAiModelNames, openAiModelsEndpoint, openAiReasoningLevels, type AiMessage, type AiReasoning, type AiSettings } from './aiProvider'
-import { domesticAiWebModels } from './aiWebModels'
+import type { AiWebModel } from './aiWebModels'
 import { parseWebPreviewAddress } from './webPreviewAddress'
 import { availableKnowledgeSourceIds, citationRegionId, citationState, citationsForMatches, createKnowledgeId, createKnowledgeMessage, filterKnowledgeConversations, isKnowledgeCapabilityQuestion, knowledgeAnswerLines, knowledgeArticleReview, knowledgeCitationContext, knowledgeDocumentOverview, knowledgeRetrievalQuery, localDayKey, messagesForKnowledgeQuestion, migrateKnowledgeCitation, migrateKnowledgeDocument, recentKnowledgeContext, summarizeKnowledgeActivity, titleForKnowledgeQuestion, validatedKnowledgeAnswer, type KnowledgeActivity, type KnowledgeCitation, type KnowledgeConversation, type KnowledgeMessage } from './knowledgeConversations'
 import { deleteKnowledgeConversation, loadAppSetting, loadDurableData, loadKnowledgeActivity, loadKnowledgeConversations, recordKnowledgeAnswer, saveAppSetting, saveDurableData, saveKnowledgeConversation } from './persistence'
@@ -134,8 +136,7 @@ function getControlPopupContainer(trigger?: HTMLElement) {
 const exportAppContext = getCurrentInstance()!.appContext
 const view = ref<View>('library')
 const webPreviewUrl = ref('')
-type AiWebModel = (typeof domesticAiWebModels)[number]
-const aiWebPreviews = ref<{ id: AiWebModel['id']; name: string; url: string }[]>([])
+const aiWebPreviews = ref<{ id: AiWebModel['id']; name: string; url: string; logo: string }[]>([])
 const activeAiWebId = ref<AiWebModel['id']>()
 const previousAiWebId = ref<AiWebModel['id']>()
 const aiWebDraft = shallowRef<{ session: AiWebModel['id']; text: string; copied: Promise<boolean> }>()
@@ -731,7 +732,7 @@ const knowledgeScopeDocuments = computed(() => {
   })
 })
 const localSemanticSearch = computed(() => isTauriRuntime() && aiSettings.value.semanticSearch === true)
-const { indexCount: knowledgeIndexCount, indexing: knowledgeIndexing, error: knowledgeIndexError, checkModel: checkKnowledgeModel, schedule: scheduleKnowledgeIndex, search: findKnowledge } = useKnowledgeIndex(
+const { indexCount: knowledgeIndexCount, indexing: knowledgeIndexing, error: knowledgeIndexError, checkModel: checkKnowledgeModel, schedule: scheduleKnowledgeIndex, search: findKnowledge, clearCache: clearKnowledgeIndex } = useKnowledgeIndex(
   () => activeKnowledgeSources.value, () => store.documents, () => localSemanticSearch.value,
   () => view.value === 'knowledge' && knowledgeLoaded.value,
 )
@@ -7760,14 +7761,7 @@ async function requestFullscreen() {
                       </template>
                     </AppDropdown>
                     <FontPicker class="reader-toolbar-font-picker" compact label="正文字体" :model-value="store.readerSettings.fontFamily" :fallback-family="defaultTokens.reader.fontFamily" @update:model-value="store.updateSettings({ fontFamily: $event })" />
-                    <AppDropdown position="br">
-                      <button type="button" @keydown.enter.stop>打开 AI</button>
-                      <template #menu>
-                        <button v-for="model in domesticAiWebModels" :key="model.id" type="button"
-                          :class="{ active: aiWebPreviews.some(({ id }) => id === model.id) }"
-                          @keydown.enter.stop @click="openAiWebModel(model)">{{ model.name }}<span v-if="aiWebPreviews.some(({ id }) => id === model.id)">（已打开）</span></button>
-                      </template>
-                    </AppDropdown>
+                    <AiWebMenu :previews="aiWebPreviews" @select="openAiWebModel" />
                     <button type="button" @keydown.enter.stop @click="openWebAddress">打开网页</button>
                     <button v-if="(hasWebPreviews || readerDisplayMode === 'html') && readerSidebarAvailable" type="button" aria-controls="reader-sidebar"
                       :aria-expanded="!outlinePanelCollapsed && leftPanelTab === 'outline'"
@@ -7990,13 +7984,7 @@ async function requestFullscreen() {
           <button type="button" @click="beginAnnotation">批注</button>
           <button type="button" @click="searchSelection">搜索</button>
           <button type="button" @click="assist('translate')">翻译</button>
-          <AppDropdown panel-class="reader-more-popover selection-ai-menu">
-            <button type="button" @keydown.enter.stop>问 AI</button>
-            <template #menu>
-              <button v-for="model in domesticAiWebModels" :key="model.id" type="button"
-                @keydown.enter.stop @click="openAiWebModelForSelection(model)">{{ model.name }}</button>
-            </template>
-          </AppDropdown>
+          <AiWebMenu :previews="aiWebPreviews" for-selection @select="openAiWebModelForSelection" />
           <button type="button" @click="copySelectionMarkdown">复制 Markdown</button>
           <button type="button" @click="copySelectionHtml">复制 HTML</button>
           <button type="button" @click="copySelectionMathMl">复制 MathML</button>
@@ -8030,10 +8018,12 @@ async function requestFullscreen() {
             <Button :class="{ active: settingsTab === 'editing' }" :aria-pressed="settingsTab === 'editing'" type="secondary" @click="settingsTab = 'editing'">编辑与导出</Button>
             <Button :class="{ active: settingsTab === 'shortcuts' }" :aria-pressed="settingsTab === 'shortcuts'" type="secondary" @click="settingsTab = 'shortcuts'">快捷键</Button>
             <Button :class="{ active: settingsTab === 'extensions' }" :aria-pressed="settingsTab === 'extensions'" type="secondary" @click="settingsTab = 'extensions'">插件扩展</Button>
+            <Button :class="{ active: settingsTab === 'storage' }" :aria-pressed="settingsTab === 'storage'" type="secondary" @click="settingsTab = 'storage'">存储管理</Button>
             <Button type="secondary" @click="notify('文件关联设置将在桌面端接入')">文件关联</Button>
             <Button type="secondary" @click="notify('同步与备份暂不启用')">同步与备份</Button>
           </div>
           <div class="settings-grid">
+        <StorageSettings v-if="settingsTab === 'storage'" :clear-index="clearKnowledgeIndex" />
         <div v-show="settingsTab === 'reading'" class="settings-card ai-settings-card"><span class="section-kicker">AI 能力</span><h2>连接 AI 服务</h2><p class="muted-copy">支持本地 Ollama，也支持 OpenAI-compatible 接口。API Key 只保留在当前会话，不写入本地配置。</p><div class="setting-input"><span>服务类型</span><Select v-model:value="aiSettings.provider" label="服务类型"><Option value="ollama">Ollama（本地）</Option><Option value="openai-compatible">OpenAI-compatible</Option></Select></div><label class="setting-input">服务地址<Input v-model="aiSettings.baseUrl" spellcheck="false" @keydown.enter="submitOnEnter($event, saveAiSettings)" placeholder="http://127.0.0.1:11434" /></label><div v-if="aiSettings.provider === 'ollama'" class="setting-input"><span>模型名称</span><div class="ai-model-picker"><Select v-model:value="aiSettings.model" :options="ollamaChatOptions.map(model => ({ value: model, label: model }))" show-search option-filter-prop="label" :loading="aiModelsBusy" popup-class-name="ai-model-dropdown" label="Ollama 模型" @dropdown-visible-change="$event && loadOllamaModels(false)" /><Button class="ghost-button" type="secondary" :disabled="aiModelsBusy" @click="refreshOllamaModels()">{{ aiModelsBusy ? '读取中…' : '读取模型' }}</Button></div></div><label v-else class="setting-input">模型名称<Input v-model="aiSettings.model" spellcheck="false" @keydown.enter="submitOnEnter($event, saveAiSettings)" placeholder="模型名称" /></label><label v-if="aiSettings.provider === 'openai-compatible'" class="setting-input">API Key（可选）<InputPassword v-model:value="aiSettings.apiKey" autocomplete="off" @keydown.enter="submitOnEnter($event, saveAiSettings)" placeholder="仅当前会话使用" /></label><Checkbox class="setting-check" v-model:checked="aiSettings.enabled">在知识库问答中启用 AI 生成</Checkbox>
           <div v-if="aiSettings.provider === 'ollama'" class="knowledge-model-settings">
             <p class="muted-copy">默认问答模型 <code>{{ DEFAULT_OLLAMA_CHAT_MODEL }}</code> · {{ ollamaModelsLoaded ? (ollamaModels.includes(DEFAULT_OLLAMA_CHAT_MODEL) ? '已安装' : '未安装') : '未检测' }}</p>
@@ -8089,8 +8079,11 @@ async function requestFullscreen() {
           <div class="ai-web-tabs" role="group" aria-label="已打开的 AI">
             <div v-for="preview in aiWebPreviews" :key="preview.id" class="ai-web-tab"
               :class="{ active: preview.id === activeAiWebId, compared: visibleAiWebPreviews[1]?.id === preview.id }">
-              <button type="button" :aria-pressed="preview.id === activeAiWebId"
-                @keydown.enter.stop @click="selectAiWebModel(preview.id)">{{ preview.name }}</button>
+              <button type="button" class="ai-web-tab-name" :aria-pressed="preview.id === activeAiWebId"
+                @keydown.enter.stop @click="selectAiWebModel(preview.id)">
+                <img :src="preview.logo" alt="" width="14" height="14" />
+                {{ preview.name }}
+              </button>
               <button type="button" class="ai-web-tab-close" :aria-label="`关闭${preview.name}`"
                 @keydown.enter.stop @click="closeAiWebModel(preview.id)"><AppIcon name="close" :size="12" /></button>
             </div>
@@ -8300,5 +8293,7 @@ async function requestFullscreen() {
 .ai-web-switcher button:hover:not(:disabled), .ai-web-layout button[aria-pressed='true'] { background: var(--accent-soft); }
 .ai-web-switcher button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .ai-web-switcher button:disabled { opacity: .45; }
+.ai-web-tab-name { display: flex; align-items: center; gap: 5px; }
+.ai-web-tab-name img { border-radius: 3px; object-fit: contain; }
 .ai-web-switcher .ai-web-tab-close { display: grid; place-items: center; padding-inline: 5px; color: var(--muted); }
 </style>

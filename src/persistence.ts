@@ -389,6 +389,32 @@ export async function deleteKnowledgeVectors(documentId: string) {
   await db?.execute('DELETE FROM knowledge_embeddings WHERE document_id = ?', [documentId])
 }
 
+export async function inspectDatabaseStorage() {
+  const db = await getDatabase()
+  if (!db) return null
+  const [usage] = await db.select<{ indexCount: number; indexBytes: number; databaseBytes: number; freeBytes: number }[]>(
+    `SELECT
+      (SELECT count(*) FROM knowledge_embeddings) AS indexCount,
+      (SELECT coalesce(sum(length(vectors)), 0) FROM knowledge_embeddings) AS indexBytes,
+      (SELECT page_count FROM pragma_page_count) * (SELECT page_size FROM pragma_page_size) AS databaseBytes,
+      (SELECT freelist_count FROM pragma_freelist_count) * (SELECT page_size FROM pragma_page_size) AS freeBytes`,
+  )
+  return usage
+}
+
+export async function clearKnowledgeVectorCache() {
+  const db = await getDatabase()
+  await db?.execute('DELETE FROM knowledge_embeddings')
+}
+
+export async function compactDatabase() {
+  const db = await getDatabase()
+  if (db) {
+    await db.execute('VACUUM')
+    await db.select('PRAGMA wal_checkpoint(TRUNCATE)')
+  }
+}
+
 export async function deleteDocument(documentId: string): Promise<void> {
   await deleteBrowserSnapshot(documentId)
   const ids = snapshotIndex()
