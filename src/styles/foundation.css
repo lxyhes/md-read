@@ -952,11 +952,8 @@ html, body, #app { background: var(--app-bg, #070d22); }
   min-width: 50px !important;
   padding-inline: 5px !important;
   background: transparent !important;
-  color: var(--muted) !important;
-  font: 12px var(--mono) !important;
-}
-.viewer-zoom-value:hover {
   color: var(--ink) !important;
+  font: 600 13px var(--mono) !important;
 }
 .viewer-stage.is-pan-enabled {
   cursor: grab;

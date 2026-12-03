@@ -26,12 +26,13 @@ it('opens body images in the reader and shows a message if the image fails to lo
   const app = createApp(App).use(pinia)
   app.mount(host)
   try {
-    const coverImage = await vi.waitFor(() => {
-      const image = host.querySelector<HTMLImageElement>('.image-region img')
-      expect(image).not.toBeNull()
-      return image!
+    const coverPreview = await vi.waitFor(() => {
+      const button = host.querySelector<HTMLButtonElement>('.image-region .markdown-image-preview')
+      expect(button).not.toBeNull()
+      return button!
     })
-    coverImage.click()
+    expect(host.querySelector('.image-region-more')).toBeNull()
+    coverPreview.click()
     await nextTick()
     const viewerImage = () => document.querySelector<HTMLImageElement>('.viewer-overlay .image-viewer img')
     expect(viewerImage()?.getAttribute('src')).toBe(cover)

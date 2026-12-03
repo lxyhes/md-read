@@ -2528,9 +2528,8 @@ button:focus-visible,
   display: flex;
   align-items: center;
   gap: 7px;
-  color: var(--muted);
-  font: 12px var(--mono);
-  letter-spacing: .14em;
+  color: var(--ink);
+  font: 700 13px var(--ui-font);
 }
 .viewer-kicker i {
   width: 6px;
@@ -2550,11 +2549,11 @@ button:focus-visible,
   min-width: 0;
   margin-top: 5px;
 }
-.viewer-title-row strong {
+.viewer-shell .viewer-title-row strong {
   max-width: min(46vw, 560px);
   overflow: hidden;
   color: var(--ink);
-  font: 15px var(--ui-font);
+  font: 600 16px var(--ui-font);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2562,7 +2561,7 @@ button:focus-visible,
   display: block;
   margin-top: 4px;
   color: color-mix(in srgb, var(--ink) 72%, var(--muted));
-  font: 12px var(--ui-font);
+  font: 700 13px var(--ui-font);
 }
 .viewer-title-badge {
   flex: 0 0 auto;
@@ -2571,7 +2570,7 @@ button:focus-visible,
   border-radius: 999px;
   background: color-mix(in srgb, var(--accent-soft) 40%, transparent);
   color: var(--accent);
-  font: 11px var(--ui-font);
+  font: 700 13px var(--ui-font);
 }
 .viewer-actions {
   flex: 0 0 auto;
@@ -2660,17 +2659,15 @@ button:focus-visible,
   display: flex;
   align-items: center;
   gap: 8px;
+  color: var(--ink);
+  font: 700 13px/1.5 var(--ui-font);
 }
 .viewer-footer-hint kbd {
   padding: 3px 5px;
   border: 1px solid var(--border);
   border-radius: 4px;
   background: var(--surface-raised);
-  color: var(--muted);
-  font: 11px var(--mono);
-}
-.viewer-footer-hint span {
-  color: var(--muted);
+  font: 600 13px var(--mono);
 }
 .viewer-footer-actions {
   gap: 5px;
@@ -2716,7 +2713,7 @@ button:focus-visible,
   .viewer-actions {
     width: 100%;
   }
-  .viewer-title-row strong {
+  .viewer-shell .viewer-title-row strong {
     max-width: calc(100vw - 160px);
   }
   .viewer-actions {

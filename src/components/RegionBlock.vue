@@ -5,7 +5,6 @@ import type { Annotation, ReaderRegion, ThemeManifest } from '../types'
 import MermaidBlock from './MermaidBlock.vue'
 import TreeDiagram from './TreeDiagram.vue'
 import AppIcon from './AppIcon.vue'
-import IconButton from './IconButton.vue'
 import MarkdownContent from './MarkdownContent.vue'
 import { asciiDiagramToMermaid, asciiTreeToTree } from '../asciiDiagram'
 import { parseComparisonLayout } from '../comparisonLayout'
@@ -196,7 +195,7 @@ function openInlineImage(image: HTMLImageElement) {
       <button class="inline-view-action region-copy-image" type="button" @click.stop="emit('copy-image')">复制为图片</button>
     </div>
     <div v-else-if="region.type === 'image'" class="region-content image-region" @click.stop="emit('openViewer')">
-      <MarkdownContent :html="highlighted" />
+      <MarkdownContent :html="highlighted" preview-images @open-image="emit('openViewer')" />
     </div>
     <div v-else-if="region.type === 'video'" class="region-content video-region" @click.stop v-html="renderedHtml" />
     <div v-else-if="comparisonLayout" class="region-content">
@@ -239,6 +238,5 @@ function openInlineImage(image: HTMLImageElement) {
         <button class="inline-view-action" type="button" @click.stop="emit('copy-image')">复制为图片</button>
       </div>
     </div>
-    <IconButton v-if="region.type === 'image'" class="region-more image-region-more" icon="expand" size="sm" label="放大查看原图" @click.stop="emit('openViewer')" />
   </article>
 </template>
