@@ -2477,11 +2477,10 @@ a:active > .app-icon-vector { transform: scale(.92); }
 }
 .app-shell .reader-content .image-region img {
   display: block;
-  width: min(100%, 860px);
-  max-width: 100%;
+  max-width: min(100%, 860px);
   max-height: min(68vh, 720px);
   height: auto;
-  margin: 12px auto;
+  margin: 12px 0;
   object-fit: contain;
   cursor: zoom-in;
 }
