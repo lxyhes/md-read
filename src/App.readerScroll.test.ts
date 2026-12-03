@@ -62,3 +62,67 @@ it('keeps normal reading on native continuous scrolling', async () => {
     localStorage.clear()
   }
 })
+
+it('resizes the two document columns and keeps the divider when their roles swap', async () => {
+  const pinia = createPinia()
+  const store = useReaderStore(pinia)
+  vi.spyOn(store, 'bootstrap').mockResolvedValue()
+  await store.addOpenedFiles([
+    { path: 'comparison.md', source: '# Comparison' },
+    { path: 'primary.md', source: '# Primary' },
+  ], { persist: false })
+
+  const host = document.body.appendChild(document.createElement('div'))
+  const app = createApp(App).use(pinia)
+  app.mount(host)
+  try {
+    const toggle = await vi.waitFor(() => {
+      const button = host.querySelector<HTMLButtonElement>('.dual-document-toggle')
+      expect(button).not.toBeNull()
+      return button!
+    })
+    expect(host.querySelector('.document-pane-divider')).toBeNull()
+    toggle.click()
+    const handle = await vi.waitFor(() => {
+      const divider = host.querySelector<HTMLElement>('.document-pane-divider')
+      expect(divider).not.toBeNull()
+      return divider!
+    })
+    const panes = handle.parentElement!
+    Object.defineProperty(panes, 'clientWidth', { value: 1008 })
+    Object.defineProperty(handle, 'offsetWidth', { value: 8 })
+    handle.setPointerCapture = vi.fn()
+    const pointer = (type: string, x: number, pointerId = 1) =>
+      handle.dispatchEvent(new PointerEvent(type, { clientX: x, pointerId, isPrimary: true, button: 0, bubbles: true, cancelable: true }))
+    const expectWidth = async (width: number) => vi.waitFor(() => {
+      expect(handle.getAttribute('aria-valuenow')).toBe(String(width))
+      expect(panes.style.getPropertyValue('--document-pane-left-ratio')).toBe(String(width / 100))
+    })
+
+    pointer('pointerdown', 504)
+    expect(handle.setPointerCapture).toHaveBeenCalledWith(1)
+    pointer('pointermove', 654, 2)
+    await expectWidth(50)
+    pointer('pointermove', 654)
+    await expectWidth(65)
+    pointer('pointermove', 1000)
+    await expectWidth(70)
+    pointer('pointercancel', 1000)
+    pointer('pointermove', 300)
+    await expectWidth(70)
+
+    handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }))
+    await expectWidth(68)
+    host.querySelector<HTMLButtonElement>('.second-document-activate')!.click()
+    await vi.waitFor(() => expect(panes.classList.contains('is-primary-on-right')).toBe(true))
+    expect(host.querySelector('.document-pane-divider')).toBe(handle)
+    await expectWidth(68)
+
+    handle.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    await expectWidth(50)
+  } finally {
+    app.unmount()
+    host.remove()
+    localStorage.clear()
+  }
+})

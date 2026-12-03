@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import type { AiWebModel } from '../aiWebModels'
 import type { Annotation, ReaderRegion, ThemeManifest } from '../types'
 import MermaidBlock from './MermaidBlock.vue'
 import TreeDiagram from './TreeDiagram.vue'
@@ -10,8 +11,8 @@ import { asciiDiagramToMermaid, asciiTreeToTree } from '../asciiDiagram'
 import { parseComparisonLayout } from '../comparisonLayout'
 import { renderMathMl } from '../markdown/shared'
 
-const props = defineProps<{ region: ReaderRegion; annotations?: Annotation[]; focused: boolean; active: boolean; focusDistance?: number; themeMode?: ThemeManifest['mode']; themeKey?: string; treeExpansionRequest?: { open: boolean } }>()
-const emit = defineEmits<{ focus: []; openViewer: [region?: ReaderRegion]; 'open-link': [url: string]; 'code-copied': []; 'math-copied': []; 'math-copy-failed': []; 'toggle-task': []; 'copy-image': [] }>()
+const props = defineProps<{ region: ReaderRegion; annotations?: Annotation[]; focused: boolean; active: boolean; focusDistance?: number; themeMode?: ThemeManifest['mode']; themeKey?: string; treeExpansionRequest?: { open: boolean }; aiPreviews?: readonly { id: AiWebModel['id'] }[] }>()
+const emit = defineEmits<{ focus: []; openViewer: [region?: ReaderRegion]; 'open-link': [url: string]; 'search-term': [request: { term: string; model: AiWebModel }]; 'code-copied': []; 'math-copied': []; 'math-copy-failed': []; 'toggle-task': []; 'copy-image': [] }>()
 const codeLanguage = computed(() => String(props.region.metadata?.language ?? 'text'))
 const proseCodeLanguage = computed(() => /^(?:text|plaintext|markdown|md)$/i.test(codeLanguage.value))
 const asciiDiagramCandidate = computed(() => props.region.type === 'code' && proseCodeLanguage.value)
@@ -232,7 +233,7 @@ function openInlineImage(image: HTMLImageElement) {
         </div>
         <MarkdownContent :html="renderedHtml" preview-images @open-image="openInlineImage" />
       </div>
-      <MarkdownContent v-else :html="renderedHtml" preview-images @open-image="openInlineImage" />
+      <MarkdownContent v-else :html="renderedHtml" :ai-previews="aiPreviews" preview-images @open-image="openInlineImage" @search-term="emit('search-term', $event)" />
       <div v-if="region.type === 'math'" class="math-copy-actions">
         <button class="inline-view-action" type="button" title="复制标准 MathML" @click.stop="copyMathMl">{{ copied ? '已复制 MathML' : '复制 MathML' }}</button>
         <button class="inline-view-action" type="button" @click.stop="emit('copy-image')">复制为图片</button>

@@ -116,6 +116,25 @@
   color: var(--ink);
   font-weight: 700;
 }
+.reader-content .wechat-search-term {
+  padding: 0 0.06em;
+  border-radius: 2px;
+  background: transparent;
+  color: color-mix(in srgb, var(--accent) 80%, var(--ink));
+  font: inherit;
+}
+.reader-content .wechat-search-term > span:first-child {
+  text-decoration: underline solid color-mix(in srgb, var(--accent) 42%, transparent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+.reader-content .wechat-search-term:is(:hover, [aria-expanded="true"]) > span:first-child {
+  text-decoration-color: var(--accent);
+}
+.reader-content .wechat-search-term:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .reader-content .region-content em {
   color: color-mix(in srgb, var(--ink) 82%, var(--accent));
 }

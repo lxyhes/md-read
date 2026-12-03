@@ -322,14 +322,23 @@ export const useReaderStore = defineStore('reader', () => {
     }
   }
 
-  async function openDocument(id: string, options: { deferProgress?: boolean; recordRecent?: boolean } = {}) {
+  function refreshDocumentIfRestored(id: string): Promise<void> | undefined {
+    const existingRefresh = restoredDocuments.get(id)
+    if (existingRefresh !== null) return existingRefresh
     if (pendingImports.has(id)) publishImports()
     const document = documents.value.find((item) => item.id === id)
     if (!document) return
+    const refreshing = refreshRestoredDocument(document)
+    restoredDocuments.set(id, refreshing)
+    return refreshing
+  }
+
+  async function openDocument(id: string, options: { deferProgress?: boolean; recordRecent?: boolean } = {}) {
+    if (pendingImports.has(id)) publishImports()
+    if (!documents.value.some(item => item.id === id)) return
     const request = ++openDocumentRequest
-    if (restoredDocuments.has(id)) {
-      const refreshing = restoredDocuments.get(id) ?? refreshRestoredDocument(document)
-      restoredDocuments.set(id, refreshing)
+    const refreshing = refreshDocumentIfRestored(id)
+    if (refreshing) {
       await refreshing
       if (request !== openDocumentRequest || !documents.value.some(item => item.id === id)) return
     }
@@ -432,7 +441,7 @@ export const useReaderStore = defineStore('reader', () => {
 
   const openDocuments = computed(() => openDocumentIds.value.map((id) => documents.value.find((document) => document.id === id)).filter((document): document is ReaderDocument => Boolean(document)))
 
-  return { documents, recentDocuments, openDocuments, openDocumentIds, currentDocumentId, currentDocument, mode, activeRegionId, focusedRegionId, activeHeadingId, selection, progress, annotations, themes, activeThemeId, activeTheme, readerSettings, bootstrap, importFiles, importFolder, addOpenedFiles, reloadDocument, replaceDocumentSource, renameDocument, openDocument, closeDocument, removeDocument, removeRecentDocuments: (ids: readonly string[]) => updateHiddenRecentDocuments(ids), setProgress, setFocusedRegion, clearFocusedRegion, focusRegion, clearFocus, setMode, addAnnotation, removeAnnotation, applyTheme, installTheme, updateSettings, getDocumentAssets: (id: string) => documentAssets.get(id) ?? {} }
+  return { documents, recentDocuments, openDocuments, openDocumentIds, currentDocumentId, currentDocument, mode, activeRegionId, focusedRegionId, activeHeadingId, selection, progress, annotations, themes, activeThemeId, activeTheme, readerSettings, bootstrap, importFiles, importFolder, addOpenedFiles, reloadDocument, replaceDocumentSource, renameDocument, openDocument, refreshDocumentIfRestored, closeDocument, removeDocument, removeRecentDocuments: (ids: readonly string[]) => updateHiddenRecentDocuments(ids), setProgress, setFocusedRegion, clearFocusedRegion, focusRegion, clearFocus, setMode, addAnnotation, removeAnnotation, applyTheme, installTheme, updateSettings, getDocumentAssets: (id: string) => documentAssets.get(id) ?? {} }
 })
 
 function readSettings() {

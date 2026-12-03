@@ -18,16 +18,16 @@ import { bindNativeClose } from './nativeClose'
 import { readNativeClipboardRichText, writeTextToClipboard } from './nativeClipboard'
 import { canScrollFocusedRegion } from './focusWheel'
 import { useReaderStore } from './stores/reader'
-import RegionBlock from './components/RegionBlock.vue'
+import ReaderMarkdown, { type ReaderMarkdownActions } from './components/ReaderMarkdown.vue'
 import MarkdownContent from './components/MarkdownContent.vue'
 import SecondDocumentPane from './components/SecondDocumentPane.vue'
+import DocumentPaneDivider from './components/DocumentPaneDivider.vue'
 import EditorOutline from './components/EditorOutline.vue'
 import { decodeLinkPart, findDocumentHeading } from './documentLinks'
 import WebPreviewPanel, { hideNativeWebPreviews } from './components/WebPreviewPanel.vue'
 import WebPreviewDock from './components/WebPreviewDock.vue'
 import MermaidBlock from './components/MermaidBlock.vue'
 import TreeDiagram from './components/TreeDiagram.vue'
-import TextSelectionSurface from './components/TextSelectionSurface.vue'
 import { isMermaidFlowchart } from './flowchart'
 import { createDiagramPng, serializeDiagramSvg } from './diagramImage'
 import AppIcon from './components/AppIcon.vue'
@@ -430,8 +430,19 @@ const filesystemFilesDirectory = ref<string | null>(null)
 const tabListOpen = ref(false)
 const dualDocumentMode = ref(false)
 const showSecondDocument = computed(() => dualDocumentMode.value && store.openDocuments.length > 1)
+const leftDocumentWidth = ref(50)
 const activeDocumentOnRight = ref(false)
 const comparisonDocumentId = ref<string>()
+const readerMarkdownActions: ReaderMarkdownActions = {
+  openViewer,
+  copyImage: copyRegionAsImage,
+  toggleTask,
+  searchTerm: searchWechatTerm,
+  notify,
+}
+watch([showSecondDocument, comparisonDocumentId], ([visible, id]) => {
+  if (visible && id) void store.refreshDocumentIfRestored(id)
+})
 watch(showSecondDocument, show => { if (!show) activeDocumentOnRight.value = false })
 watch(() => store.openDocuments.length, count => { if (count < 2) dualDocumentMode.value = false })
 const tabListTrigger = ref<HTMLElement | null>(null)
@@ -7253,10 +7264,18 @@ async function openAiWebModelForSelection(model: AiWebModel) {
   if (!selection) return
 
   selectionToolbar.value = null
+  await openAiWebModelForText(model, selection.text)
+}
+
+async function searchWechatTerm({ term, model }: { term: string; model: AiWebModel }) {
+  await openAiWebModelForText(model, `请联网搜索并介绍：${term}`)
+}
+
+async function openAiWebModelForText(model: AiWebModel, text: string) {
   openAiWebModel(model)
-  const copied = navigator.clipboard?.writeText(selection.text).then(() => true, () => false) ?? Promise.resolve(false)
-  if (isTauriRuntime()) aiWebDraft.value = { session: model.id, text: selection.text, copied }
-  else notify(await copied ? '已复制选中文字，可粘贴到对话框' : '无法访问剪贴板，请手动复制选中文字')
+  const copied = navigator.clipboard?.writeText(text).then(() => true, () => false) ?? Promise.resolve(false)
+  if (isTauriRuntime()) aiWebDraft.value = { session: model.id, text, copied }
+  else notify(await copied ? '已复制，可粘贴到对话框' : '无法访问剪贴板，请手动输入')
 }
 
 async function copySelection() {
@@ -8132,7 +8151,8 @@ async function requestFullscreen() {
           <Alert v-if="visibleExportIssue" class="reader-operation-alert" type="error" show-icon closable :message="visibleExportIssue.title" :description="visibleExportIssue.detail" @close="exportIssue = undefined">
             <template #action><Button size="small" @click="visibleExportIssue.retry">重新导出</Button></template>
           </Alert>
-          <div class="reader-document-panes" :class="{ 'has-second-document': showSecondDocument }">
+          <div class="reader-document-panes" :class="{ 'has-second-document': showSecondDocument, 'is-primary-on-right': activeDocumentOnRight }"
+            :style="showSecondDocument ? { '--document-pane-left-ratio': leftDocumentWidth / 100 } : undefined">
           <div class="reader-column">
             <div id="reader-mindmap-toolbar"></div>
             <div ref="readerViewport" class="reader-viewport" tabindex="-1"
@@ -8217,15 +8237,12 @@ async function requestFullscreen() {
                   <iframe v-else-if="readerHtmlPreview" ref="readerHtmlFrame" :srcdoc="readerHtmlPreview"
                     title="HTML 网页预览" sandbox="allow-same-origin" @load="onReaderHtmlLoad" />
                 </div>
-                <TextSelectionSurface v-if="readerDisplayMode === 'markdown' || readerDisplayMode === 'split'" class="reader-markdown">
-                <div class="regions-stack" :class="{ virtualized: virtualizedReader }">
-                <div v-if="virtualRange.before" class="virtual-spacer" :style="{ height: `${virtualRange.before}px` }" aria-hidden="true" />
-                <div class="virtual-regions">
-                  <RegionBlock v-for="region in virtualRange.regions" v-memo="[region, store.currentDocument?.sourceHash, store.activeRegionId === region.id, store.focusedRegionId === region.id, focusDistanceByRegion.get(region.id), store.mode, store.activeThemeId, currentAnnotationsByRegion.get(region.id), readerTreeExpansionRequest]" :key="region.id" :region="region" :annotations="currentAnnotationsByRegion.get(region.id)" :focused="store.focusedRegionId === region.id" :active="store.activeRegionId === region.id" :focus-distance="focusDistanceByRegion.get(region.id)" :theme-mode="store.activeTheme?.manifest.mode" :theme-key="`${store.mode}-${store.activeThemeId}`" :tree-expansion-request="readerTreeExpansionRequest" @focus="focusRegion(region)" @open-viewer="openViewer($event ?? region)" @open-link="openExternalLink" @code-copied="notify('代码已复制')" @math-copied="notify('MathML 已复制')" @math-copy-failed="notify('复制 MathML 失败，请检查剪贴板权限')" @copy-image="copyRegionAsImage(region)" @toggle-task="toggleTask(region)" />
-                </div>
-                <div v-if="virtualRange.after" class="virtual-spacer" :style="{ height: `${virtualRange.after}px` }" aria-hidden="true" />
-                </div>
-                </TextSelectionSurface>
+                <ReaderMarkdown v-if="readerDisplayMode === 'markdown' || readerDisplayMode === 'split'"
+                  :regions="virtualRange.regions" :virtualized="virtualizedReader" :before="virtualRange.before" :after="virtualRange.after"
+                  :active-region-id="store.activeRegionId" :focused-region-id="store.focusedRegionId" :focus-distances="focusDistanceByRegion"
+                  :annotations="currentAnnotationsByRegion" :tree-expansion-request="readerTreeExpansionRequest"
+                  :theme-mode="store.activeTheme?.manifest.mode" :theme-key="`${store.mode}-${store.activeThemeId}`"
+                  :ai-previews="aiWebPreviews" :actions="readerMarkdownActions" @focus="focusRegion" @open-link="openExternalLink" />
                 <div v-if="readerDisplayMode === 'mindmap' || readerDisplayMode === 'split'" ref="mindmapPanel" class="reader-mindmap">
                   <Teleport defer to="#reader-mindmap-toolbar" :disabled="readerDisplayMode !== 'mindmap'">
                   <div class="reader-mindmap-heading" @focusout="onMindmapSearchFocusout" @keydown.esc="closeMindmapResults">
@@ -8272,14 +8289,15 @@ async function requestFullscreen() {
               </div>
             </div>
           </div>
+          <DocumentPaneDivider v-if="showSecondDocument" v-model="leftDocumentWidth" />
           <KeepAlive>
             <SecondDocumentPane v-if="showSecondDocument" :class="{ 'is-left-pane': activeDocumentOnRight }"
-              :documents="store.openDocuments" :current-document-id="store.currentDocumentId" :theme-mode="store.activeTheme?.manifest.mode" :theme-key="store.activeThemeId"
+              :documents="store.openDocuments" :current-document-id="store.currentDocumentId" :ai-previews="aiWebPreviews" :theme-mode="store.activeTheme?.manifest.mode" :theme-key="`${store.mode}-${store.activeThemeId}`" :reader-actions="readerMarkdownActions"
               :editing-document-id="comparisonDraft?.document.id" :opening="comparisonOpening"
               :saving="!!comparisonDraft?.saving" :status="comparisonStatus" :before-change="comparisonDraft || comparisonOpening ? closeComparisonEditor : undefined"
               @select-document="comparisonDocumentId = $event" @close="exitDualDocumentMode" @activate="chooseDocument($event, comparisonDraft?.document.id === $event ? 'edit' : 'read')"
               @edit="openComparisonEditor" @read="closeComparisonEditor" @save="saveComparisonEditor"
-              @notify="notify" @open-link="openExternalLink" @open-viewer="openViewer" @copy-image="copyRegionAsImage" @toggle-task="toggleTask">
+              @notify="notify" @open-link="openExternalLink">
               <template #editor="{ document, outlineOpen, toggleOutline }">
                 <template v-if="comparisonDraft?.document.id === document.id">
                   <div v-if="comparisonDraft.conflict || comparisonDraft.backupError" class="comparison-draft-actions">

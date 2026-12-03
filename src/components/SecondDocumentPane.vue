@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onActivated, onDeactivated, ref, useId, watch } from 'vue'
 import { SelectOption as Option } from 'ant-design-vue'
+import type { AiWebModel } from '../aiWebModels'
 import Select from './AppSelect.vue'
-import type { ReaderDocument, ReaderRegion, ThemeManifest } from '../types'
+import type { ReaderDocument, ThemeManifest } from '../types'
 import { findDocumentHeading } from '../documentLinks'
-import RegionBlock from './RegionBlock.vue'
-import TextSelectionSurface from './TextSelectionSurface.vue'
+import ReaderMarkdown, { type ReaderMarkdownActions } from './ReaderMarkdown.vue'
 import AppIcon from './AppIcon.vue'
 
 const props = defineProps<{
@@ -18,6 +18,8 @@ const props = defineProps<{
   saving?: boolean
   status?: string
   beforeChange?: () => Promise<boolean>
+  aiPreviews?: readonly { id: AiWebModel['id'] }[]
+  readerActions?: ReaderMarkdownActions
 }>()
 const emit = defineEmits<{
   close: []
@@ -28,9 +30,6 @@ const emit = defineEmits<{
   'select-document': [id: string | undefined]
   notify: [message: string]
   'open-link': [url: string, document: ReaderDocument]
-  'open-viewer': [region: ReaderRegion]
-  'copy-image': [region: ReaderRegion]
-  'toggle-task': [region: ReaderRegion]
 }>()
 const selectedId = ref(props.documents.find(document => document.id !== props.currentDocumentId)?.id ?? '')
 const choices = computed(() => props.documents.filter(document => document.id !== props.currentDocumentId))
@@ -163,9 +162,9 @@ function onKeydown(event: KeyboardEvent) {
       </div>
       <div v-if="!editing" :key="document.id" ref="viewport" class="reader-viewport second-document-viewport" tabindex="0" :aria-label="`阅读 ${document.title}`" @scroll="rememberScroll">
         <div class="reader-content">
-          <TextSelectionSurface class="regions-stack">
-            <RegionBlock v-for="region in document.regions" :key="region.id" :region="region" :focused="false" :active="activeRegionId === region.id" :theme-mode="themeMode" :theme-key="themeKey" @focus="activeRegionId = region.id" @open-link="openLink" @open-viewer="emit('open-viewer', $event ?? region)" @copy-image="emit('copy-image', region)" @code-copied="emit('notify', '代码已复制')" @math-copied="emit('notify', 'MathML 已复制')" @math-copy-failed="emit('notify', '复制 MathML 失败，请检查剪贴板权限')" @toggle-task="emit('toggle-task', region)" />
-          </TextSelectionSurface>
+          <ReaderMarkdown :regions="document.regions" :active-region-id="activeRegionId"
+            :theme-mode="themeMode" :theme-key="themeKey" :ai-previews="aiPreviews" :actions="readerActions"
+            @focus="activeRegionId = $event.id" @open-link="openLink" />
         </div>
       </div>
       <div v-show="outlineOpen && !editing" :id="outlineId" class="second-document-outline">
@@ -180,8 +179,8 @@ function onKeydown(event: KeyboardEvent) {
 </template>
 
 <style scoped>
-.second-document-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; border-left: 1px solid var(--border); background: color-mix(in srgb, var(--surface) 28%, transparent); }
-.second-document-pane.is-left-pane { order: -1; border-left: 0; border-right: 1px solid var(--border); }
+.second-document-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: color-mix(in srgb, var(--surface) 28%, transparent); }
+.second-document-pane.is-left-pane { order: -2; }
 .second-document-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; min-height: 76px; padding: 12px 16px; border-bottom: 1px solid var(--border); }
 .second-document-identity { display: flex; flex: 1 1 220px; min-width: 0; max-width: 440px; flex-direction: column; gap: 6px; }
 .second-document-caption { display: flex; align-items: center; gap: 8px; color: var(--muted); font: 11px/1.4 var(--ui-font); }
@@ -217,8 +216,8 @@ function onKeydown(event: KeyboardEvent) {
 .second-document-pane :deep(.region-block) { opacity: 1 !important; filter: none !important; }
 .second-document-pane :deep(.region-block) { scroll-margin-top: 20px; }
 @container document-panes (max-width: 760px) {
-  .second-document-pane { border-left: 0; border-top: 1px solid var(--border); }
-  .second-document-pane.is-left-pane { border-top: 0; border-right: 0; border-bottom: 1px solid var(--border); }
+  .second-document-pane { border-top: 1px solid var(--border); }
+  .second-document-pane.is-left-pane { border-top: 0; border-bottom: 1px solid var(--border); }
   .second-document-toolbar { padding: 10px 16px; }
 }
 @container document-panes (max-width: 460px) {

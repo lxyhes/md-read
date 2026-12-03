@@ -1,12 +1,17 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
+import type { AiWebModel } from '../aiWebModels'
 import { renderMarkdownFragment } from '../markdown/fragment'
 import type { MarkdownUrlResolver } from '../markdown/shared'
 import type { ReaderRegion, ThemeManifest } from '../types'
+import AiWebMenu from './AiWebMenu.vue'
 
-const props = defineProps<{ html?: string; source?: string; resolveUrl?: MarkdownUrlResolver; previewImages?: boolean; codeRegion?: ReaderRegion; themeMode?: ThemeManifest['mode'] }>()
-const emit = defineEmits<{ 'open-image': [image: HTMLImageElement] }>()
+defineOptions({ inheritAttrs: false })
+
+const props = defineProps<{ html?: string; source?: string; resolveUrl?: MarkdownUrlResolver; previewImages?: boolean; codeRegion?: ReaderRegion; themeMode?: ThemeManifest['mode']; aiPreviews?: readonly { id: AiWebModel['id'] }[] }>()
+const emit = defineEmits<{ 'open-image': [image: HTMLImageElement]; 'search-term': [request: { term: string; model: AiWebModel }] }>()
 const root = ref<HTMLElement | null>(null)
+const searchTerms = shallowRef<{ term: string; anchor: HTMLElement }[]>([])
 const highlighted = ref<string>()
 const content = computed(() => props.source === undefined
   ? highlighted.value ?? props.html ?? ''
@@ -36,6 +41,15 @@ watch([root, content], ([element]) => {
   }
 }, { flush: 'post' })
 
+watch([root, content], ([element]) => {
+  if (!element || !props.aiPreviews) return
+  searchTerms.value = Array.from(element.querySelectorAll('button.wechat-search-term'), (button) => {
+    const anchor = document.createElement('span')
+    button.replaceWith(anchor)
+    return { term: button.textContent ?? '', anchor }
+  })
+}, { flush: 'post' })
+
 function openImage(event: MouseEvent) {
   if (!props.previewImages || !(event.target instanceof Element)) return
   const image = event.target instanceof HTMLImageElement
@@ -49,5 +63,10 @@ function openImage(event: MouseEvent) {
 </script>
 
 <template>
-  <div ref="root" v-html="content" @click="openImage" />
+  <div ref="root" v-bind="$attrs" v-html="content" @click="openImage" />
+  <template v-if="aiPreviews">
+    <Teleport v-for="({ term, anchor }, index) in searchTerms" :key="index" :to="anchor">
+      <AiWebMenu :previews="aiPreviews" :search-term="term" @select="emit('search-term', { term, model: $event })" />
+    </Teleport>
+  </template>
 </template>

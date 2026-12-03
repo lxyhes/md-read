@@ -2983,9 +2983,14 @@ a:active > .app-icon-vector { transform: scale(.92); }
 
 .reader-main-column { display: flex; min-width: 0; min-height: 0; flex-direction: column; overflow: hidden; }
 .reader-document-panes { display: grid; flex: 1 1 0; height: 0; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); container: document-panes / inline-size; min-width: 0; min-height: 0; overflow: hidden; }
-.reader-document-panes.has-second-document { grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); grid-template-rows: none; grid-auto-rows: minmax(0, 1fr); }
+.reader-document-panes.has-second-document { grid-template-columns: minmax(0, calc((100% - 8px) * var(--document-pane-left-ratio, .5))) 8px minmax(0, 1fr); grid-template-rows: none; grid-auto-rows: minmax(0, 1fr); }
 .reader-document-panes > .reader-column { min-width: 0; }
 .reader-document-panes.has-second-document > .reader-column { height: auto; }
+.reader-document-panes.has-second-document:not(.is-primary-on-right) > .reader-column { order: -2; }
+@container document-panes (max-width: 760px) {
+  .reader-document-panes.has-second-document > :is(.reader-column, .second-document-pane) { grid-column: 1 / -1; }
+  .reader-document-panes > .document-pane-divider { display: none; }
+}
 .app-shell.is-editor-studio .reader-document-panes .editor-surface {
   padding: 16px 24px 12px;
   background: var(--surface);
@@ -3175,7 +3180,7 @@ html:has(.reader-page), body:has(.reader-page), #app:has(.reader-page) { min-wid
 }
 @media print {
   .reader-document-panes { display: block; height: auto; overflow: visible; }
-  .second-document-pane { display: none; }
+  .second-document-pane, .document-pane-divider { display: none; }
 }
 
 :root {

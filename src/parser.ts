@@ -1,5 +1,5 @@
 import type { HeadingItem, ReaderDocument, ReaderRegion, ReaderRegionType } from './types'
-import { blockHtmlWithSourceIndent, renderFootnotes, renderVideoNode } from './markdown/render'
+import { blockHtmlWithSourceIndent, renderFootnotes, renderVideoNode, withWechatSearchTerms } from './markdown/render'
 import { createRenderContext, nodeText, renderMath, resolveMarkdownReferences, type MarkdownUrlResolver, type MdastNode } from './markdown/shared'
 import { formatPastedText, isLikelyProseBlock, normalizeMixedOrderedListSource } from './pasteMarkdown'
 import { asciiTreeToTree, isAsciiTreeBody, type AsciiTreeNode } from './asciiDiagram'
@@ -248,6 +248,7 @@ export function parseMarkdown(path: string, source: string, resolveUrl: Markdown
   const headings: HeadingItem[] = []
   let documentTitle = ''
   const children = tree.children ?? []
+  const hasWechatMedia = children.some(node => /^https?:\/\/(?:wx\.qlogo\.cn|mmbiz[\w.-]*\.qpic\.cn)\//i.test(imageNode(node)?.url ?? ''))
   const footnotes = new Map(children.filter((node) => node.type === 'footnoteDefinition' && (node.identifier ?? node.label)).map((node) => [node.identifier ?? node.label ?? '', node]))
   const renderHeadings = children.filter((node) => node.type === 'heading').map((node, index) => ({ id: `moyue-heading-${index + 1}`, text: nodeText(node), depth: node.depth ?? 1 }))
   const context = createRenderContext(footnotes, renderHeadings)
@@ -271,7 +272,7 @@ export function parseMarkdown(path: string, source: string, resolveUrl: Markdown
     const html = type === 'video'
       ? renderVideoNode(videoNode(node) ?? { type: 'link', url: String(metadata.url ?? ''), title: null, children: [] }, resolveUrl, textContent || '视频')
       : mathCode !== null ? `<div class="math-block">${renderMath(mathCode, true)}</div>`
-      : blockHtmlWithSourceIndent(node, normalizedSource, resolveUrl, context)
+      : blockHtmlWithSourceIndent(hasWechatMedia ? withWechatSearchTerms(node, normalizedSource) : node, normalizedSource, resolveUrl, context)
     const region: ReaderRegion = {
       id, documentId, type, index: regions.length, textContent, sourceStart: start, sourceEnd: end,
       html, metadata, asciiTree: type === 'code' ? codeTree(node) ?? undefined : undefined

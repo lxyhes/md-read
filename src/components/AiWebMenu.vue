@@ -1,19 +1,26 @@
 <script setup lang="ts">
 import { domesticAiWebModels, type AiWebModel } from '../aiWebModels'
 import AppDropdown from './AppDropdown.vue'
+import AppIcon from './AppIcon.vue'
 
 const props = defineProps<{
   previews: readonly { id: AiWebModel['id'] }[]
   forSelection?: boolean
+  searchTerm?: string
 }>()
 const emit = defineEmits<{ select: [model: AiWebModel] }>()
 </script>
 
 <template>
   <AppDropdown :panel-class="props.forSelection ? 'ai-web-menu selection-ai-menu' : 'ai-web-menu'"
-    :position="props.forSelection ? 'bl' : 'br'" focus-on-open initial-focus="button">
+    :position="props.forSelection || props.searchTerm ? 'bl' : 'br'" focus-on-open initial-focus="button">
     <template #default="{ open }">
-      <button type="button" :aria-expanded="open" @keydown.enter.stop>{{ props.forSelection ? '问 AI' : '打开 AI' }}</button>
+      <button type="button" :class="{ 'wechat-search-term': props.searchTerm }" :aria-expanded="open"
+        :aria-label="props.searchTerm ? `选择 AI 搜索 ${props.searchTerm}` : undefined"
+        @keydown.enter.stop>
+        <span>{{ props.searchTerm ?? (props.forSelection ? '问 AI' : '打开 AI') }}</span>
+        <AppIcon v-if="props.searchTerm" name="search" :size="13" class="wechat-search-icon" />
+      </button>
     </template>
     <template #menu>
       <button v-for="model in domesticAiWebModels" :key="model.id" type="button" class="ai-web-option"
@@ -27,6 +34,12 @@ const emit = defineEmits<{ select: [model: AiWebModel] }>()
 </template>
 
 <style scoped>
+.wechat-search-icon {
+  margin-inline-start: 0.25em;
+  color: var(--accent);
+  translate: 0 -0.14em;
+}
+
 :global(.ai-web-menu) {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
