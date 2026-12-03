@@ -7,7 +7,7 @@ import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { Subscript, Superscript } from '@lezer/markdown'
 import { syntaxHighlighting, defaultHighlightStyle, syntaxTree } from '@codemirror/language'
 import { isTopLevelParagraph } from '../editorInput'
-import { liveMarkdown } from '../liveMarkdown'
+import { currentCodeFence, liveMarkdown } from '../liveMarkdown'
 import { editorCodeHighlight } from '../editorCodeHighlight'
 import type { ThemeManifest } from '../types'
 import { editorDirectoryTrees } from '../parser'
@@ -289,6 +289,7 @@ defineExpose({
   scrollTo: (options: ScrollToOptions) => view?.scrollDOM.scrollTo(options),
   centerCaret,
   wrapInlineCell,
+  isInCodeFence: () => Boolean(view && currentCodeFence(view.state)),
   isTopLevelParagraph: () => view && !fallback.value ? isTopLevelParagraph(syntaxTree(view.state), view.state.selection.main.from, view.state.selection.main.to) : false,
 })
 </script>

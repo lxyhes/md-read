@@ -1,4 +1,5 @@
 import { markdownTableLineIndexes } from './markdown/processor'
+import { formatJson } from './formatJson'
 
 type ClipboardDocument = Document
 
@@ -119,6 +120,12 @@ function renderCodeBlock(source: string, language = 'plain') {
   if (!value.trim()) return ''
   const fence = value.includes('```') ? '~~~' : '```'
   return `${fence}${language}\n${value}\n${fence}\n\n`
+}
+
+export function formatClipboardJson(text: string) {
+  if (!/^\s*[\[{]/.test(text)) return ''
+  const formatted = formatJson(text)
+  return formatted === null ? '' : renderCodeBlock(formatted, 'json').trimEnd()
 }
 
 export function clipboardCodeCardLanguage(chrome: string, label: string): string {
@@ -1193,6 +1200,10 @@ export function formatBaiduNetdiskAiToMarkdown(text: string) {
 }
 
 export function formatClipboardToMarkdown(html: string, text: string, format: ClipboardFormat = 'default') {
+  if (format === 'default' && !isWordClipboardHtml(html)) {
+    const json = formatClipboardJson(text)
+    if (json) return json
+  }
   const promotedText = promoteClipboardImageLinks(text)
   if (format === 'wechat-article') {
     const article = convertClipboardHtml(html, true, text)

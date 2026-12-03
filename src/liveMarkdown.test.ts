@@ -6,7 +6,7 @@ import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { defaultKeymap, history, undo } from '@codemirror/commands'
 import { liveMarkdown } from './liveMarkdown'
 import { editorCodeHighlight } from './editorCodeHighlight'
-import { renderMarkdownFragment } from './parser'
+import { parseMarkdown, renderMarkdownFragment } from './parser'
 import { markdownProcessor } from './markdown/processor'
 import { parseEditableTable } from './tableEditing'
 import { activeAppDialog, resolveAppDialog } from './appDialog'
@@ -135,7 +135,7 @@ it.each([
     parent: host,
   })
   try {
-    const button = () => host.querySelector<HTMLButtonElement>('.live-code-footer button')!
+    const button = () => host.querySelector<HTMLButtonElement>('.live-code-language-trigger')!
     const lines = () => [...host.querySelectorAll('.live-code-line')].map(line => line.textContent)
     expect(button().textContent).toBe(label)
     expect(lines()).toEqual(body ? body.trimEnd().split('\n') : [''])
@@ -153,6 +153,64 @@ it.each([
     expect(button().textContent).toBe(language)
     expect(lines()).not.toContain(updatedOpening)
     expect(undo(view)).toBe(true)
+    expect(view.state.doc.toString()).toBe(source)
+  } finally {
+    view.destroy()
+  }
+})
+
+it('puts the selected SQL language before the CRLF in an unlabeled fence', () => {
+  const body = 'INSERT INTO demo VALUES (1);'
+  const source = ['正文', '', '```', body, '```', '', '结尾'].join('\r\n')
+  const host = document.createElement('div')
+  const view = new EditorView({
+    doc: source,
+    extensions: [EditorState.lineSeparator.of('\n'), markdown({ base: markdownLanguage }), history(), liveMarkdown({ resolveUrl: url => url, openLink() {}, message() {} })],
+    parent: host,
+  })
+  try {
+    host.querySelector<HTMLButtonElement>('.live-code-language-trigger')!.click()
+    const input = host.querySelector<HTMLInputElement>('.live-code-language-search')!
+    input.value = 'sql'
+    input.dispatchEvent(new Event('input'))
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+
+    const updated = view.state.doc.toString()
+    expect(updated).toBe(source.replace('```', '```sql'))
+    const region = parseMarkdown('sample.md', updated).regions.find(region => region.type === 'code')
+    expect(region).toMatchObject({ metadata: { language: 'sql' }, textContent: body })
+    expect(undo(view)).toBe(true)
+    expect(view.state.doc.toString()).toBe(source)
+  } finally {
+    view.destroy()
+  }
+})
+
+it.each([
+  ['{"id":9007199254740993,"id":-0,"items":["a,b",{"path":"a\\u002fb"},[],{}]}', '{\n  "id": 9007199254740993,\n  "id": -0,\n  "items": [\n    "a,b",\n    {\n      "path": "a\\u002fb"\n    },\n    [],\n    {}\n  ]\n}'],
+  ['{\n\n"active":true,\n\n"value":null\n\n}', '{\n  "active": true,\n  "value": null\n}'],
+  ['{"active":true,}', null],
+])('formats only the JSON body and supports undo for %s', (body, formatted) => {
+  const opening = '正文\n\n  ~~~JSON example\n'
+  const closing = '\n  ~~~\n\n结尾'
+  const indented = (text: string) => text.replace(/^/gm, '  ')
+  const source = opening + indented(body) + closing
+  const host = document.createElement('div')
+  const message = vi.fn()
+  const view = new EditorView({
+    doc: source,
+    extensions: [markdown({ base: markdownLanguage }), history(), liveMarkdown({ resolveUrl: url => url, openLink() {}, message })],
+    parent: host,
+  })
+  try {
+    host.querySelector<HTMLButtonElement>('.live-code-format-json')!.click()
+    if (formatted === null) {
+      expect(message).toHaveBeenCalledWith('JSON 格式无效，请检查代码块内容')
+      expect(undo(view)).toBe(false)
+    } else {
+      expect(view.state.doc.toString()).toBe(opening + indented(formatted) + closing)
+      expect(undo(view)).toBe(true)
+    }
     expect(view.state.doc.toString()).toBe(source)
   } finally {
     view.destroy()

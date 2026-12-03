@@ -7,7 +7,12 @@ let nextPickerId = 0
 const pickerCleanup = new WeakMap<HTMLElement, () => void>()
 
 export class CodeLanguageWidget extends WidgetType {
-  constructor(readonly language: string, readonly from: number, readonly onSelect?: (language: string) => void) { super() }
+  constructor(
+    readonly language: string,
+    readonly from: number,
+    readonly onSelect?: (language: string) => void,
+    readonly onFormatJson?: (view: EditorView) => void,
+  ) { super() }
   eq(other: CodeLanguageWidget) { return this.language === other.language && this.from === other.from }
 
   toDOM(view: EditorView) {
@@ -155,6 +160,15 @@ export class CodeLanguageWidget extends WidgetType {
       }
     })
     footer.append(button, input)
+    const formatJson = this.onFormatJson
+    if (formatJson && !view.state.readOnly) {
+      const format = document.createElement('button')
+      format.type = 'button'
+      format.className = 'live-code-format-json'
+      format.textContent = '格式化 JSON'
+      format.addEventListener('click', () => formatJson(view))
+      footer.prepend(format)
+    }
     pickerCleanup.set(footer, close)
     return footer
   }

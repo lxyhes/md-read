@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createApp, h, KeepAlive, nextTick, reactive } from 'vue'
+import { createApp, h, KeepAlive, nextTick, reactive, shallowRef } from 'vue'
 import { parseMarkdown } from '../parser'
 import SecondDocumentPane from './SecondDocumentPane.vue'
 
@@ -11,24 +11,14 @@ vi.mock('./RegionBlock.vue', () => ({
 let unmount = () => {}
 afterEach(() => { unmount(); document.body.innerHTML = '' })
 
-async function chooseDocument(host: HTMLElement, label: string) {
-  const trigger = host.querySelector<HTMLInputElement>('[role="combobox"]')!
-  expect(trigger.labels?.[0]?.textContent).toBe('选择第二篇 Markdown 文档')
-  trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', keyCode: 40, bubbles: true }))
-  await nextTick()
-  const option = [...document.querySelectorAll<HTMLElement>('.ant-select-dropdown [aria-selected]')].find(item => item.textContent?.includes(label))
-  expect(option).not.toBeUndefined()
-  option!.click()
-  await nextTick()
-}
-
 describe('second document pane', () => {
   it('navigates only the right outline, tracks its position, and updates when switching documents', async () => {
     const documents = [parseMarkdown('left.md', '# Left'), parseMarkdown('right.md', '# Right\n\n## Part\n\n### Deep'), parseMarkdown('plain.md', 'No headings')]
     const state = reactive({ documents, currentDocumentId: documents[0].id, themeKey: 'paper-white' })
     const host = document.createElement('div')
     document.body.append(host)
-    const app = createApp({ render: () => h(SecondDocumentPane, state) })
+    const pane = shallowRef<InstanceType<typeof SecondDocumentPane>>()
+    const app = createApp({ render: () => h(SecondDocumentPane, { ...state, ref: pane }) })
     app.mount(host)
     unmount = () => app.unmount()
     const toggle = host.querySelector<HTMLButtonElement>('.second-document-outline-toggle')!
@@ -67,7 +57,8 @@ describe('second document pane', () => {
     toggle.click()
     await nextTick()
     expect(buttons[1].getAttribute('aria-current')).toBe('location')
-    await chooseDocument(host, 'plain')
+    expect(await pane.value!.select(documents[2].id)).toBe(true)
+    await nextTick()
     expect(host.querySelector('nav[aria-label="对照文档大纲"]')).toBeNull()
     expect(host.textContent).toContain('这篇文档还没有标题。')
   })
@@ -75,18 +66,18 @@ describe('second document pane', () => {
   it('renders a different document, switches it, and falls back when tabs change', async () => {
     const documents = ['First', 'Second', 'Third'].map(name => parseMarkdown(name === 'Second' ? 'Second [00 07](https b.quark.md' : `${name}.md`, `# ${name}\n\n${name} content`))
     const state = reactive({ documents, currentDocumentId: documents[0].id, themeKey: 'paper-white' })
-    const onClose = vi.fn()
+    const pane = shallowRef<InstanceType<typeof SecondDocumentPane>>()
     const host = document.createElement('div')
     document.body.append(host)
-    const app = createApp({ render: () => h(SecondDocumentPane, { ...state, onClose }) })
+    const app = createApp({ render: () => h(SecondDocumentPane, { ...state, ref: pane }) })
     app.mount(host)
     unmount = () => app.unmount()
 
     expect(host.textContent).toContain('Second content')
-    await nextTick()
-    expect(host.querySelector('.second-document-doc-select')?.textContent?.trim()).toBe('Second')
-    expect(host.querySelector<HTMLElement>('.second-document-select')?.title).toBe(documents[1].path)
-    await chooseDocument(host, 'Third')
+    const toolbar = host.querySelector('.second-document-toolbar')!
+    expect([...toolbar.querySelectorAll('button')].map(button => button.textContent)).toEqual(['大纲', '编辑', '阅读工具'])
+    expect(toolbar.querySelector('[role="combobox"]')).toBeNull()
+    expect(await pane.value!.select(documents[2].id)).toBe(true)
     expect(host.textContent).toContain('Third content')
     expect(host.textContent).not.toContain('Second content')
 
@@ -96,8 +87,6 @@ describe('second document pane', () => {
     state.documents = [documents[2], documents[1]]
     await nextTick()
     expect(host.textContent).toContain('Second content')
-    host.querySelector<HTMLButtonElement>('[aria-label="退出对照阅读"]')!.click()
-    expect(onClose).toHaveBeenCalledOnce()
     state.documents = [documents[2]]
     await nextTick()
     expect(host.querySelector('section')).toBeNull()
@@ -109,17 +98,18 @@ describe('second document pane', () => {
     const onActivate = vi.fn()
     const onOpenLink = vi.fn()
     const onKeydown = vi.fn()
+    const pane = shallowRef<InstanceType<typeof SecondDocumentPane>>()
     const host = document.createElement('div')
     document.body.append(host)
     host.addEventListener('keydown', onKeydown)
-    const app = createApp({ render: () => h(SecondDocumentPane, { ...state, onActivate, onOpenLink }) })
+    const app = createApp({ render: () => h(SecondDocumentPane, { ...state, ref: pane, onActivate, onOpenLink }) })
     app.mount(host)
     unmount = () => app.unmount()
     host.querySelector<HTMLElement>('.reader-viewport')!.scrollTop = 240
-    await chooseDocument(host, 'Third')
+    await pane.value!.select(documents[2].id)
     await nextTick()
     expect(host.querySelector<HTMLElement>('.reader-viewport')!.scrollTop).toBe(0)
-    await chooseDocument(host, 'Second')
+    await pane.value!.select(documents[1].id)
     await nextTick()
     expect(host.querySelector<HTMLElement>('.reader-viewport')!.scrollTop).toBe(240)
 

@@ -1,10 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import Input from './AppInput.vue'
-import Button from './AppButton.vue'
-import MarkdownEditor from './MarkdownEditor.vue'
-import MarkdownContent from './MarkdownContent.vue'
-import EditorOutline from './EditorOutline.vue'
+import type MarkdownEditor from './MarkdownEditor.vue'
+import DocumentEditorSurface from './DocumentEditorSurface.vue'
+import EditorFindPanel from './EditorFindPanel.vue'
 import { findEditorMatches, replaceEditorMatches } from '../editorFind'
 import { parseMarkdown } from '../parser'
 import type { HeadingItem, ThemeManifest } from '../types'
@@ -16,13 +14,16 @@ const props = defineProps<{
   focusMode: boolean
   themeMode?: ThemeManifest['mode']
   autofocusing: boolean
+  status?: string
+  dirty?: boolean
+  readOnly?: boolean
   initialMode: 'write' | 'split' | 'rich' | 'preview'
   outlineOpen: boolean
   resolveUrl: (url: string) => string
 }>()
 const source = defineModel<string>({ required: true })
 type EditorInput = InstanceType<typeof MarkdownEditor>
-type EditingMode = 'write' | 'split' | 'rich'
+type EditingMode = 'write' | 'split' | 'rich' | 'preview'
 const emit = defineEmits<{
   save: []
   keydown: [event: KeyboardEvent, editor: EditorInput, mode: EditingMode, toggleMode: () => void]
@@ -31,20 +32,24 @@ const emit = defineEmits<{
   'editor-context': [event: MouseEvent, editor: EditorInput]
   message: [text: string]
   link: [url: string]
+  'code-language': [language: string]
   'open-image': [image: HTMLImageElement]
   'toggle-outline': [open: boolean]
 }>()
-const editor = ref<EditorInput>()
-const mode = ref(props.initialMode === 'preview' ? 'rich' : props.initialMode)
+const surface = ref<InstanceType<typeof DocumentEditorSurface>>()
+const editor = computed(() => surface.value?.input)
+const mode = ref<EditingMode>(props.initialMode === 'preview' ? 'rich' : props.initialMode)
 const previewSource = ref(source.value)
-const cursor = ref(0)
+const cursor = ref({ offset: 0, line: 1, column: 1 })
 const history = ref({ undo: false, redo: false })
 const findOpen = ref(false)
-const findInput = ref<InstanceType<typeof Input>>()
+const findInput = ref<InstanceType<typeof EditorFindPanel>>()
 const query = ref('')
 const replacement = ref('')
 const matchIndex = ref(-1)
-const results = computed(() => findEditorMatches(source.value, query.value, { caseSensitive: false, regex: false, wholeWord: false }))
+const options = ref({ caseSensitive: false, regex: false, wholeWord: false })
+const scope = ref<{ start: number; end: number }>()
+const results = computed(() => findEditorMatches(source.value, query.value, { ...options.value, scope: scope.value }))
 const preview = computed(() => {
   try { return parseMarkdown(props.path, previewSource.value, props.resolveUrl) }
   catch { return null }
@@ -54,12 +59,13 @@ watch(source, (value, _, onCleanup) => {
   const timer = window.setTimeout(() => { previewSource.value = value }, 160)
   onCleanup(() => window.clearTimeout(timer))
 })
-watch([query, source], () => { matchIndex.value = -1 })
+watch([query, source, options, scope], () => { matchIndex.value = -1 }, { deep: true })
 
 function changeMode(next: typeof mode.value) {
+  if (next === 'preview') findOpen.value = false
   previewSource.value = source.value
   mode.value = next
-  void nextTick(() => editor.value?.focus())
+  if (next !== 'preview') void nextTick(() => editor.value?.focus())
 }
 
 function toggleMode() { changeMode(mode.value === 'rich' ? 'write' : 'rich') }
@@ -70,7 +76,20 @@ function showFind() {
     if (start !== end) query.value = source.value.slice(start, end)
   }
   findOpen.value = true
-  void nextTick(() => findInput.value?.focus())
+  void nextTick(() => { findInput.value?.focus(); findInput.value?.select() })
+}
+
+function closeFind() {
+  findOpen.value = false
+  editor.value?.focus()
+}
+
+function toggleFindScope() {
+  if (scope.value) { scope.value = undefined; return }
+  if (!editor.value) return
+  const { selectionStart: start, selectionEnd: end } = editor.value
+  if (start !== end) scope.value = { start, end }
+  else emit('message', '请先选中要查找的范围')
 }
 
 function moveToMatch(direction: number) {
@@ -87,7 +106,8 @@ function replace(all: boolean) {
   if (!matches.length || !editor.value) return
   const active = matches[Math.max(0, matchIndex.value)]
   if (!active) return
-  const updated = replaceEditorMatches(source.value, all ? matches : [active], replacement.value, false)
+  const updated = replaceEditorMatches(source.value, all ? matches : [active], replacement.value, options.value.regex)
+  if (scope.value) scope.value = { ...scope.value, end: scope.value.end + updated.delta }
   const caret = all ? matches[0].start : active.end + updated.delta
   editor.value.replaceSource(updated.value, caret)
   editor.value.focus()
@@ -105,8 +125,15 @@ function jump(heading: HeadingItem) {
   const target = latest?.headings.find(item => item.id === heading.id) ?? latest?.headings.find(item => item.text === heading.text && item.depth === heading.depth)
   const region = latest?.regions.find(item => item.id === target?.regionId)
   if (!region) return
-  editor.value?.setSelectionRange(region.sourceStart, region.sourceStart, 'start')
-  editor.value?.focus()
+  if (mode.value !== 'preview') {
+    editor.value?.setSelectionRange(region.sourceStart, region.sourceStart, props.typewriter ? 'center' : 'start')
+    editor.value?.focus()
+  }
+  void nextTick(() => {
+    const viewport = surface.value?.preview
+    const target = viewport?.querySelector(`[data-editor-region-id="${region.id}"]`)
+    if (viewport && target) viewport.scrollTo({ top: viewport.scrollTop + target.getBoundingClientRect().top - viewport.getBoundingClientRect().top, behavior: 'instant' })
+  })
 }
 
 function onKeydown(event: KeyboardEvent) {
@@ -122,8 +149,7 @@ function onKeydown(event: KeyboardEvent) {
   }
   if (findOpen.value && key === 'escape') {
     event.preventDefault()
-    findOpen.value = false
-    editor.value?.focus()
+    closeFind()
   }
   if (findOpen.value && key === 'f3') { event.preventDefault(); moveToMatch(event.shiftKey ? -1 : 1) }
   if (mod && !event.shiftKey && (key === 'f' || key === 'h')) {
@@ -132,62 +158,32 @@ function onKeydown(event: KeyboardEvent) {
   }
 }
 
-defineExpose({ get input() { return editor.value } })
+function toggleOutline() { emit('toggle-outline', !props.outlineOpen) }
+
+defineExpose({
+  get input() { return editor.value },
+  mode, history, outlineOpen: computed(() => props.outlineOpen),
+  hasOutline: computed(() => !!preview.value?.headings.length),
+  changeMode, showFind, toggleOutline,
+})
 </script>
 
 <template>
-  <div class="comparison-editor editor-surface" :class="{ 'editor-typewriter-mode': typewriter }" @keydown="onKeydown" @contextmenu="editor && emit('editor-context', $event, editor)">
-    <div class="comparison-editor-tools editor-quiet-controls" role="group" aria-label="对照文档编辑工具">
-      <button type="button" :aria-pressed="mode === 'rich'" @click="changeMode('rich')">所见即所得</button>
-      <button type="button" :aria-pressed="mode === 'write'" @click="changeMode('write')">源码</button>
-      <button type="button" :aria-pressed="mode === 'split'" @click="changeMode('split')">边写边读</button>
-      <button type="button" :disabled="!history.undo" @click="editor?.undo(); editor?.focus()">撤销</button>
-      <button type="button" :disabled="!history.redo" @click="editor?.redo(); editor?.focus()">重做</button>
-      <button type="button" :aria-expanded="findOpen" @click="showFind">查找替换</button>
-    </div>
-    <div v-if="findOpen" class="editor-find-panel" aria-label="对照草稿查找替换">
-      <div class="editor-find-row">
-        <Input ref="findInput" v-model="query" aria-label="查找对照草稿" placeholder="查找" @keydown.enter.prevent="moveToMatch($event.shiftKey ? -1 : 1)" />
-        <span role="status">{{ matchIndex + 1 }} / {{ results.matches.length }}</span>
-        <Button class="editor-tool-button" type="secondary" :disabled="!results.matches.length" @click="moveToMatch(-1)">上一个</Button>
-        <Button class="editor-tool-button" type="secondary" :disabled="!results.matches.length" @click="moveToMatch(1)">下一个</Button>
-        <Button class="editor-tool-button" type="secondary" @click="findOpen = false; editor?.focus()">关闭</Button>
-      </div>
-      <div class="editor-find-row">
-        <Input v-model="replacement" aria-label="替换对照草稿" placeholder="替换为" @keydown.enter.prevent="replace(false)" />
-        <Button class="editor-tool-button" type="secondary" :disabled="!results.matches.length" @click="replace(false)">替换一处</Button>
-        <Button class="editor-tool-button" type="secondary" :disabled="!results.matches.length" @click="replace(true)">全部替换</Button>
-      </div>
-      <p v-if="results.error" class="search-error" role="alert">{{ results.error }}</p>
-    </div>
-    <div class="editor-draft-layout">
-      <EditorOutline v-if="outlineOpen" :document="preview" :cursor="cursor" @jump="jump" @toggle="emit('toggle-outline', $event)" />
-      <div class="comparison-editor-workspace editor-workspace" :class="`editor-mode-${mode}`">
-        <section class="editor-main-pane" :class="mode === 'rich' ? 'editor-rich-pane' : 'editor-source-pane'">
-          <MarkdownEditor ref="editor" v-model="source" :directory-tree-source="previewSource" :live="mode === 'rich'" :spellcheck="spellcheck" :typewriter="typewriter" :focus-mode="focusMode" :theme-mode="themeMode" :autofocusing="autofocusing" :resolve-url="resolveUrl"
-            @keydown="editor && emit('keydown', $event, editor, mode, toggleMode)" @copy="editor && emit('line-clipboard', $event, false, editor)" @cut="editor && emit('line-clipboard', $event, true, editor)"
-            @paste="editor && emit('paste', $event, editor)" @caret="cursor = $event.offset" @history="history = $event" @message="emit('message', $event)" @link="emit('link', $event)" @refresh-directory-tree="previewSource = source" />
-        </section>
-        <section v-if="mode === 'split'" class="editor-preview-pane" aria-label="对照草稿预览">
-          <div class="editor-preview-scroll">
-            <article class="editor-preview">
-              <p v-if="!preview" role="alert">预览暂时无法解析，请检查 Markdown 语法。</p>
-              <MarkdownContent v-for="region in preview?.regions" :key="region.id" :html="region.html" :code-region="region.type === 'code' ? region : undefined" :theme-mode="themeMode" preview-images @open-image="emit('open-image', $event)" />
-            </article>
-          </div>
-        </section>
-      </div>
-    </div>
-  </div>
+  <DocumentEditorSurface ref="surface" v-model="source" :mode="mode" :document="preview" :preview-source="previewSource"
+    :cursor="cursor" :outline-open="outlineOpen" :status="status" :dirty="dirty" :read-only="readOnly"
+    :spellcheck="spellcheck" :typewriter="typewriter" :focus-mode="focusMode" :theme-mode="themeMode"
+    :stabilize-focus="!autofocusing" :resolve-url="resolveUrl"
+    @show-source="changeMode('split')" @jump="jump" @toggle-outline="emit('toggle-outline', $event)"
+    @keydown="editor && emit('keydown', $event, editor, mode, toggleMode)" @contextmenu="editor && emit('editor-context', $event, editor)"
+    @paste="editor && emit('paste', $event, editor)" @line-clipboard="(event, cut) => editor && emit('line-clipboard', event, cut, editor)"
+    @caret="cursor = $event" @history="history = $event" @refresh-directory-tree="previewSource = source"
+    @message="emit('message', $event)" @link="emit('link', $event)" @open-image="emit('open-image', $event)"
+    @code-language="emit('code-language', $event)">
+    <template #before-workspace>
+      <slot name="before-workspace" />
+      <EditorFindPanel v-if="findOpen" ref="findInput" v-model:query="query" v-model:replacement="replacement" v-model:options="options"
+        :index="matchIndex" :count="results.matches.length" :error="results.error" :scoped="!!scope"
+        @close="closeFind" @navigate="moveToMatch" @replace="replace" @toggle-scope="toggleFindScope" />
+    </template>
+  </DocumentEditorSurface>
 </template>
-
-<style scoped>
-.comparison-editor { display: flex; flex: 1 1 0; flex-direction: column; min-width: 0; min-height: 0; }
-.comparison-editor-tools { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 6px; }
-.comparison-editor-tools button[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
-.comparison-editor-tools button:disabled { opacity: .5; }
-.comparison-editor :is(.editor-draft-layout, .editor-draft-layout:has(> .editor-draft-outline[open])) { grid-template-columns: minmax(0, 1fr); gap: 0; }
-.comparison-editor .editor-draft-layout:has(> .editor-draft-outline[open]) { grid-template-columns: clamp(7rem, 24%, 14rem) minmax(0, 1fr); }
-.comparison-editor .comparison-editor-workspace { width: 100%; height: 100%; min-width: 0; min-height: 0; margin: 0; }
-.comparison-editor .comparison-editor-workspace.editor-mode-split { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); }
-</style>

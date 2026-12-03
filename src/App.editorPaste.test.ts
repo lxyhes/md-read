@@ -23,6 +23,78 @@ afterEach(() => {
   vi.resetAllMocks()
 })
 
+it('saves a selected SQL language on the opening fence of a CRLF document', async () => {
+  document.addEventListener('selectionchange', ignoreSynchronousSelectionChange, true)
+  const pinia = createPinia()
+  const store = useReaderStore(pinia)
+  vi.spyOn(store, 'bootstrap').mockResolvedValue()
+  const body = 'INSERT INTO demo VALUES (1);'
+  const source = ['# Test', '', '```', body, '```'].join('\r\n')
+  await store.addOpenedFiles([{ path: 'save-sql-language.md', source }], { persist: false })
+  const host = document.body.appendChild(document.createElement('div'))
+  const app = createApp(App).use(pinia)
+  app.mount(host)
+  unmount = () => app.unmount()
+  const button = (label: string) => [...host.querySelectorAll('button')].find(item => item.textContent?.trim() === label)
+  await vi.waitFor(() => expect(button('编辑')).toBeDefined())
+  button('编辑')!.click()
+
+  const trigger = () => host.querySelector<HTMLButtonElement>('.live-code-language-trigger')
+  await vi.waitFor(() => expect(trigger()).not.toBeNull())
+  trigger()!.click()
+  const search = host.querySelector<HTMLInputElement>('.live-code-language-search')!
+  search.value = 'sql'
+  search.dispatchEvent(new Event('input'))
+  const sql = [...host.querySelectorAll<HTMLElement>('.live-code-language-options [role="option"]')]
+    .find(option => option.textContent === 'sql')!
+  sql.click()
+
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true }))
+  await vi.waitFor(() => {
+    expect(store.currentDocument?.source).toBe(source.replace('```', '```sql'))
+    expect(store.currentDocument?.regions.find(region => region.type === 'code')).toMatchObject({
+      metadata: { language: 'sql' }, textContent: body,
+    })
+  })
+})
+
+it('creates a JSON block in prose and pastes raw JSON inside a fence', async () => {
+  document.addEventListener('selectionchange', ignoreSynchronousSelectionChange, true)
+  const pinia = createPinia()
+  const store = useReaderStore(pinia)
+  vi.spyOn(store, 'bootstrap').mockResolvedValue()
+  await store.addOpenedFiles([{ path: 'paste-json.md', source: '说明\n源码' }], { persist: false })
+  const host = document.body.appendChild(document.createElement('div'))
+  const app = createApp(App).use(pinia)
+  app.mount(host)
+  unmount = () => app.unmount()
+  const edit = await vi.waitFor(() => {
+    const button = [...host.querySelectorAll<HTMLButtonElement>('.reader-edit-actions button')].find(item => item.textContent?.trim() === '编辑')
+    expect(button).toBeDefined()
+    return button!
+  })
+  edit.click()
+  const editor = await vi.waitFor(() => {
+    const element = host.querySelector<HTMLElement>('.reader-column .cm-editor')
+    expect(element).not.toBeNull()
+    return EditorView.findFromDOM(element!)!
+  })
+  const paste = (anchor: number, head = anchor) => {
+    editor.dispatch({ selection: { anchor, head } })
+    const clipboard = new DataTransfer()
+    clipboard.setData('text/plain', '{"a":1}')
+    editor.contentDOM.dispatchEvent(new ClipboardEvent('paste', { clipboardData: clipboard, cancelable: true, bubbles: true }))
+  }
+  paste(2)
+  const formatted = '{\n  "a": 1\n}'
+  const withFence = `说明\n\`\`\`json\n${formatted}\n\`\`\`\n\n源码`
+  await vi.waitFor(() => expect(editor.state.doc.toString()).toBe(withFence))
+
+  const start = withFence.indexOf(formatted)
+  paste(start, start + formatted.length)
+  await vi.waitFor(() => expect(editor.state.doc.toString()).toBe(withFence.replace(formatted, '{"a":1}')))
+})
+
 it.each([
   { kind: 'files', comparison: false },
   { kind: 'native', comparison: false },
@@ -85,6 +157,10 @@ it.each([
 async function verifySharedEditingGestures(host: HTMLElement, comparison: EditorView) {
   const primary = EditorView.findFromDOM(host.querySelector<HTMLElement>('.reader-column .cm-editor')!)!
   expect(primary.state.doc.toString()).toBe('# 主文档')
+  expect(host.querySelectorAll('.document-editor-surface')).toHaveLength(2)
+  expect(host.querySelectorAll('.editor-menu-bar')).toHaveLength(1)
+  expect(host.querySelector('.second-document-pane .editor-statusbar')).not.toBeNull()
+  expect(host.querySelector('.second-document-pane .second-document-activate')).toBeNull()
   const keydown = (editor: EditorView, key: string, modifiers: KeyboardEventInit = {}) =>
     editor.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...modifiers }))
 
@@ -113,6 +189,17 @@ async function verifySharedEditingGestures(host: HTMLElement, comparison: Editor
   bold.click()
   expect(comparison.state.doc.toString()).toBe('1. **第一条**\n2.   []')
   expect(primary.state.doc.toString()).toBe(primarySource)
+  host.querySelector('.second-document-pane')!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+  comparison.dispatch({ selection: { anchor: 5, head: 8 } })
+  host.querySelector<HTMLButtonElement>('.editor-menu-trigger[data-menu-trigger="格式"]')!.click()
+  const toolbarBold = await vi.waitFor(() => {
+    const button = [...document.querySelectorAll<HTMLButtonElement>('[role="menu"][aria-label="格式"] button')].find(item => item.textContent?.includes('粗体'))
+    expect(button).toBeDefined()
+    return button!
+  })
+  toolbarBold.click()
+  expect(comparison.state.doc.toString()).toBe('1. 第一条\n2.   []')
+  expect(primary.state.doc.toString()).toBe(primarySource)
   const comparisonSurface = comparison.dom.closest('.markdown-editor')!
   const primarySurface = primary.dom.closest('.markdown-editor')!
   const handled = !keydown(comparison, '/', { ctrlKey: true })
@@ -122,7 +209,7 @@ async function verifySharedEditingGestures(host: HTMLElement, comparison: Editor
     mode: workspace.classList.contains('editor-mode-write'),
     live: comparisonSurface.classList.contains('is-live'),
     source: comparison.state.doc.toString(),
-  }).toEqual({ handled: true, mode: true, live: false, source: '1. **第一条**\n2.   []' }))
+  }).toEqual({ handled: true, mode: true, live: false, source: '1. 第一条\n2.   []' }))
   expect(primarySurface.classList.contains('is-live')).toBe(true)
   expect(EditorView.findFromDOM(comparison.dom)).toBe(comparison)
 }

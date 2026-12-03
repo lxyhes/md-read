@@ -11,12 +11,14 @@ import { attachTableSizePicker } from './tableSizePicker'
 import { confirmAppAction } from './appDialog'
 import { isClipboardImageLink } from './pasteMarkdown'
 import { CodeLanguageWidget } from './codeLanguagePicker'
+import { normalizeCodeLanguage } from './codeLanguages'
+import { formatJson } from './formatJson'
 
 export interface LiveOptions { resolveUrl: (url: string) => string; openLink: (url: string) => void; message: (text: string) => void; renderDiagram?: (root: HTMLElement, code: string) => () => void; selectCodeLanguage?: (language: string) => void }
 
 const selectPreviewSource = 'select.markdown.source'
 
-function currentCodeFence(state: EditorState) {
+export function currentCodeFence(state: EditorState) {
   const selection = state.selection.main
   const tree = syntaxTree(state)
   for (const side of [1, -1] as const) {
@@ -32,6 +34,29 @@ function codeBodyBounds(doc: Text, fence: SyntaxNode) {
   return {
     from: doc.lineAt(fence.from).to + 1,
     to: closing ? doc.lineAt(closing.from).from - 1 : fence.to,
+  }
+}
+
+function formatJsonFence(view: EditorView, languageFrom: number, message: LiveOptions['message']) {
+  const { state } = view
+  const info = syntaxTree(state).resolve(languageFrom, 1)
+  const fence = info.parent
+  if (state.readOnly || info.name !== 'CodeInfo' || fence?.name !== 'FencedCode') return
+  const { from, to } = codeBodyBounds(state.doc, fence)
+  const opening = state.doc.lineAt(fence.from)
+  const source = from <= to ? state.sliceDoc(from, to) : ''
+  const formatted = formatJson(source, state.sliceDoc(opening.from, fence.from))
+  if (formatted === null) {
+    message('JSON 格式无效，请检查代码块内容')
+  } else if (formatted === source) {
+    message('JSON 已格式化')
+  } else {
+    view.dispatch({
+      changes: { from, to, insert: formatted },
+      annotations: isolateHistory.of('full'),
+      userEvent: 'input.format-json',
+    })
+    view.focus()
   }
 }
 
@@ -560,11 +585,16 @@ export function liveMarkdown(options: LiveOptions) {
           return
         }
 
-        const [, closing] = node.node.getChildren('CodeMark')
+        const [openingMark, closing] = node.node.getChildren('CodeMark')
         const info = node.node.getChild('CodeInfo')
         const language = info && state.doc.sliceString(info.from, info.to).match(/\S+/)
         const label = language?.[0] ?? ''
-        const widget = new CodeLanguageWidget(label, language && info ? info.from + language.index! : opening.to, options.selectCodeLanguage)
+        // The line can retain a CR when editing a Windows file.
+        const languageFrom = language && info ? info.from + language.index! : openingMark.to
+        const format = normalizeCodeLanguage(label) === 'json'
+          ? (view: EditorView) => formatJsonFence(view, languageFrom, options.message)
+          : undefined
+        const widget = new CodeLanguageWidget(label, languageFrom, options.selectCodeLanguage, format)
         if (!active && closing && /^(?:mermaid|mmd)$/i.test(label) && last.number > opening.number + 1) {
           const code = state.sliceDoc(opening.to + 1, last.from - 1)
           ranges.push(Decoration.replace({ widget: new DiagramWidget(raw, node.from, code, options, widget), block: true }).range(node.from, node.to))

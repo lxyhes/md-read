@@ -1210,8 +1210,10 @@ a:active > .app-icon-vector { transform: scale(.92); }
 .markdown-editor .live-code-footer {
   display: flex;
   justify-content: flex-end;
+  gap: 6px;
   padding-block: 4px 8px;
 }
+.markdown-editor .live-code-format-json,
 .markdown-editor .live-code-language-trigger,
 .markdown-editor .live-code-language-search {
   box-sizing: border-box;
@@ -1228,6 +1230,8 @@ a:active > .app-icon-vector { transform: scale(.92); }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.markdown-editor .live-code-format-json:hover,
+.markdown-editor .live-code-format-json:focus-visible,
 .markdown-editor .live-code-language-trigger:hover,
 .markdown-editor .live-code-language-trigger:focus-visible,
 .markdown-editor .live-code-language-search:focus { border-color: var(--accent); color: var(--ink); }
@@ -1589,36 +1593,36 @@ a:active > .app-icon-vector { transform: scale(.92); }
 .app-shell.theme-clear-margin.is-focus .reader-viewport { background: #fff; }
 .app-shell.theme-clear-margin.is-focus .focus-sidebar { border-left-color: #e8e8e8; background: #fafafa; box-shadow: none; }
 
-.app-shell.theme-clear-margin.is-editor-studio .editor-surface { background: #fff; }
+.app-shell.theme-clear-margin .editor-surface.document-editor-surface { background: #fff; }
 @media (min-width: 981px) {
-  .app-shell.theme-clear-margin.is-editor-studio .editor-workspace.editor-mode-split {
+  .app-shell.theme-clear-margin .document-editor-surface .editor-workspace.editor-mode-split {
     grid-template-columns: minmax(0, var(--editor-split-ratio, 58%)) 1px minmax(0, 1fr);
     gap: 0;
   }
 }
-.app-shell.theme-clear-margin.is-editor-studio .editor-source-pane {
+.app-shell.theme-clear-margin .document-editor-surface .editor-source-pane {
   padding-right: 0;
   background: #fafafa;
 }
-.app-shell.theme-clear-margin.is-editor-studio .editor-preview-pane {
+.app-shell.theme-clear-margin .document-editor-surface .editor-preview-pane {
   padding-left: 0;
   background: #fff;
 }
-.app-shell.theme-clear-margin.is-editor-studio .editor-split-divider span {
+.app-shell.theme-clear-margin .document-editor-surface .editor-split-divider span {
   width: 1px;
   height: 100%;
   border-radius: 0;
   background: #e8e8e8;
 }
-.app-shell.theme-clear-margin.is-editor-studio .editor-split-divider:hover span,
-.app-shell.theme-clear-margin.is-editor-studio .editor-split-divider:focus-visible span,
-.app-shell.theme-clear-margin.is-editor-studio .editor-workspace.is-resizing-split .editor-split-divider span {
+.app-shell.theme-clear-margin .document-editor-surface .editor-split-divider:hover span,
+.app-shell.theme-clear-margin .document-editor-surface .editor-split-divider:focus-visible span,
+.app-shell.theme-clear-margin .document-editor-surface .editor-workspace.is-resizing-split .editor-split-divider span {
   width: 1px;
   height: 100%;
   background: #a8a8a8;
   box-shadow: 0 0 0 2px rgb(51 51 51 / .12);
 }
-.app-shell.theme-clear-margin.is-editor-studio :is(.editor-pane-heading, .editor-outline) {
+.app-shell.theme-clear-margin .document-editor-surface :is(.editor-pane-heading, .editor-outline) {
   border-color: #e8e8e8;
   background: inherit;
   backdrop-filter: none;
@@ -2987,15 +2991,19 @@ a:active > .app-icon-vector { transform: scale(.92); }
 .reader-document-panes > .reader-column { min-width: 0; }
 .reader-document-panes.has-second-document > .reader-column { height: auto; }
 .reader-document-panes.has-second-document:not(.is-primary-on-right) > .reader-column { order: -2; }
+.reader-document-panes > .is-file-open-target { outline: 1px solid color-mix(in srgb, var(--accent) 25%, var(--border)); outline-offset: -1px; }
+.file-open-target { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 8px; color: var(--muted); font: 12px/1.4 var(--ui-font); }
+.file-open-target button { padding: 4px 7px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--ink); }
+.file-open-target button[aria-pressed="true"] { border-color: color-mix(in srgb, var(--accent) 35%, var(--border)); background: var(--accent-soft); color: var(--accent); }
 @container document-panes (max-width: 760px) {
   .reader-document-panes.has-second-document > :is(.reader-column, .second-document-pane) { grid-column: 1 / -1; }
   .reader-document-panes > .document-pane-divider { display: none; }
 }
-.app-shell.is-editor-studio .reader-document-panes .editor-surface {
+.app-shell .reader-document-panes .editor-surface.document-editor-surface {
   padding: 16px 24px 12px;
   background: var(--surface);
 }
-.app-shell.is-editor-studio .reader-document-panes .editor-surface > :is(.editor-toolbar, .editor-quiet-controls, .editor-find-panel, .editor-statusbar) {
+.app-shell .reader-document-panes .editor-surface.document-editor-surface > :is(.editor-toolbar, .editor-quiet-controls, .editor-find-panel, .editor-statusbar) {
   width: min(100%, 1200px);
   max-width: none;
   margin-inline: auto;
@@ -3016,11 +3024,11 @@ a:active > .app-icon-vector { transform: scale(.92); }
 .editor-document-actions .ant-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .editor-save-state { display: inline-flex; align-items: center; gap: 5px; margin-inline-start: 4px; color: var(--muted); font: 12px var(--ui-font); white-space: nowrap; }
 .app-shell.is-editor-studio .markdown-editor.is-live .live-preview-widget img { max-height: 42vh; }
-.app-shell.is-editor-studio .editor-draft-layout > .editor-workspace { width: 100%; height: 100%; min-height: 0; margin: 0; }
-.app-shell.is-editor-studio .reader-document-panes .editor-quiet-controls {
+.app-shell .document-editor-surface .editor-draft-layout > .editor-workspace { width: 100%; height: 100%; min-height: 0; margin: 0; }
+.app-shell .reader-document-panes .document-editor-surface .editor-quiet-controls {
   padding-inline: 0;
 }
-.app-shell.is-editor-studio .reader-document-panes .editor-mode-rich .editor-rich-pane {
+.app-shell .reader-document-panes .document-editor-surface .editor-mode-rich .editor-rich-pane {
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -3032,30 +3040,30 @@ a:active > .app-icon-vector { transform: scale(.92); }
   letter-spacing: .012em;
 }
 .app-shell.theme-bamboo-shadow .editor-surface:not(.is-course-outline) { --document-font: var(--ink-serif); }
-.app-shell.is-editor-studio .reader-document-panes .editor-mode-rich .markdown-editor.is-live .cm-content {
+.app-shell .reader-document-panes .document-editor-surface .editor-mode-rich .markdown-editor.is-live .cm-content {
   box-sizing: border-box;
   width: min(var(--reader-width), calc(100% - 64px));
   max-width: var(--reader-width);
   margin-inline: auto;
   padding: 42px 0 45vh;
 }
-.app-shell.is-editor-studio .reader-document-panes .editor-mode-rich .markdown-editor.is-live .cm-line {
+.app-shell .reader-document-panes .document-editor-surface .editor-mode-rich .markdown-editor.is-live .cm-line {
   padding-block: 3px;
 }
 .markdown-editor.is-live .cm-line.live-code-start,
-.app-shell.is-editor-studio .reader-document-panes .editor-mode-rich .markdown-editor.is-live .cm-line.live-code-start {
+.app-shell .reader-document-panes .document-editor-surface .editor-mode-rich .markdown-editor.is-live .cm-line.live-code-start {
   padding-block-start: 8px;
 }
 .markdown-editor.is-live .cm-line.live-code-end,
-.app-shell.is-editor-studio .reader-document-panes .editor-mode-rich .markdown-editor.is-live .cm-line.live-code-end {
+.app-shell .reader-document-panes .document-editor-surface .editor-mode-rich .markdown-editor.is-live .cm-line.live-code-end {
   padding-block-end: 8px;
 }
-.app-shell.is-editor-studio .reader-document-panes .editor-mode-rich .markdown-editor.is-live .cm-line.live-list-line {
+.app-shell .reader-document-panes .document-editor-surface .editor-mode-rich .markdown-editor.is-live .cm-line.live-list-line {
   padding-inline-start: var(--live-list-indent);
   text-indent: calc(-1 * var(--live-list-indent));
   padding-block: 1px;
 }
-.app-shell.is-editor-studio .reader-document-panes .editor-mode-rich .markdown-editor.is-live .cm-line.live-bullet-line {
+.app-shell .reader-document-panes .document-editor-surface .editor-mode-rich .markdown-editor.is-live .cm-line.live-bullet-line {
   --live-bullet-width: 1.7em;
   padding-inline-start: calc(var(--live-list-depth) * var(--live-bullet-width));
   text-indent: calc(-1 * var(--live-bullet-width));
@@ -3068,10 +3076,10 @@ a:active > .app-icon-vector { transform: scale(.92); }
 .markdown-editor.is-live .live-list-line :is(.live-preview-widget, .live-list-bullet) {
   text-indent: 0;
 }
-.app-shell.is-editor-studio .reader-document-panes .editor-mode-rich .markdown-editor.is-live .cm-activeLine {
+.app-shell .reader-document-panes .document-editor-surface .editor-mode-rich .markdown-editor.is-live .cm-activeLine {
   background: transparent;
 }
-.app-shell.is-editor-studio .reader-document-panes .editor-mode-rich .markdown-editor.is-live .cm-line.live-heading {
+.app-shell .reader-document-panes .document-editor-surface .editor-mode-rich .markdown-editor.is-live .cm-line.live-heading {
   padding-block: .3em .15em;
 }
 .app-shell .editor-surface :is(.cm-line.live-heading, .editor-preview :is(h1, h2, h3, h4, h5, h6)) {
@@ -3092,12 +3100,12 @@ a:active > .app-icon-vector { transform: scale(.92); }
   background: transparent;
   font-size: 1.05em;
 }
-.app-shell.is-editor-studio .reader-document-panes .editor-mode-rich .markdown-editor.is-live .cm-line.live-quote-start { padding-block-start: 13px; }
-.app-shell.is-editor-studio .reader-document-panes .editor-mode-rich .markdown-editor.is-live .cm-line.live-quote-end { padding-block-end: 13px; }
+.app-shell .reader-document-panes .document-editor-surface .editor-mode-rich .markdown-editor.is-live .cm-line.live-quote-start { padding-block-start: 13px; }
+.app-shell .reader-document-panes .document-editor-surface .editor-mode-rich .markdown-editor.is-live .cm-line.live-quote-end { padding-block-end: 13px; }
 .app-shell .editor-surface .editor-preview blockquote { margin-block: 7px; padding-block: 13px; }
 .app-shell.theme-bamboo-shadow .editor-surface :is(.cm-line.live-quote-line, .editor-preview blockquote) { font-family: FangSong, STFangsong, var(--ink-serif); }
 /* Keep blank lines the same height while the selection moves across them. */
-.app-shell.is-editor-studio .reader-document-panes .editor-mode-rich .markdown-editor.is-live .cm-line:has(> br:only-child):not(.live-code-line, .live-quote-line) {
+.app-shell .reader-document-panes .document-editor-surface .editor-mode-rich .markdown-editor.is-live .cm-line:has(> br:only-child):not(.live-code-line, .live-quote-line) {
   padding-block: 0;
   line-height: .75;
 }
@@ -3180,6 +3188,7 @@ html:has(.reader-page), body:has(.reader-page), #app:has(.reader-page) { min-wid
 }
 @media print {
   .reader-document-panes { display: block; height: auto; overflow: visible; }
+  .reader-document-panes > .is-file-open-target { outline: none; }
   .second-document-pane, .document-pane-divider { display: none; }
 }
 
@@ -3312,38 +3321,38 @@ html:has(.reader-page), body:has(.reader-page), #app:has(.reader-page) { min-wid
   flex: 1 1 0;
 }
 
-.app-shell.is-editor-studio .editor-surface {
+.app-shell .editor-surface.document-editor-surface {
   padding: 0;
   background: var(--surface);
 }
 
-.app-shell.is-editor-studio .editor-draft-layout {
+.app-shell .document-editor-surface .editor-draft-layout {
   grid-template-columns: clamp(220px, 24vw, 320px) minmax(0, 1fr);
   gap: 0;
 }
 
 @media (width > 860px) {
   @container document-panes (min-width: 760px) {
-    .app-shell.is-editor-studio .has-second-document .editor-draft-layout:has(> .editor-draft-outline[open]) {
+    .app-shell .has-second-document .document-editor-surface .editor-draft-layout:has(> .editor-draft-outline[open]) {
       grid-template-columns: clamp(144px, 22%, 220px) minmax(0, 1fr);
       column-gap: 24px;
     }
   }
 }
 
-.app-shell.is-editor-studio .editor-draft-layout:has(.editor-draft-outline:not([open])),
-.app-shell.is-editor-studio .editor-draft-layout:not(:has(.editor-draft-outline)) {
+.app-shell .document-editor-surface .editor-draft-layout:has(.editor-draft-outline:not([open])),
+.app-shell .document-editor-surface .editor-draft-layout:not(:has(.editor-draft-outline)) {
   grid-template-columns: minmax(0, 1fr);
 }
 
-.app-shell.is-editor-studio .editor-draft-outline {
+.app-shell .document-editor-surface .editor-draft-outline {
   box-sizing: border-box;
   padding: 0 18px 0 24px;
   border-right: 1px solid var(--border);
   background: var(--surface);
 }
 
-.app-shell.is-editor-studio .editor-draft-outline summary {
+.app-shell .document-editor-surface .editor-draft-outline summary {
   min-height: 46px;
   box-sizing: border-box;
   padding: 14px 0 12px;
@@ -3352,16 +3361,16 @@ html:has(.reader-page), body:has(.reader-page), #app:has(.reader-page) { min-wid
   font-size: 12px;
 }
 
-.app-shell.is-editor-studio .editor-draft-outline summary small {
+.app-shell .document-editor-surface .editor-draft-outline summary small {
   display: none;
 }
 
-.app-shell.is-editor-studio .editor-draft-outline nav {
+.app-shell .document-editor-surface .editor-draft-outline nav {
   top: 46px;
   padding-top: 12px;
 }
 
-.app-shell.is-editor-studio .editor-draft-outline nav button {
+.app-shell .document-editor-surface .editor-draft-outline nav button {
   min-height: 30px;
   padding: 6px 10px;
   border-radius: 4px;
@@ -3370,13 +3379,13 @@ html:has(.reader-page), body:has(.reader-page), #app:has(.reader-page) { min-wid
   text-align: left;
 }
 
-.app-shell.is-editor-studio .editor-draft-outline nav button:hover,
-.app-shell.is-editor-studio .editor-draft-outline nav button[aria-current="location"] {
+.app-shell .document-editor-surface .editor-draft-outline nav button:hover,
+.app-shell .document-editor-surface .editor-draft-outline nav button[aria-current="location"] {
   background: color-mix(in srgb, var(--accent-soft) 72%, transparent);
   color: var(--accent);
 }
 
-.app-shell.is-editor-studio .editor-draft-outline nav button[aria-current="location"] {
+.app-shell .document-editor-surface .editor-draft-outline nav button[aria-current="location"] {
   background: transparent;
   color: var(--ink);
   font-weight: 600;
@@ -3389,15 +3398,15 @@ body .app-shell.is-editor-studio .reader-layout {
 }
 
 @media (max-width: 860px) {
-  .app-shell.is-editor-studio .editor-draft-layout {
+  .app-shell .document-editor-surface .editor-draft-layout {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .app-shell.is-editor-studio .editor-draft-layout:has(.editor-draft-outline[open]) {
+  .app-shell .document-editor-surface .editor-draft-layout:has(.editor-draft-outline[open]) {
     grid-template-rows: minmax(180px, 40%) minmax(0, 1fr);
   }
 
-  .app-shell.is-editor-studio .editor-draft-outline[open] {
+  .app-shell .document-editor-surface .editor-draft-outline[open] {
     display: block;
     height: auto;
   }
@@ -4724,7 +4733,7 @@ body .app-shell.is-editor-studio .reader-layout {
 /* Wide reader: turn the tab shelf and command rail into one workspace row.
    The container query keeps the two-row version for narrower windows. */
 @container reader-main (min-width: 1280px) {
-  .app-shell:not(.is-editor-studio) .reader-main-column {
+  .app-shell:not(.is-editor-studio) .reader-main-column:not(.has-document-editor) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(820px, 1.3fr);
     grid-template-rows: 52px minmax(0, 1fr);
@@ -4740,7 +4749,7 @@ body .app-shell.is-editor-studio .reader-layout {
     border-right: 1px solid var(--border);
   }
 
-  .app-shell:not(.is-editor-studio) .reader-main-column > .reader-toolbar-slot {
+  .app-shell:not(.is-editor-studio) .reader-main-column:not(.has-document-editor) > .reader-toolbar-slot {
     grid-column: 2;
     grid-row: 1;
     min-width: 0;
@@ -4758,7 +4767,7 @@ body .app-shell.is-editor-studio .reader-layout {
     min-width: 0;
   }
 
-  .app-shell:not(.is-editor-studio) .reader-main-column > .reader-document-panes {
+  .app-shell:not(.is-editor-studio) .reader-main-column:not(.has-document-editor) > .reader-document-panes {
     grid-column: 1 / -1;
     grid-row: 2;
     min-width: 0;

@@ -333,20 +333,23 @@ export const useReaderStore = defineStore('reader', () => {
     return refreshing
   }
 
-  async function openDocument(id: string, options: { deferProgress?: boolean; recordRecent?: boolean } = {}) {
+  async function openDocument(id: string, options: { deferProgress?: boolean; recordRecent?: boolean; activate?: false } = {}) {
     if (pendingImports.has(id)) publishImports()
     if (!documents.value.some(item => item.id === id)) return
-    const request = ++openDocumentRequest
-    const refreshing = refreshDocumentIfRestored(id)
-    if (refreshing) {
-      await refreshing
-      if (request !== openDocumentRequest || !documents.value.some(item => item.id === id)) return
+    if (options.activate !== false) {
+      const request = ++openDocumentRequest
+      const refreshing = refreshDocumentIfRestored(id)
+      if (refreshing) {
+        await refreshing
+        if (request !== openDocumentRequest || !documents.value.some(item => item.id === id)) return
+      }
     }
     const keepCleanMode = mode.value === 'clean'
     if (options.recordRecent !== false) updateHiddenRecentDocuments([], [id])
     if (!openDocumentIds.value.includes(id)) openDocumentIds.value.push(id)
-    currentDocumentId.value = id
+    if (options.activate !== false) currentDocumentId.value = id
     persistSession()
+    if (options.activate === false) return
     mode.value = keepCleanMode ? 'clean' : 'normal'
     activeRegionId.value = null
     activeHeadingId.value = null

@@ -199,47 +199,49 @@
 .app-shell.is-editor-studio .reader-viewport {
   background: color-mix(in srgb, var(--app-bg) 42%, var(--surface));
 }
-.app-shell.is-editor-studio .editor-surface {
+.app-shell .editor-surface.document-editor-surface {
+  flex: 1 1 0;
   height: 100%;
   min-height: 0;
+  min-width: 0;
   box-sizing: border-box;
   padding: 18px clamp(18px, 3vw, 48px) 18px;
   gap: 10px;
   overflow: hidden;
 }
 .app-shell.is-editor-studio .editor-toolbar,
-.app-shell.is-editor-studio .editor-workspace,
-.app-shell.is-editor-studio .editor-statusbar {
+.app-shell .document-editor-surface .editor-workspace,
+.app-shell .document-editor-surface .editor-statusbar {
   max-width: none;
 }
-.app-shell.is-editor-studio .editor-workspace {
+.app-shell .document-editor-surface .editor-workspace {
   flex: 1 1 auto;
   height: auto;
   min-height: 0;
   gap: 14px;
 }
-.app-shell.is-editor-studio .editor-workspace.editor-mode-split {
+.app-shell .document-editor-surface .editor-workspace.editor-mode-split {
   grid-template-columns: minmax(0, var(--editor-split-ratio, 58%)) 12px minmax(0, 1fr);
 }
-.app-shell.is-editor-studio .editor-statusbar {
+.app-shell .document-editor-surface .editor-statusbar {
   flex: 0 0 auto;
 }
 @media (max-width: 980px) {
-  .app-shell.is-editor-studio .editor-surface {
+  .app-shell .editor-surface.document-editor-surface {
     overflow: auto;
   }
-  .app-shell.is-editor-studio .editor-workspace {
+  .app-shell .document-editor-surface .editor-workspace {
     flex: 0 0 auto;
     height: auto;
     min-height: 0;
   }
-  .app-shell.is-editor-studio .editor-workspace.editor-mode-write,
-  .app-shell.is-editor-studio .editor-workspace.editor-mode-preview {
+  .app-shell .document-editor-surface .editor-workspace.editor-mode-write,
+  .app-shell .document-editor-surface .editor-workspace.editor-mode-preview {
     height: 430px;
     min-height: 430px;
   }
   .editor-workspace.editor-mode-split,
-  .app-shell.is-editor-studio .editor-workspace.editor-mode-split {
+  .app-shell .document-editor-surface .editor-workspace.editor-mode-split {
     grid-template-columns: minmax(0, 1fr);
   }
   .editor-split-divider {
@@ -310,17 +312,17 @@
 .app-shell.is-editor-studio .editor-toolbar-actions {
   gap: 8px;
 }
-.app-shell.is-editor-studio .editor-rich-pane {
+.app-shell .document-editor-surface .editor-rich-pane {
   border: 0;
   border-radius: 0;
   background: transparent;
 }
-.app-shell.is-editor-studio .editor-rich-pane .editor-pane-heading {
+.app-shell .document-editor-surface .editor-rich-pane .editor-pane-heading {
   min-height: 38px;
   padding: 0 2px 9px;
   border-bottom: 1px solid color-mix(in srgb, var(--editor-accent) 18%, var(--border));
 }
-.app-shell.is-editor-studio .editor-rich-pane .editor-pane-heading small {
+.app-shell .document-editor-surface .editor-rich-pane .editor-pane-heading small {
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -837,8 +839,8 @@
   border-bottom: 0;
   background: color-mix(in srgb, var(--surface-raised) 97%, var(--app-bg));
 }
-.app-shell.is-editor-studio .editor-statusbar > span:first-child,
-.app-shell.is-editor-studio .editor-statusbar > span:nth-child(2) {
+.app-shell .document-editor-surface .editor-statusbar > span:first-child,
+.app-shell .document-editor-surface .editor-statusbar > span:nth-child(2) {
   padding: 0;
   border: 0;
   background: transparent;

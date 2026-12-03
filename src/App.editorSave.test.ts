@@ -216,11 +216,31 @@ it('keeps both columns editable and saves or restores each draft independently',
   await vi.waitFor(() => expect(store.currentDocument?.source).toBe('# Saved on the left'))
 
   change(rightEditor()!, '# Unsaved on the right')
-  comparison()!.querySelector<HTMLButtonElement>('.second-document-read')!.click()
+  comparison()!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+  await nextTick()
+  const returnToReading = [...host.querySelectorAll<HTMLButtonElement>('.editor-document-actions button')].find(button => button.textContent?.trim() === '返回阅读')
+  returnToReading!.click()
   await vi.waitFor(() => expect(rightEditor()).toBeNull())
   expect(editor()).toBe(leftEditor)
   expect(rightDocument()?.source).toBe('# Saved on the right')
   comparison()!.querySelector<HTMLButtonElement>('.second-document-edit')!.click()
+  await vi.waitFor(() => expect(rightEditor()?.value).toBe('# Unsaved on the right'))
+
+  await store.addOpenedFiles([{ path: 'switch-third.md', source: '# Third draft' }], { persist: false, activate: false })
+  host.querySelector<HTMLButtonElement>('[aria-label="切换到文档列表"]')!.click()
+  const clickSidebarEntry = async (path: string) => {
+    const row = await vi.waitFor(() => {
+      const entry = host.querySelector<HTMLButtonElement>(`[aria-label="在对照栏打开 ${path}"]`)
+      expect(entry).not.toBeNull()
+      return entry!
+    })
+    row.click()
+  }
+  await clickSidebarEntry('switch-third.md')
+  await vi.waitFor(() => expect(rightEditor()?.value).toBe('# Third draft'))
+  expect(editor()).toBe(leftEditor)
+  expect(leftEditor.value).toBe('# Saved on the left')
+  await clickSidebarEntry('switch-target.md')
   await vi.waitFor(() => expect(rightEditor()?.value).toBe('# Unsaved on the right'))
 
   tab('switch-target.md').click()

@@ -4,6 +4,12 @@ import courseSource from '../docs/fixtures/直播电商选品-原文.md?raw'
 import { formatClipboardToMarkdown } from './pasteMarkdown'
 import { parseMarkdown, renderMarkdownFragment } from './parser'
 
+it('imports complete JSON objects and arrays as code without rewriting values', () => {
+  expect(formatClipboardToMarkdown('', '{"id":9007199254740993,"note":"```"}')).toBe('~~~json\n{\n  "id": 9007199254740993,\n  "note": "```"\n}\n~~~')
+  expect(formatClipboardToMarkdown('', '[true,{"name":"示例"}]')).toBe('```json\n[\n  true,\n  {\n    "name": "示例"\n  }\n]\n```')
+  expect(formatClipboardToMarkdown('', '{"id":1,}')).toBe('{"id":1,}')
+})
+
 describe('Word clipboard paste', () => {
   it('keeps Word headings, inline formatting, nested numbering and table paragraphs', () => {
     const html = `<div class="WordSection1">
