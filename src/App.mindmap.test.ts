@@ -32,7 +32,7 @@ it('keeps document tabs and view controls usable when switching documents in the
 
     host.querySelector<HTMLButtonElement>('[aria-label="阅读空间"]')!.click()
     await nextTick()
-    expect(host.querySelector('.document-card-main')).not.toBeNull()
+    expect(host.querySelector('.library-recent-open')).not.toBeNull()
     expect(host.querySelector('.reader-mindmap-heading')).toBeNull()
     host.querySelector<HTMLButtonElement>('[aria-label="当前阅读"]')!.click()
     await nextTick()

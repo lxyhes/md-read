@@ -16,6 +16,14 @@ describe('Moyue markdown region parser', () => {
     expect(first.regions.map((region) => region.type)).toEqual(['heading', 'paragraph', 'mermaid'])
   })
 
+  it('preserves literal Obsidian embeds and standard images with bracketed alt text', () => {
+    const html = renderMarkdownFragment('`![[code.png]]` \\![[escaped.png]] ![[note.md]] ![[alt.png]](standard.png)')
+    expect(html).toContain('<code>![[code.png]]</code>')
+    expect(html).toContain('![[escaped.png]] ![[note.md]]')
+    expect(html).toContain('<img src="standard.png" alt="[alt.png]"')
+    expect(html.match(/<img\b/g)).toHaveLength(1)
+  })
+
   it('uses a YAML title when the document has no H1', () => {
     const document = parseMarkdown('untitled.md', '---\ntitle: "YAML 文档标题"\nauthor: 墨阅\n---\n\n正文内容。')
     expect(document.title).toBe('YAML 文档标题')

@@ -30,6 +30,7 @@ let unmount = () => {}
 afterEach(async () => {
   unmount()
   await drafts.removeEditorDraft('switch-origin.md')
+  await drafts.removeEditorDraft('switch-target.md')
   document.body.innerHTML = ''
   localStorage.clear()
 })
@@ -118,12 +119,12 @@ it.each(['Markdown', 'HTML'])('shows the saved content when returning to %s duri
   })
 })
 
-async function openDraftForSwitch() {
+async function openDraftForSwitch(targetSource = '# Target') {
   const pinia = createPinia()
   const store = useReaderStore(pinia)
   vi.spyOn(store, 'bootstrap').mockResolvedValue()
   await store.addOpenedFiles([
-    { path: 'switch-target.md', source: '# Target' },
+    { path: 'switch-target.md', source: targetSource },
     { path: 'switch-origin.md', source: '# Original' },
   ], { persist: false })
   const host = document.createElement('div')
@@ -175,6 +176,59 @@ it('backs up edits typed while a tab switch is waiting for draft storage', async
     finishBackup()
     saveDraft.mockRestore()
   }
+})
+
+it('keeps both columns editable and saves or restores each draft independently', async () => {
+  const { store, host, tab, editor, type } = await openDraftForSwitch('# Target\n\n- [ ] Task')
+  const comparison = () => host.querySelector('.second-document-pane')
+  type('# Draft on the left')
+  host.querySelector<HTMLButtonElement>('.dual-document-toggle')!.click()
+  const task = await vi.waitFor(() => {
+    const checkbox = comparison()?.querySelector<HTMLElement>('.task-checkbox')
+    expect(checkbox).toBeDefined()
+    return checkbox!
+  })
+  task.click()
+  await vi.waitFor(() => expect(comparison()?.querySelector('.task-checkbox')?.getAttribute('aria-checked')).toBe('true'))
+  expect(editor().value).toBe('# Draft on the left')
+  const leftEditor = editor()
+  const rightEditor = () => comparison()?.querySelector<HTMLTextAreaElement>('[data-test="editor"]')
+  const change = (input: HTMLTextAreaElement, source: string) => {
+    input.value = source
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+  const save = (input: HTMLTextAreaElement) => input.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }))
+  comparison()!.querySelector<HTMLButtonElement>('.second-document-edit')!.click()
+
+  await vi.waitFor(() => {
+    expect(rightEditor()?.value).toBe('# Target\n\n- [x] Task')
+    expect(editor()).toBe(leftEditor)
+    expect(leftEditor.value).toBe('# Draft on the left')
+    expect(comparison()?.classList.contains('is-left-pane')).toBe(false)
+  })
+  change(rightEditor()!, '# Saved on the right')
+  change(leftEditor, '# Saved on the left')
+  save(rightEditor()!)
+  const rightDocument = () => store.openDocuments.find(doc => doc.path === 'switch-target.md')
+  await vi.waitFor(() => expect(rightDocument()?.source).toBe('# Saved on the right'))
+  expect(store.currentDocument?.source).toBe('# Original')
+  save(leftEditor)
+  await vi.waitFor(() => expect(store.currentDocument?.source).toBe('# Saved on the left'))
+
+  change(rightEditor()!, '# Unsaved on the right')
+  comparison()!.querySelector<HTMLButtonElement>('.second-document-read')!.click()
+  await vi.waitFor(() => expect(rightEditor()).toBeNull())
+  expect(editor()).toBe(leftEditor)
+  expect(rightDocument()?.source).toBe('# Saved on the right')
+  comparison()!.querySelector<HTMLButtonElement>('.second-document-edit')!.click()
+  await vi.waitFor(() => expect(rightEditor()?.value).toBe('# Unsaved on the right'))
+
+  tab('switch-target.md').click()
+  await vi.waitFor(() => {
+    expect(editor()?.value).toBe('# Unsaved on the right')
+    expect(rightEditor()?.value).toBe('# Saved on the left')
+    expect(comparison()?.classList.contains('is-left-pane')).toBe(true)
+  })
 })
 
 it.each([false, true])('keeps the active document aligned when dropping Markdown (backup failure: %s)', async backupFails => {

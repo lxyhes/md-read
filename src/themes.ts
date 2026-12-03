@@ -17,7 +17,7 @@ export const builtInThemes: MoyueTheme[] = [
   {
     builtIn: true,
     manifest: { schemaVersion: 1, id: 'paper-white', name: '纯净白纸', version: '1.0.0', author: 'Moyue', mode: 'light', description: '清晰的黑白对比，适合校对与结构化内容', entry: { tokens: 'tokens.json', reader: 'reader.css', markdown: 'markdown.css', components: 'components.css' } },
-    tokens: { color: { appBackground: '#edf0ef', surface: '#f8f9f8', surfaceRaised: '#ffffff', text: '#20272a', textMuted: '#687277', accent: '#2f716b', accentSoft: '#dbe8e5', border: 'rgba(32,43,47,.14)', codeBackground: '#edf1f0' }, reader: { width: 1080, fontSize: 18, lineHeight: 1.78, paragraphGap: 18, fontFamily: 'Iowan Old Style, Palatino Linotype, Georgia, serif' } }
+    tokens: { color: { appBackground: '#edf0ef', surface: '#f8f9f8', surfaceRaised: '#ffffff', text: '#20272a', textMuted: '#5d686e', accent: '#2f716b', accentSoft: '#dbe8e5', border: 'rgba(32,43,47,.14)', codeBackground: '#f4f5f6' }, reader: { width: 1080, fontSize: 18, lineHeight: 1.78, paragraphGap: 18, fontFamily: 'Iowan Old Style, Palatino Linotype, Georgia, serif' } }
   },
   {
     builtIn: true,

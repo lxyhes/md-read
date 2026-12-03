@@ -14,8 +14,8 @@ const submenu = ref<HTMLElement | null>(null)
 let trigger: HTMLElement | null = null
 
 function run(item: ContextAction) {
-  emit('close')
-  item.action()
+  try { item.action() }
+  finally { emit('close') }
 }
 
 async function open(label: string, button: HTMLElement, focus = false) {

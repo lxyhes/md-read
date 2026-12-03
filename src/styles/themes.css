@@ -130,22 +130,24 @@
   opacity: .18;
   background: linear-gradient(135deg, transparent 0 72%, color-mix(in srgb, var(--accent) 8%, transparent) 72.3% 72.7%, transparent 73%), radial-gradient(circle at 82% 12%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 17%);
 }
-.app-shell.theme-paper-white .reader-content .region-content :is(h1, h2) {
-  color: #262626;
+.app-shell.theme-paper-white:not(.is-focus) .reader-content .region-heading .region-content h2 {
+  padding-block-end: 0;
+  border-block-end: 0;
 }
-.app-shell.theme-paper-white .reader-content .region-content p {
-  color: #3b4148;
+.app-shell.theme-paper-white:not(.is-focus) .reader-content .region-paragraph .region-content p {
+  color: var(--ink);
   font-weight: 400;
 }
 @media (max-resolution: 1.25dppx) {
-  .app-shell.theme-paper-white .reader-content .region-content p {
-    color: var(--ink);
+  .app-shell.theme-paper-white:not(.is-focus) .reader-content .region-paragraph .region-content p {
     font-weight: 500;
   }
 }
-.app-shell.theme-paper-white:not(.is-focus) .reader-content .code-frame,
-.app-shell.theme-paper-white:not(.is-focus) .reader-content .table-scroll {
-  box-shadow: 0 10px 24px color-mix(in srgb, var(--accent) 7%, transparent);
+.app-shell.theme-paper-white:not(.is-focus) .reader-content .region-content blockquote.markdown-single-line-quote {
+  border-left: 2px solid var(--accent) !important;
+}
+.app-shell.theme-paper-white:not(.is-focus) .reader-content .region-content a {
+  text-decoration-color: currentColor;
 }
 .app-shell:not(*):not(.is-focus) .reader-page {
   background:

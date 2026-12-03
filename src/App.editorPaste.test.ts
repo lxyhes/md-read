@@ -23,7 +23,12 @@ afterEach(() => {
   vi.resetAllMocks()
 })
 
-it.each(['files', 'native', 'html'] as const)('pastes an image from %s at the editor selection', async kind => {
+it.each([
+  { kind: 'files', comparison: false },
+  { kind: 'native', comparison: false },
+  { kind: 'html', comparison: false },
+  { kind: 'files', comparison: true },
+] as const)('pastes an image from $kind into the editor selection (comparison: $comparison)', async ({ kind, comparison }) => {
   // Happy DOM fires selectionchange during CodeMirror's synchronous view update.
   document.addEventListener('selectionchange', ignoreSynchronousSelectionChange, true)
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aXFcAAAAASUVORK5CYII='
@@ -41,20 +46,29 @@ it.each(['files', 'native', 'html'] as const)('pastes an image from %s at the ed
   const pinia = createPinia()
   const store = useReaderStore(pinia)
   vi.spyOn(store, 'bootstrap').mockResolvedValue()
-  await store.addOpenedFiles([{ path: `paste-test-${kind}.md`, source: '之前\n替换\n之后' }], { persist: false })
+  const documentToEdit = { path: `paste-test-${kind}${comparison ? '-comparison' : ''}.md`, source: '之前\n替换\n之后' }
+  await store.addOpenedFiles(comparison ? [documentToEdit, { path: 'paste-test-primary.md', source: '# 主文档' }] : [documentToEdit], { persist: false })
   const host = document.createElement('div')
   document.body.append(host)
   const app = createApp(App).use(pinia)
   app.mount(host)
   unmount = () => app.unmount()
   const edit = await vi.waitFor(() => {
-    const button = [...host.querySelectorAll('button')].find(item => item.textContent?.trim() === '编辑')
+    const button = [...host.querySelectorAll('.reader-edit-actions button')].find(item => item.textContent?.trim() === '编辑') as HTMLButtonElement | undefined
     expect(button).toBeDefined()
     return button!
   })
   edit.click()
+  if (comparison) {
+    const dualEdit = await vi.waitFor(() => {
+      const button = [...host.querySelectorAll<HTMLButtonElement>('.editor-document-actions button')].find(item => item.textContent?.trim() === '双编辑')
+      expect(button).toBeDefined()
+      return button!
+    })
+    dualEdit.click()
+  }
   const editor = await vi.waitFor(() => {
-    const element = host.querySelector<HTMLElement>('.cm-editor')
+    const element = host.querySelector<HTMLElement>(comparison ? '.second-document-pane .cm-editor' : '.reader-column .cm-editor')
     expect(element).not.toBeNull()
     return EditorView.findFromDOM(element!)!
   })
@@ -64,5 +78,51 @@ it.each(['files', 'native', 'html'] as const)('pastes an image from %s at the ed
 
   const markdown = kind === 'html' ? '![](https://example.com/image.png)' : `![剪贴板图片](data:image/png;base64,${png})`
   await vi.waitFor(() => expect(editor.state.doc.toString()).toBe(`之前\n${markdown}\n之后`))
+  if (comparison) await verifySharedEditingGestures(host, editor)
   expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === 'read_clipboard_image')).toHaveLength(kind === 'native' ? 1 : 0)
 })
+
+async function verifySharedEditingGestures(host: HTMLElement, comparison: EditorView) {
+  const primary = EditorView.findFromDOM(host.querySelector<HTMLElement>('.reader-column .cm-editor')!)!
+  expect(primary.state.doc.toString()).toBe('# 主文档')
+  const keydown = (editor: EditorView, key: string, modifiers: KeyboardEventInit = {}) =>
+    editor.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...modifiers }))
+
+  for (const editor of [primary, comparison]) {
+    const list = '1. 第一条'
+    editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: list }, selection: { anchor: list.length } })
+    await vi.waitFor(() => expect(editor.state.doc.toString()).toBe(list))
+    keydown(editor, 'Enter')
+    expect(editor.state.doc.toString()).toBe(`${list}\n2. `)
+    keydown(editor, 'Tab')
+    expect(editor.state.doc.toString()).toBe(`${list}\n2.   `)
+    keydown(editor, '[')
+    expect(editor.state.doc.toString()).toBe(`${list}\n2.   []`)
+    keydown(editor, ']')
+    expect(editor.state.selection.main.head).toBe(editor.state.doc.length)
+  }
+
+  const primarySource = primary.state.doc.toString()
+  comparison.dispatch({ selection: { anchor: 3, head: 6 } })
+  comparison.dom.parentElement!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+  const bold = await vi.waitFor(() => {
+    const item = document.body.querySelector<HTMLButtonElement>('.editor-context-menu button[aria-label="粗体"]')
+    expect(item).not.toBeNull()
+    return item!
+  })
+  bold.click()
+  expect(comparison.state.doc.toString()).toBe('1. **第一条**\n2.   []')
+  expect(primary.state.doc.toString()).toBe(primarySource)
+  const comparisonSurface = comparison.dom.closest('.markdown-editor')!
+  const primarySurface = primary.dom.closest('.markdown-editor')!
+  const handled = !keydown(comparison, '/', { ctrlKey: true })
+  const workspace = comparisonSurface.closest('.editor-workspace')!
+  await vi.waitFor(() => expect({
+    handled,
+    mode: workspace.classList.contains('editor-mode-write'),
+    live: comparisonSurface.classList.contains('is-live'),
+    source: comparison.state.doc.toString(),
+  }).toEqual({ handled: true, mode: true, live: false, source: '1. **第一条**\n2.   []' }))
+  expect(primarySurface.classList.contains('is-live')).toBe(true)
+  expect(EditorView.findFromDOM(comparison.dom)).toBe(comparison)
+}

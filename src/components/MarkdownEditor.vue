@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, getCurrentInstance, h, render, onMounted, onBeforeUnmount, ref, watch } from 'vue'
-import { Compartment, EditorState } from '@codemirror/state'
+import { Compartment, EditorState, Prec } from '@codemirror/state'
 import { EditorView, keymap, drawSelection, dropCursor, lineNumbers, highlightActiveLine } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, undo, redo, undoDepth, redoDepth } from '@codemirror/commands'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
@@ -14,7 +14,7 @@ import { editorDirectoryTrees } from '../parser'
 import EditorDirectoryNavigator from './EditorDirectoryNavigator.vue'
 import MermaidBlock from './MermaidBlock.vue'
 
-const props = defineProps<{ modelValue: string; directoryTreeSource?: string; live: boolean; spellcheck: boolean; typewriter: boolean; focusMode: boolean; themeMode?: ThemeManifest['mode']; resolveUrl: (url: string) => string }>()
+const props = withDefaults(defineProps<{ modelValue: string; directoryTreeSource?: string; live: boolean; spellcheck: boolean; typewriter: boolean; focusMode: boolean; themeMode?: ThemeManifest['mode']; autofocusing?: boolean; resolveUrl: (url: string) => string }>(), { autofocusing: true })
 const emit = defineEmits<{
   'update:modelValue': [value: string]
   caret: [position: { offset: number; line: number; column: number }]
@@ -125,13 +125,13 @@ function wrapInlineCell(before: string, after: string, placeholder: string) {
   return true
 }
 const appContext = getCurrentInstance()!.appContext
-const live = liveMarkdown({ resolveUrl: url => props.resolveUrl(url), openLink: url => emit('link', url), message: text => emit('message', text), selectCodeLanguage: language => emit('code-language', language), renderDiagram(root, code) {
+const liveExtensions = liveMarkdown({ resolveUrl: url => props.resolveUrl(url), openLink: url => emit('link', url), message: text => emit('message', text), selectCodeLanguage: language => emit('code-language', language), renderDiagram(root, code) {
   const node = h(MermaidBlock, { code, large: true })
   node.appContext = appContext
   render(node, root)
   return () => render(null, root)
 } })
-const extensions = () => [props.live && !fallback.value ? live : [lineNumbers(), syntaxHighlighting(defaultHighlightStyle)], EditorView.contentAttributes.of({ 'aria-label': props.live && !fallback.value ? 'Markdown 所见即所得编辑器' : 'Markdown 源码编辑器', spellcheck: String(props.spellcheck) })]
+const extensions = () => [props.live && !fallback.value ? liveExtensions : [lineNumbers(), syntaxHighlighting(defaultHighlightStyle)], EditorView.contentAttributes.of({ 'aria-label': props.live && !fallback.value ? 'Markdown 所见即所得编辑器' : 'Markdown 源码编辑器', spellcheck: String(props.spellcheck) })]
 
 function replaceSource(value: string, start?: number, end = start) {
   if (!view) return
@@ -167,8 +167,10 @@ onMounted(() => {
     EditorView.cspNonce.of(document.querySelector<HTMLStyleElement>('style[nonce]')?.nonce ?? ''),
     EditorState.lineSeparator.of('\n'), ...(fallback.value ? [] : [markdown({ base: markdownLanguage, extensions: [Subscript, Superscript] }), editorCodeHighlight]), history(), drawSelection(), dropCursor(), highlightActiveLine(), EditorView.lineWrapping,
     keymap.of([...historyKeymap, ...defaultKeymap]), appearance.of(extensions()),
-    EditorView.domEventHandlers({
+    Prec.high(EditorView.domEventHandlers({
       keydown(event) { emit('keydown', event); return event.defaultPrevented },
+    })),
+    EditorView.domEventHandlers({
       paste(event) { emit('paste', event); return event.defaultPrevented },
       copy(event) { emit('copy', event); return event.defaultPrevented },
       cut(event) { emit('cut', event); return event.defaultPrevented },
@@ -208,7 +210,7 @@ onMounted(() => {
       emit('message', '编辑器加载失败，原文可复制；请退出编辑后重试')
     }
   }
-  view?.focus()
+  if (props.autofocusing) view?.focus()
   view?.requestMeasure(treeAnchorMeasure)
   view?.scrollDOM.addEventListener('scroll', measureTreeAnchor, { passive: true })
 })

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { invoke } from '@tauri-apps/api/core'
 import { createTauriAssetMap, isLocalMarkdownAssetPath, remoteImageLogTarget, resolveMarkdownAssetUrl } from './fileService'
 import { renderMarkdownFragment } from './markdown/fragment'
+import { parseMarkdown } from './parser'
 
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true, invoke: vi.fn(), convertFileSrc: (path: string) => `asset:${path}` }))
 vi.mock('@tauri-apps/api/path', () => ({
@@ -11,6 +12,25 @@ vi.mock('@tauri-apps/api/path', () => ({
 vi.mock('@tauri-apps/plugin-fs', async importOriginal => ({ ...await importOriginal<typeof import('@tauri-apps/plugin-fs')>() }))
 
 describe('local Markdown asset boundaries', () => {
+  it('loads an Obsidian image with spaces through the reader asset pipeline', async () => {
+    const path = 'D:/桌面/工作/笔记.md'
+    const source = '![[Pasted image 20260713105544.png]]'
+    const urls = new Set<string>()
+    const document = parseMarkdown(path, source, (url) => { urls.add(url); return url })
+    expect(document.regions[0].type).toBe('image')
+    vi.mocked(invoke).mockClear().mockResolvedValueOnce([1, 2, 3])
+    const assets = await createTauriAssetMap(path, urls)
+    try {
+      expect(invoke).toHaveBeenCalledWith('read_local_image', { path: 'D:/桌面/工作/Pasted image 20260713105544.png' })
+      const resolve = (url: string) => resolveMarkdownAssetUrl(path, url, assets)
+      expect(parseMarkdown(path, source, resolve).regions[0].html).toContain('<img src="blob:')
+      expect(renderMarkdownFragment(source, resolve)).toContain('<img src="blob:')
+    } finally {
+      Object.values(assets).forEach((url) => URL.revokeObjectURL(url))
+      vi.mocked(invoke).mockClear()
+    }
+  })
+
   it('renders a Typora Windows image and skips neighboring directories', async () => {
     const path = 'D:/notes/readme.md'
     const image = String.raw`C:\Users\reader\AppData\Roaming\Typora\typora-user-images\cover.png`

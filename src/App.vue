@@ -38,6 +38,7 @@ import IconButton from './components/IconButton.vue'
 import FontPicker from './components/FontPicker.vue'
 import ReaderHeader from './components/ReaderHeader.vue'
 import type MarkdownEditorComponent from './components/MarkdownEditor.vue'
+import type ComparisonDocumentEditorComponent from './components/ComparisonDocumentEditor.vue'
 import EditorMenuBar from './components/EditorMenuBar.vue'
 import MarkdownSyntaxGuide from './components/MarkdownSyntaxGuide.vue'
 import { insertSyntaxExample, type SyntaxExample } from './markdown/syntaxGuide'
@@ -75,6 +76,7 @@ import { createPrintHtml, printPortableHtml } from './exportPrint'
 import { embedExportImages, rasterizeExportImages } from './exportImages'
 import { normalizeLatexDelimiters } from './markdown/fragment'
 import { readEditorDraft, saveEditorDraft, removeEditorDraft, migrateEditorDrafts, hasSaveConflict, editorAssetMap } from './editorDrafts'
+import { useComparisonEditor } from './useComparisonEditor'
 import { startupStylesReady } from './startup'
 import { activeAppDialog, confirmAppAction, promptAppText } from './appDialog'
 import { submitDialogOnEnter, submitOnEnter } from './submitOnEnter'
@@ -99,6 +101,7 @@ const MarkdownEditor = defineAsyncComponent({
   loader: () => import('./components/MarkdownEditor.vue'),
   loadingComponent: () => h(ContentSkeleton, { class: 'editor-loading-skeleton', label: '正在加载 Markdown 编辑器', layout: 'text', rows: 8 }),
 })
+const ComparisonDocumentEditor = defineAsyncComponent(() => import('./components/ComparisonDocumentEditor.vue'))
 const FileSystemTree = defineAsyncComponent({
   loader: () => import('./components/FileSystemTree.vue'),
   loadingComponent: () => h(ContentSkeleton, { label: '正在加载目录树', layout: 'compact' }),
@@ -148,6 +151,12 @@ watch(view, (next) => {
 })
 const libraryTab = ref<'home' | 'all'>('all')
 const librarySearchQuery = ref('')
+const librarySearchTerm = computed(() => normalizedPath(librarySearchQuery.value.trim()).toLowerCase())
+const libraryFolderOpen = ref(new Map<string, boolean>())
+const librarySearchFolderOpen = ref(new Map<string, boolean>())
+const expandedLibraryLists = ref(new Set<string>())
+const libraryFolderPreviewCount = 8
+watch(librarySearchTerm, () => librarySearchFolderOpen.value.clear())
 const navCollapsed = ref(localStorage.getItem('moyue:nav-collapsed') === 'true')
 const outlinePanelMinWidth = 170
 const outlinePanelMaxWidth = 380
@@ -421,6 +430,9 @@ const filesystemFilesDirectory = ref<string | null>(null)
 const tabListOpen = ref(false)
 const dualDocumentMode = ref(false)
 const showSecondDocument = computed(() => dualDocumentMode.value && store.openDocuments.length > 1)
+const activeDocumentOnRight = ref(false)
+const comparisonDocumentId = ref<string>()
+watch(showSecondDocument, show => { if (!show) activeDocumentOnRight.value = false })
 watch(() => store.openDocuments.length, count => { if (count < 2) dualDocumentMode.value = false })
 const tabListTrigger = ref<HTMLElement | null>(null)
 const readerTabScroll = ref<HTMLElement | null>(null)
@@ -512,14 +524,26 @@ const visibleSaveIssue = computed(() => matchesDocumentIssue(saveIssue.value) ? 
 const visibleExportIssue = computed(() => matchesDocumentIssue(exportIssue.value) ? exportIssue.value : undefined)
 const editorBackupError = ref('')
 const editorConflict = ref(false)
+const comparisonEditor = useComparisonEditor(readEditableSource, writeEditorSource)
+const { session: comparisonDraft, opening: comparisonOpening, dirty: comparisonDirty } = comparisonEditor
+const comparisonSurface = ref<InstanceType<typeof ComparisonDocumentEditorComponent>>()
+const comparisonAutofocus = ref(true)
+watch(showSecondDocument, visible => { if (!visible && comparisonDraft.value) void closeComparisonEditor() })
+const comparisonStatus = computed(() => {
+  const draft = comparisonDraft.value
+  if (!draft) return ''
+  if (draft.saving) return '保存中…'
+  return draft.saveError || draft.backupError || (draft.conflict ? '文件在外部有变更，草稿已保留' : comparisonDirty.value ? '未保存' : '已保存')
+})
 let editorAutoSaveTimer: number | null = null
 let editorDraftTimer: number | null = null
 let editorDraftPending = false
 type EditorImageTarget = NonNullable<ReturnType<InstanceType<typeof MarkdownEditorComponent>['imageAt']>>
-const editorContextMenu = ref<{ x: number; y: number; image?: EditorImageTarget; local?: string; managed?: boolean; hasSelection: boolean } | null>(null)
+const editorContextMenu = ref<{ x: number; y: number; image?: EditorImageTarget; local?: string; managed?: boolean; hasSelection: boolean; comparisonId?: string } | null>(null)
 const editorContextMenuElement = ref<HTMLElement | null>(null)
 const imageManagerOpen = ref(false)
 const tableBuilderOpen = ref(false)
+let comparisonTableInput: EditorInput | undefined
 const tableBuilderRowsField = ref<HTMLLabelElement | null>(null)
 const tableBuilder = ref({ rows: 3, columns: 3, alignment: 'left' as 'left' | 'center' | 'right' })
 const tableEditor = ref<{ region: ReaderRegion; rows: string[][]; alignments: TableAlignment[]; selectedColumns: number[]; row: number; column: number; documentId: string; baseSource: string; initialState: string; draft: boolean } | null>(null)
@@ -662,6 +686,7 @@ const searchPattern = computed(() => {
 })
 const searchPatternError = computed(() => Boolean(searchNeedle.value.trim()) && !searchPattern.value)
 const activeViewerRegion = computed(() => viewer.value?.region ?? null)
+const viewerDocument = computed(() => store.documents.find(document => document.id === activeViewerRegion.value?.documentId))
 const activeViewerTree = computed(() => viewer.value?.type === 'tree' ? viewer.value.region.asciiTree : null)
 const viewerCanZoom = computed(() => (viewer.value?.type === 'mermaid' || viewer.value?.type === 'image') && viewerTab.value === 'preview')
 const viewerCanPan = computed(() => viewerCanZoom.value)
@@ -707,10 +732,36 @@ const groupedOpenDocuments = computed(() => {
   return [...groups].map(([directory, documents]) => ({ directory, documents }))
 })
 const filteredLibraryDocuments = computed(() => {
-  const needle = librarySearchQuery.value.trim().toLowerCase()
+  const needle = librarySearchTerm.value
   if (!needle) return store.recentDocuments
-  return store.recentDocuments.filter((document) => document.title.toLowerCase().includes(needle))
+  return store.recentDocuments.filter((document) =>
+    document.title.toLowerCase().includes(needle) || normalizedPath(document.path).toLowerCase().includes(needle))
 })
+const libraryDocumentGroups = computed(() => {
+  const groups = new Map<string, { key: string; path: string; documents: ReaderDocument[] }>()
+  for (const document of filteredLibraryDocuments.value) {
+    const path = parentFilesystemPath(document.path) ?? ''
+    const key = /^[a-z]:\/|^\/\//i.test(path) ? path.toLowerCase() : path
+    let group = groups.get(key)
+    if (!group) {
+      group = { key, path, documents: [] }
+      groups.set(key, group)
+    }
+    group.documents.push(document)
+  }
+  const openFolders = librarySearchTerm.value ? librarySearchFolderOpen.value : libraryFolderOpen.value
+  return [...groups.values()].map((group, index) => ({
+    ...group,
+    open: openFolders.get(group.key) ?? (Boolean(librarySearchTerm.value) || index === 0),
+  }))
+})
+function toggleLibraryFolder(key: string, open: boolean) {
+  const openFolders = librarySearchTerm.value ? librarySearchFolderOpen.value : libraryFolderOpen.value
+  openFolders.set(key, !open)
+}
+function toggleLibraryFolderList(key: string) {
+  if (!expandedLibraryLists.value.delete(key)) expandedLibraryLists.value.add(key)
+}
 const continueReadingDocument = computed(() => store.recentDocuments.find((document) => document.id === store.currentDocumentId))
 const favoriteDocuments = computed(() => store.documents.filter((document) => favoriteDocumentIds.value.includes(document.id)))
 const knowledgeDocuments = computed(() => store.documents.filter((document) => knowledgeDocumentIds.value.includes(document.id)))
@@ -1390,7 +1441,7 @@ async function openEditor() {
   const document = store.currentDocument
   let originalSource = document.source
   if (isRealDocumentPath(document.path)) {
-    try { originalSource = await readMarkdownPath(document.path) }
+    try { originalSource = await readEditableSource(document) }
     catch (error) { notify(`无法读取原文件，未开始编辑：${String(error)}`); return }
     if (store.currentDocumentId !== document.id) return
     if (originalSource !== document.source) await store.replaceDocumentSource(document.id, originalSource)
@@ -1427,6 +1478,56 @@ async function openEditor() {
   if (recovered) notify(editorConflict.value ? '已恢复草稿；磁盘原文有变更，请另存副本后合并' : '已恢复上次未保存的草稿')
   void persistEditorDraft()
   void nextTick(mountRichEditor)
+}
+
+function readEditableSource(document: ReaderDocument) {
+  return isRealDocumentPath(document.path) ? readMarkdownPath(document.path) : Promise.resolve(document.source)
+}
+
+async function openComparisonEditor(id: string, autofocus = true) {
+  const visible = () => showSecondDocument.value && comparisonDocumentId.value === id && store.currentDocumentId !== id
+  if (!visible() || busyAction.value) return
+  const document = store.openDocuments.find(item => item.id === id)
+  if (!document || comparisonOpening.value || comparisonDraft.value) return
+  comparisonAutofocus.value = autofocus
+  try { await comparisonEditor.open(document, visible) }
+  catch (error) { notify(`无法打开对照文档编辑器：${String(error)}`) }
+}
+
+async function closeComparisonEditor() {
+  if (await comparisonEditor.close()) {
+    if (editorContextMenu.value?.comparisonId) closeEditorContextMenu()
+    return true
+  }
+  notify('对照文档草稿尚需保存，请处理保存提示后再切换')
+  return false
+}
+
+async function exitDualDocumentMode() {
+  if (await closeComparisonEditor()) dualDocumentMode.value = false
+}
+
+async function openDualEditor() {
+  if (store.openDocuments.length < 2) return
+  dualDocumentMode.value = true
+  if (editorMode.value === 'preview') setEditorMode('rich')
+  await nextTick()
+  const id = comparisonDocumentId.value
+  if (id) await Promise.all([openEditor(), openComparisonEditor(id, false)])
+}
+
+function saveComparisonEditor() {
+  const draft = comparisonDraft.value
+  if (draft && filePathKey(draft.document.path) !== filesystemMovingSource.value) void comparisonEditor.save()
+}
+
+async function saveComparisonCopy() {
+  const draft = comparisonDraft.value
+  if (!draft) return
+  try {
+    const path = await saveMarkdownFile(preserveLineEndings(draft.source, draft.baseline), `${draft.document.title || '文档'}-草稿副本`)
+    if (path) notify(`草稿副本已保存：${path}`)
+  } catch (error) { notify(String(error)) }
 }
 
 async function closeEditor() {
@@ -1658,9 +1759,10 @@ function scheduleEditorDraft() {
 }
 
 function protectUnsavedEditor(event: BeforeUnloadEvent) {
-  if (!editorDirty.value) return
+  if (!editorDirty.value && !comparisonDirty.value) return
   void persistEditorDraft()
-  if (editorDraftTimer !== null || editorDraftPending || editorBackupError.value) { event.preventDefault(); event.returnValue = '' }
+  if (comparisonDirty.value) void comparisonEditor.backup()
+  if (editorDraftTimer !== null || editorDraftPending || editorBackupError.value || comparisonDirty.value) { event.preventDefault(); event.returnValue = '' }
 }
 
 async function saveEditorCopy() {
@@ -1855,8 +1957,7 @@ async function persistEditorChanges(document: ReaderDocument) {
   const original = editorOriginalSource.value
   const documentId = document.id
   try {
-    if (isRealDocumentPath(document.path)) await writeMarkdownFile(document.path, sourceToSave, original)
-    await store.replaceDocumentSource(documentId, sourceToSave)
+    await writeEditorSource(document, sourceToSave, original)
     if (editorDocumentId.value === documentId) {
       editorOriginalSource.value = sourceToSave
       editorConflict.value = false
@@ -1878,16 +1979,45 @@ async function persistEditorChanges(document: ReaderDocument) {
   }
 }
 
+async function writeEditorSource(document: ReaderDocument, source: string, baseline: string) {
+  if (isRealDocumentPath(document.path)) await writeMarkdownFile(document.path, source, baseline)
+  await store.replaceDocumentSource(document.id, source)
+}
+
 function updateEditorCursor({ offset, line, column }: { offset: number; line: number; column: number }) {
   editorCursorOffset.value = offset
   editorCursor.value = { line, column }
 }
 
-function updateEditor(transform: (value: string, start: number, end: number) => { value: string; start: number; end: number }) {
-  const element = editorTextarea.value
-  if (!element) return
-  const result = transform(editorSource.value, element.selectionStart, element.selectionEnd)
-  applyEditorChange(result.value, result.start, result.end)
+type EditorInput = InstanceType<typeof MarkdownEditorComponent>
+
+function editorInputTarget(comparisonInput?: EditorInput) {
+  const draft = comparisonInput ? comparisonDraft.value : undefined
+  const input = comparisonInput ?? editorTextarea.value
+  if (!input || (comparisonInput && !draft)) return
+  const source = draft?.source ?? editorSource.value
+  const id = draft?.document.id ?? editorDocumentId.value
+  return {
+    input,
+    source,
+    unchanged: () => draft
+      ? comparisonDraft.value === draft && comparisonSurface.value?.input === input && draft.document.id === id && draft.source === source
+      : editorOpen.value && editorMode.value !== 'preview' && editorDocumentId.value === id && editorSource.value === source,
+    apply(value: string, start: number, end = start) {
+      if (!draft) { applyEditorChange(value, start, end); return }
+      input.replaceSource(value, start, end)
+      draft.source = value
+      input.focus()
+    },
+  }
+}
+
+type EditorInputTarget = ReturnType<typeof editorInputTarget>
+
+function updateEditor(transform: (value: string, start: number, end: number) => { value: string; start: number; end: number }, target = editorInputTarget()) {
+  if (!target) return
+  const result = transform(target.source, target.input.selectionStart, target.input.selectionEnd)
+  target.apply(result.value, result.start, result.end)
 }
 
 function applyEditorChange(value: string, start: number, end = start) {
@@ -1931,17 +2061,12 @@ function normalizeEditorLists() {
   notify(`已整理 ${result.converted} 行列表编号`)
 }
 
-function indentEditorSelection(outdent: boolean) {
-  const element = editorTextarea.value
-  if (!element) return
-  const result = indentSelection(editorSource.value, element.selectionStart, element.selectionEnd, outdent)
-  applyEditorChange(result.value, result.start, result.end)
+function indentEditorSelection(outdent: boolean, target?: EditorInputTarget) {
+  updateEditor((value, start, end) => indentSelection(value, start, end, outdent), target)
 }
 
-function continueEditorList() {
-  const element = editorTextarea.value
-  if (!element || element.selectionStart !== element.selectionEnd) return false
-  const value = editorSource.value
+function continueEditorList({ input: element, source: value, apply }: NonNullable<EditorInputTarget>) {
+  if (element.selectionStart !== element.selectionEnd) return false
   const cursor = element.selectionStart
   const lineStart = value.lastIndexOf('\n', Math.max(0, cursor - 1)) + 1
   const lineEnd = value.indexOf('\n', cursor)
@@ -1952,7 +2077,7 @@ function continueEditorList() {
   const prefix = match[0]
   const content = line.slice(prefix.length).trim()
   if (!content) {
-    applyEditorChange(`${value.slice(0, lineStart)}${value.slice(end)}`, lineStart)
+    apply(`${value.slice(0, lineStart)}${value.slice(end)}`, lineStart)
     return true
   }
   const mixed = line.match(/^(\s*)[-+*]\s+(\d+)[.)]\s+(.+)$/)
@@ -1963,24 +2088,22 @@ function continueEditorList() {
     const normalizedCursor = cursor + (cursor > lineStart + oldPrefixLength ? newPrefixLength - oldPrefixLength : 0)
     const normalizedValue = `${value.slice(0, lineStart)}${normalizedLine}${value.slice(end)}`
     const insertion = `\n${mixed[1]}${Number(mixed[2]) + 1}. `
-    applyEditorChange(`${normalizedValue.slice(0, normalizedCursor)}${insertion}${normalizedValue.slice(normalizedCursor)}`, normalizedCursor + insertion.length)
+    apply(`${normalizedValue.slice(0, normalizedCursor)}${insertion}${normalizedValue.slice(normalizedCursor)}`, normalizedCursor + insertion.length)
     return true
   }
   const ordered = match[2].match(/^(\d+)([.)])$/)
   const nextPrefix = ordered ? `${Number(ordered[1]) + 1}${ordered[2]}${match[3]}${match[4] ?? ''}` : prefix
   const insertion = `\n${nextPrefix}`
-  applyEditorChange(`${value.slice(0, cursor)}${insertion}${value.slice(cursor)}`, cursor + insertion.length)
+  apply(`${value.slice(0, cursor)}${insertion}${value.slice(cursor)}`, cursor + insertion.length)
   return true
 }
 
-function continueEditorCodeIndent() {
-  const element = editorTextarea.value
-  if (!element || element.selectionStart !== element.selectionEnd) return false
-  const value = editorSource.value
+function continueEditorCodeIndent({ input: element, source: value, apply }: NonNullable<EditorInputTarget>) {
+  if (element.selectionStart !== element.selectionEnd) return false
   const cursor = element.selectionStart
   const insertion = codeIndentInsertion(value, cursor)
   if (insertion === null) return false
-  applyEditorChange(`${value.slice(0, cursor)}${insertion.text}${value.slice(cursor)}`, cursor + insertion.caret)
+  apply(`${value.slice(0, cursor)}${insertion.text}${value.slice(cursor)}`, cursor + insertion.caret)
   return true
 }
 
@@ -1990,9 +2113,7 @@ function editorLineRange() {
   return selectedLineRange(editorSource.value, element.selectionStart, element.selectionEnd)
 }
 
-function editorParagraphRange() {
-  const value = editorSource.value
-  const position = editorTextarea.value?.selectionStart ?? 0
+function editorParagraphRange(value = editorSource.value, position = editorTextarea.value?.selectionStart ?? 0) {
   const lines = value.split('\n')
   let line = value.slice(0, position).split('\n').length - 1
   if (line >= lines.length) line = lines.length - 1
@@ -2083,13 +2204,13 @@ function runEditorClipboard(action: 'copy' | 'cut') {
   void copyEditorSelection(action === 'cut')
 }
 
-async function copyEditorAs(kind: 'plain' | 'markdown' | 'html') {
-  const element = editorTextarea.value
-  if (!element) return
+async function copyEditorAs(kind: 'plain' | 'markdown' | 'html', target = editorInputTarget()) {
+  if (!target) return
+  const { input: element, source } = target
   const start = element.selectionStart
   const end = element.selectionEnd
-  const range = start === end ? editorParagraphRange() : { start, end }
-  const markdown = editorSource.value.slice(range.start, range.end)
+  const range = start === end ? editorParagraphRange(source, start) : { start, end }
+  const markdown = source.slice(range.start, range.end)
   const plain = markdown
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
@@ -2202,125 +2323,144 @@ function setEditorTaskState(checked: boolean) {
   else notify('当前选区没有任务列表项')
 }
 
-function selectEditorLine() {
-  const range = editorLineRange()
-  const element = editorTextarea.value
-  if (!range || !element) return
+function selectEditorLine(target = editorInputTarget()) {
+  if (!target) return
+  const { input: element, source } = target
+  const range = selectedLineRange(source, element.selectionStart, element.selectionEnd)
   element.focus()
   element.setSelectionRange(range.start, range.end)
 }
 
-function deleteEditorLine() {
-  const range = editorLineRange()
-  if (!range) return
-  const result = removeSelectedLines(editorSource.value, range.start, range.end)
-  applyEditorChange(result.value, result.start, result.end)
+function deleteEditorLine(target?: EditorInputTarget) {
+  updateEditor(removeSelectedLines, target)
 }
 
-async function cutEditorLine() {
-  const range = editorLineRange()
-  if (!range) return
-  const source = editorSource.value
-  const documentId = store.currentDocumentId
+async function cutEditorLine(target = editorInputTarget()) {
+  if (!target) return
+  const { input, source } = target
+  const range = selectedLineRange(source, input.selectionStart, input.selectionEnd)
   const line = source.slice(range.start, range.end < source.length ? range.end + 1 : range.end)
   try {
     await writeTextToClipboard(line)
-    if (!editorOpen.value || editorMode.value === 'preview' || store.currentDocumentId !== documentId || editorSource.value !== source) {
+    if (!target.unchanged()) {
       notify('已复制原行；文档发生变化，未删除内容')
       return
     }
     const result = removeSelectedLines(source, range.start, range.end)
-    applyEditorChange(result.value, result.start, result.end)
+    target.apply(result.value, result.start, result.end)
   } catch { notify('剪切失败：无法写入剪贴板，原文已保留') }
 }
 
-function onEditorLineClipboard(event: ClipboardEvent, cut: boolean) {
-  const element = editorTextarea.value
-  if (!element || element.selectionStart !== element.selectionEnd || !event.clipboardData) return
-  const range = editorLineRange()
-  if (!range) return
+function onEditorLineClipboard(event: ClipboardEvent, cut: boolean, comparisonInput?: EditorInput) {
+  const target = editorInputTarget(comparisonInput)
+  if (!target || target.input.selectionStart !== target.input.selectionEnd || !event.clipboardData) return
+  const { input, source } = target
+  const range = selectedLineRange(source, input.selectionStart, input.selectionEnd)
   try {
-    event.clipboardData.setData('text/plain', editorSource.value.slice(range.start, range.end < editorSource.value.length ? range.end + 1 : range.end))
+    event.clipboardData.setData('text/plain', source.slice(range.start, range.end < source.length ? range.end + 1 : range.end))
     event.preventDefault()
-    if (cut) deleteEditorLine()
+    if (cut) updateEditor(removeSelectedLines, target)
   } catch { event.preventDefault(); notify('剪贴板操作失败，原文已保留') }
 }
 
-function onEditorKeydown(event: KeyboardEvent) {
+function onEditorKeydown(event: KeyboardEvent, comparisonInput?: EditorInput, comparisonMode?: 'write' | 'rich' | 'split', toggleComparisonMode?: () => void) {
   if (event.isComposing || event.keyCode === 229) return
-  if ((event.ctrlKey || event.metaKey) && event.key === '0' && !event.shiftKey) { event.preventDefault(); setEditorParagraph(); return }
-  if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key === '=' && !event.altKey) { event.preventDefault(); changeEditorHeadingLevel(-1); return }
-  if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key === '-' && !event.altKey) { event.preventDefault(); changeEditorHeadingLevel(1); return }
-  if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'm') { event.preventDefault(); insertEditorMathBlock(); return }
-  if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'k') { event.preventDefault(); insertEditorCodeBlock(); return }
-  if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'q') { event.preventDefault(); prefixEditorLines('> '); return }
-  if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'x') { event.preventDefault(); prefixEditorLines('- [ ] '); return }
-  if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.code === 'BracketLeft') { event.preventDefault(); prefixEditorLines('1. '); return }
-  if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.code === 'BracketRight') { event.preventDefault(); prefixEditorLines('- '); return }
-  if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'c') { event.preventDefault(); void copyEditorAs('markdown'); return }
-  if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'v') { event.preventDefault(); void pasteIntoEditor(true); return }
-  if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && /^[1-6]$/.test(event.key)) {
+  const target = editorInputTarget(comparisonInput)
+  if (!target) return
+  const { input, source, apply } = target
+  const mod = event.ctrlKey || event.metaKey
+  const key = event.key.toLowerCase()
+  if (comparisonInput && key === 'f8') { event.preventDefault(); editorFocusMode.value = !editorFocusMode.value; return }
+  if (comparisonInput && key === 'f9') { event.preventDefault(); toggleTypewriterMode(); return }
+  if (mod && event.key === '0' && !event.shiftKey) { event.preventDefault(); setEditorParagraph(target); return }
+  if (mod && !event.shiftKey && event.key === '=' && !event.altKey) { event.preventDefault(); changeEditorHeadingLevel(-1, target); return }
+  if (mod && !event.shiftKey && event.key === '-' && !event.altKey) { event.preventDefault(); changeEditorHeadingLevel(1, target); return }
+  if (mod && event.shiftKey && key === 'm') { event.preventDefault(); insertEditorMathBlock(target); return }
+  if (mod && event.shiftKey && key === 'k') { event.preventDefault(); insertEditorCodeBlock(target); return }
+  if (mod && event.shiftKey && key === 'q') { event.preventDefault(); prefixEditorLines('> ', target); return }
+  if (mod && event.shiftKey && key === 'x') { event.preventDefault(); prefixEditorLines('- [ ] ', target); return }
+  if (mod && event.shiftKey && event.code === 'BracketLeft') { event.preventDefault(); prefixEditorLines('1. ', target); return }
+  if (mod && event.shiftKey && event.code === 'BracketRight') { event.preventDefault(); prefixEditorLines('- ', target); return }
+  if (mod && event.shiftKey && key === 'c') { event.preventDefault(); void copyEditorAs('markdown', target); return }
+  if (mod && event.shiftKey && key === 'v') { event.preventDefault(); void pasteIntoEditor(true, comparisonInput); return }
+  if (mod && !event.shiftKey && !event.altKey && /^[1-6]$/.test(event.key)) {
     event.preventDefault()
     const level = Number(event.key)
-    updateEditor((value, start, end) => toggleHeadingLines(value, start, end, level))
+    updateEditor((value, start, end) => toggleHeadingLines(value, start, end, level), target)
     return
   }
-  if ((event.ctrlKey || event.metaKey) && event.key === '/' && !event.shiftKey && !event.altKey) {
+  if (mod && event.key === '/' && !event.shiftKey && !event.altKey) {
     event.preventDefault()
-    setEditorMode(editorMode.value === 'rich' ? 'write' : 'rich')
+    if (toggleComparisonMode) toggleComparisonMode()
+    else setEditorMode(editorMode.value === 'rich' ? 'write' : 'rich')
     return
   }
-  if ((event.ctrlKey || event.metaKey) && ['z', 'y'].includes(event.key.toLowerCase()) && !event.altKey) {
+  if (mod && (key === 'z' || key === 'y') && !event.altKey) {
     event.preventDefault()
-    restoreEditorHistory(event.key.toLowerCase() === 'y' || event.shiftKey ? 1 : -1)
+    if (key === 'y' || event.shiftKey) input.redo()
+    else input.undo()
+    return
+  }
+  // Both editors receive these shortcuts here before CodeMirror's default keymap.
+  const inEditorText = event.target instanceof HTMLElement && event.target.closest('.cm-content') && !event.target.closest('textarea, input, button')
+  if (inEditorText && mod && (key === 'b' || key === 'i' || key === 'k')) {
+    event.preventDefault()
+    if (key === 'b') wrapEditorSelection('**', '**', '粗体', target)
+    if (key === 'i') wrapEditorSelection('*', '*', '斜体', target)
+    if (key === 'k') insertEditorLink(target)
+    return
+  }
+  if (inEditorText && event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+    event.preventDefault()
+    moveEditorLine(event.key === 'ArrowUp' ? -1 : 1, target)
     return
   }
   if (event.key === 'Tab') {
     event.preventDefault()
-    indentEditorSelection(event.shiftKey)
+    indentEditorSelection(event.shiftKey, target)
     return
   }
-  if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.metaKey && (continueEditorCodeIndent() || continueEditorList())) {
+  if (event.key === 'Enter' && !event.shiftKey && !mod && (continueEditorCodeIndent(target) || continueEditorList(target))) {
     event.preventDefault()
     return
   }
-  if (event.key === 'Enter' && editorMode.value === 'rich' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && editorTextarea.value?.isTopLevelParagraph()) {
-    const start = editorTextarea.value.selectionStart, end = editorTextarea.value.selectionEnd
+  if (event.key === 'Enter' && (comparisonMode ?? editorMode.value) === 'rich' && !event.shiftKey && !mod && !event.altKey && input.isTopLevelParagraph()) {
+    const { selectionStart: start, selectionEnd: end } = input
     event.preventDefault()
-    applyEditorChange(`${editorSource.value.slice(0, start)}\n\n${editorSource.value.slice(end)}`, start + 2)
+    apply(`${source.slice(0, start)}\n\n${source.slice(end)}`, start + 2)
     return
   }
-  if (event.ctrlKey || event.metaKey || event.altKey) return
-  const element = editorTextarea.value
-  if (!element) return
+  if (mod || event.altKey) return
+  const { selectionStart: start, selectionEnd: end } = input
   const pairs: Record<string, string> = { '(': ')', '[': ']', '{': '}', '`': '`' }
-  if (event.key === '`' && element.selectionStart === element.selectionEnd && isFenceBacktickInput(editorSource.value, element.selectionStart)) return
+  if (event.key === '`' && start === end && isFenceBacktickInput(source, start)) return
   const closing = new Set(Object.values(pairs))
-  if (closing.has(event.key) && element.selectionStart === element.selectionEnd && editorSource.value[element.selectionStart] === event.key) {
+  if (closing.has(event.key) && start === end && source[start] === event.key) {
     event.preventDefault()
-    applyEditorChange(editorSource.value, element.selectionStart + 1)
+    apply(source, start + 1)
     return
   }
   if (pairs[event.key]) {
     event.preventDefault()
-    const start = element.selectionStart
-    const end = element.selectionEnd
-    const selected = editorSource.value.slice(start, end)
+    const selected = source.slice(start, end)
     const insertion = `${event.key}${selected}${pairs[event.key]}`
-    applyEditorChange(`${editorSource.value.slice(0, start)}${insertion}${editorSource.value.slice(end)}`, start + 1, start + 1 + selected.length)
+    apply(`${source.slice(0, start)}${insertion}${source.slice(end)}`, start + 1, start + 1 + selected.length)
     return
   }
 }
 
-function insertEditorTextAt(text: string, start: number, end: number, block = false) {
-  const element = editorTextarea.value
+function insertEditorTextAt(text: string, start: number, end: number, block = false, comparisonInput?: InstanceType<typeof MarkdownEditorComponent>) {
+  const draft = comparisonInput ? comparisonDraft.value : undefined
+  const element = comparisonInput ?? editorTextarea.value
   if (!element) return
-  const before = editorSource.value.slice(0, start)
-  const after = editorSource.value.slice(end)
+  const source = draft?.source ?? editorSource.value
+  const before = source.slice(0, start)
+  const after = source.slice(end)
   const value = block
     ? `${before && !before.endsWith('\n') ? '\n' : ''}${text}${after && !after.startsWith('\n') ? '\n' : ''}`
     : text
-  editorSource.value = `${before}${value}${after}`
+  if (draft) draft.source = `${before}${value}${after}`
+  else editorSource.value = `${before}${value}${after}`
   const cursor = start + value.length
   void nextTick(() => {
     element.focus()
@@ -2328,9 +2468,17 @@ function insertEditorTextAt(text: string, start: number, end: number, block = fa
   })
 }
 
-async function onEditorPaste(event: ClipboardEvent) {
-  const element = editorTextarea.value
-  if (!element) return
+async function onEditorPaste(event: ClipboardEvent, comparisonInput?: InstanceType<typeof MarkdownEditorComponent>) {
+  const draft = comparisonInput ? comparisonDraft.value : undefined
+  const element = comparisonInput ?? editorTextarea.value
+  if (!element || (comparisonInput && !draft)) return
+  const sourceAtPaste = draft?.source ?? editorSource.value
+  const documentId = draft?.document.id ?? editorDocumentId.value
+  const documentPath = draft?.document.path ?? editorDocumentPath.value
+  const stillEditing = () => draft
+    ? comparisonDraft.value === draft && draft.document.path === documentPath && draft.source === sourceAtPaste
+    : editorOpen.value && editorDocumentId.value === documentId && editorSource.value === sourceAtPaste
+  const insert = (text: string, start: number, end: number, block = false) => insertEditorTextAt(text, start, end, block, comparisonInput)
   const clipboard = event.clipboardData
   const clipboardImage = Array.from(clipboard?.items ?? [])
     .find((item) => item.kind === 'file' && /^image\//i.test(item.type))?.getAsFile()
@@ -2340,26 +2488,24 @@ async function onEditorPaste(event: ClipboardEvent) {
   if ((html || plainText) && (!clipboardImage || (plainText.trim() && isWordClipboardHtml(html)))) {
     if (!html && isTauriRuntime()) {
       event.preventDefault(); event.stopPropagation()
-      const sourceAtPaste = editorSource.value
-      const documentId = editorDocumentId.value
       const start = element.selectionStart
       const end = element.selectionEnd
       const native = await readNativeClipboardRichText(plainText)
       html = native?.html ?? ''
-      if (!editorOpen.value || editorDocumentId.value !== documentId || editorSource.value !== sourceAtPaste) {
+      if (!stillEditing()) {
         notify('文档已变化，未插入内容，请重新粘贴')
         return
       }
       const formatted = promoteClipboardImageLinks(formatClipboardToMarkdown(html, plainText))
       const normalized = isWordClipboardHtml(html) ? { source: formatted } : normalizeMixedOrderedListSource(formatted)
-      insertEditorTextAt(normalized.source, start, end)
+      insert(normalized.source, start, end)
       return
     }
     if (html) {
       const formatted = promoteClipboardImageLinks(formatClipboardToMarkdown(html, plainText))
       if (formatted) {
         event.preventDefault(); event.stopPropagation()
-        insertEditorTextAt(formatted, element.selectionStart, element.selectionEnd)
+        insert(formatted, element.selectionStart, element.selectionEnd)
         return
       }
     } else {
@@ -2368,12 +2514,12 @@ async function onEditorPaste(event: ClipboardEvent) {
       if (normalized.converted) {
         event.preventDefault()
         event.stopPropagation()
-        insertEditorTextAt(normalized.source, element.selectionStart, element.selectionEnd)
+        insert(normalized.source, element.selectionStart, element.selectionEnd)
         notify(`已修正 ${normalized.converted} 行列表编号`)
       } else if (formatted !== plainText) {
         event.preventDefault()
         event.stopPropagation()
-        insertEditorTextAt(formatted, element.selectionStart, element.selectionEnd)
+        insert(formatted, element.selectionStart, element.selectionEnd)
       }
       return
     }
@@ -2385,9 +2531,6 @@ async function onEditorPaste(event: ClipboardEvent) {
   event.stopPropagation()
   const start = element.selectionStart
   const end = element.selectionEnd
-  const sourceAtPaste = editorSource.value
-  const documentId = editorDocumentId.value
-  const documentPath = editorDocumentPath.value
   busyAction.value = 'paste-image'
   try {
     const image = clipboardImage ?? await readNativeClipboardImage()
@@ -2395,13 +2538,13 @@ async function onEditorPaste(event: ClipboardEvent) {
       notify('剪贴板里没有可读取的图片')
       return
     }
-    if (!editorOpen.value || editorDocumentId.value !== documentId || editorSource.value !== sourceAtPaste) { notify('文档已变化，未插入图片，请重新粘贴'); return }
+    if (!stillEditing()) { notify('文档已变化，未插入图片，请重新粘贴'); return }
     const imagePath = isRealDocumentPath(documentPath)
       ? await saveClipboardImage(documentPath, image, advancedSettings.value.relativeImagePathPrefix)
       : null
     const imageMarkdown = formatClipboardImage(imagePath ?? await blobToDataUrl(image))
-    if (!editorOpen.value || editorDocumentId.value !== documentId || editorSource.value !== sourceAtPaste) { notify(imagePath ? `图片已保存至 ${imagePath}；文档已变化，未插入错误位置` : '文档已变化，未插入图片，请重新粘贴'); return }
-    insertEditorTextAt(imageMarkdown, start, end, true)
+    if (!stillEditing()) { notify(imagePath ? `图片已保存至 ${imagePath}；文档已变化，未插入错误位置` : '文档已变化，未插入图片，请重新粘贴'); return }
+    insert(imageMarkdown, start, end, true)
     notify(imagePath ? '图片已保存并插入 Markdown 编辑器' : '图片已插入 Markdown 编辑器')
   } catch (error) {
     notify(error instanceof Error ? error.message : '插入剪贴板图片失败')
@@ -2410,9 +2553,9 @@ async function onEditorPaste(event: ClipboardEvent) {
   }
 }
 
-function wrapEditorSelection(before: string, after: string, placeholder: string) {
-  if (editorTextarea.value?.wrapInlineCell(before, after, placeholder)) return
-  updateEditor((value, start, end) => toggleInlineMarkup(value, start, end, before, after, placeholder))
+function wrapEditorSelection(before: string, after: string, placeholder: string, target = editorInputTarget()) {
+  if (target?.input.wrapInlineCell(before, after, placeholder)) return
+  updateEditor((value, start, end) => toggleInlineMarkup(value, start, end, before, after, placeholder), target)
 }
 
 function insertEditorToc() {
@@ -2420,8 +2563,8 @@ function insertEditorToc() {
   if (element) insertEditorTextAt('[toc]', element.selectionStart, element.selectionEnd, true)
 }
 
-function insertEditorMathBlock() {
-  wrapEditorSelection('$$\n', '\n$$', '公式')
+function insertEditorMathBlock(target?: EditorInputTarget) {
+  wrapEditorSelection('$$\n', '\n$$', '公式', target)
 }
 
 async function copyEditorMathMl() {
@@ -2434,15 +2577,15 @@ async function copyEditorMathMl() {
   catch { notify('复制 MathML 失败，请检查剪贴板权限') }
 }
 
-function setEditorParagraph() {
+function setEditorParagraph(target?: EditorInputTarget) {
   updateEditor((value, start, end) => {
     const range = selectedLineRange(value, start, end)
     const replacement = value.slice(range.start, range.end).split('\n').map(line => line.replace(/^ {0,3}#{1,6}(?:[ \t]+|$)/, '')).join('\n')
     return { value: value.slice(0, range.start) + replacement + value.slice(range.end), start: range.start, end: range.start + replacement.length }
-  })
+  }, target)
 }
 
-function changeEditorHeadingLevel(delta: -1 | 1) {
+function changeEditorHeadingLevel(delta: -1 | 1, target?: EditorInputTarget) {
   updateEditor((value, start, end) => {
     const range = selectedLineRange(value, start, end)
     let changed = false
@@ -2452,7 +2595,7 @@ function changeEditorHeadingLevel(delta: -1 | 1) {
     })).join('\n')
     if (!changed) return { value, start, end }
     return { value: value.slice(0, range.start) + replacement + value.slice(range.end), start: range.start, end: range.start + replacement.length }
-  })
+  }, target)
 }
 
 function insertEditorParagraph(direction: -1 | 1) {
@@ -2558,26 +2701,31 @@ async function toggleEditorDevtools() {
   catch { notify('开发者工具不可用') }
 }
 
-function insertEditorLink() {
+function insertEditorLink(target?: EditorInputTarget) {
   updateEditor((value, start, end) => {
     const selected = value.slice(start, end) || '链接文字'
     const next = `${value.slice(0, start)}[${selected}](https://)${value.slice(end)}`
     const urlStart = start + selected.length + 3
     return { value: next, start: urlStart, end: urlStart + 8 }
-  })
+  }, target)
 }
 
-function insertEditorMedia(kind: 'image' | 'video', markdownUrl: string, videoTitle = '') {
+function insertEditorMedia(kind: 'image' | 'video', markdownUrl: string, videoTitle = '', comparisonInput?: InstanceType<typeof MarkdownEditorComponent>) {
   const markup = kind === 'image' ? `![图片](${markdownUrl})` : `[视频](${markdownUrl}${videoTitle ? ` "${videoTitle}"` : ''})`
+  if (comparisonInput) {
+    insertEditorTextAt(markup, comparisonInput.selectionStart, comparisonInput.selectionEnd, false, comparisonInput)
+    return
+  }
   updateEditor((value, start, end) => ({ value: `${value.slice(0, start)}${markup}${value.slice(end)}`, start: start + markup.length, end: start + markup.length }))
 }
 
-async function importEditorMedia(kind: 'image' | 'video') {
-  const document = store.currentDocument
+async function importEditorMedia(kind: 'image' | 'video', comparisonInput?: EditorInput) {
+  const document = comparisonInput ? comparisonDraft.value?.document : store.currentDocument
+  const target = comparisonInput ? editorInputTarget(comparisonInput) : undefined
   if (!document) return
   if (!isRealDocumentPath(document.path)) {
     const fallback = kind === 'image' ? '图片地址' : '视频地址'
-    insertEditorMedia(kind, fallback)
+    insertEditorMedia(kind, fallback, '', comparisonInput)
     notify('浏览器预览已插入地址占位符；桌面端可直接导入文件')
     return
   }
@@ -2585,12 +2733,13 @@ async function importEditorMedia(kind: 'image' | 'video') {
   try {
     const url = await importMarkdownAsset(document.path, kind, kind === 'image' && advancedSettings.value.relativeImagePathPrefix)
     if (!url) return
-    lastMediaAction.value = { source: editorSource.value, path: url }
+    if (!comparisonInput) lastMediaAction.value = { source: editorSource.value, path: url }
     const videoOptions = kind === 'video'
       ? await promptAppText({ title: '视频封面/字幕（可选）', description: '可填写 poster、track 和 lang 参数；留空也可继续。', inputLabel: '参数', defaultValue: 'poster=封面.jpg;track=字幕.vtt;lang=zh-CN', confirmLabel: '插入' })
       : ''
     const videoTitle = (videoOptions ?? '').trim().replace(/["\r\n]/g, '')
-    insertEditorMedia(kind, url, videoTitle)
+    if (comparisonInput && !target?.unchanged()) { notify('编辑位置已变化，媒体文件已导入，请重新插入'); return }
+    insertEditorMedia(kind, url, videoTitle, comparisonInput)
     notify(kind === 'image' ? '图片已导入并插入' : '视频已导入并插入')
   } catch (error) {
     notify(error instanceof Error ? error.message : '媒体导入失败')
@@ -2696,7 +2845,8 @@ async function organizeEditorMedia() {
   }
 }
 
-function insertEditorTable() {
+function insertEditorTable(comparisonInput?: EditorInput) {
+  comparisonTableInput = comparisonInput
   tableBuilderOpen.value = true
   void nextTick(() => tableBuilderRowsField.value?.querySelector('input')?.focus())
 }
@@ -2709,14 +2859,16 @@ function confirmInsertEditorTable() {
   const divider = `| ${Array.from({ length: columns }, () => marker).join(' | ')} |`
   const body = Array.from({ length: rows - 1 }, () => `| ${Array.from({ length: columns }, () => ' ').join(' | ')} |`).join('\n')
   const table = `${header}\n${divider}\n${body}`
-  const element = editorTextarea.value
-  if (element) insertEditorTextAt(table, element.selectionStart, element.selectionEnd, true)
+  const comparisonInput = comparisonTableInput
+  const element = comparisonInput ? comparisonSurface.value?.input : editorTextarea.value
+  if (element && (!comparisonInput || element === comparisonInput)) insertEditorTextAt(table, element.selectionStart, element.selectionEnd, true, comparisonInput)
+  comparisonTableInput = undefined
   tableBuilderOpen.value = false
 }
 
 function openTableEditor(region: ReaderRegion, draft = false) {
-  const document = store.currentDocument
-  if (!document) return
+  const document = draft ? store.currentDocument : viewerDocument.value
+  if (!document || (!draft && (isEditingDocument(document) || !document.regions.some(item => item.id === region.id)))) return
   const baseSource = draft ? editorSource.value : document.source
   const table = parseEditableTable(baseSource.slice(region.sourceStart, region.sourceEnd))
   if (!table) { notify('当前表格无法进入可视化编辑'); return }
@@ -2879,7 +3031,7 @@ function toggleTableEditorColumn(column: number) {
 
 async function saveTableEditor() {
   const editor = tableEditor.value
-  const document = store.currentDocument
+  const document = editor?.draft ? store.currentDocument : store.documents.find(item => item.id === editor?.documentId)
   if (!editor || !document || tableEditorSaving.value) return
   if (tableEditorState.value === editor.initialState) {
     closeTableEditor()
@@ -2887,7 +3039,7 @@ async function saveTableEditor() {
     return
   }
   const currentSource = editor.draft ? editorSource.value : document.source
-  if (document.id !== editor.documentId || currentSource !== editor.baseSource || (editor.draft && !editorOpen.value)) {
+  if (document.id !== editor.documentId || currentSource !== editor.baseSource || editor.draft !== isEditingDocument(document)) {
     tableEditorMessage.value = '文档已变化，未覆盖内容；请关闭并重新打开表格编辑器'
     return
   }
@@ -2911,33 +3063,32 @@ async function saveTableEditor() {
   finally { tableEditorSaving.value = false }
 }
 
-function insertEditorAlert(kind = 'NOTE') {
+function insertEditorAlert(kind = 'NOTE', target?: EditorInputTarget) {
   const source = `> [!${kind}]\n> 在这里填写内容`
-  updateEditor((value, start, end) => ({ value: `${value.slice(0, start)}${source}${value.slice(end)}`, start: start + source.length, end: start + source.length }))
+  updateEditor((value, start, end) => ({ value: `${value.slice(0, start)}${source}${value.slice(end)}`, start: start + source.length, end: start + source.length }), target)
 }
 
-function toggleEditorAlert(kind = 'NOTE') {
-  const element = editorTextarea.value
-  if (!element) return
-  const value = editorSource.value
+function toggleEditorAlert(kind = 'NOTE', target = editorInputTarget()) {
+  if (!target) return
+  const { input: element, source: value } = target
   const start = element.selectionStart
   const end = element.selectionEnd
   const lineStart = value.lastIndexOf('\n', Math.max(0, start - 1)) + 1
   const lineEnd = value.indexOf('\n', Math.max(start, end - (end > start ? 1 : 0)))
   const blockEnd = lineEnd < 0 ? value.length : lineEnd
   const lines = value.slice(lineStart, blockEnd).split('\n')
-  if (!lines.some((line) => line.trim())) { insertEditorAlert(kind); return }
+  if (!lines.some((line) => line.trim())) { insertEditorAlert(kind, target); return }
   const currentAlert = /^>\s*\[![A-Z]+\](?:\s+.*)?$/i.test(lines[0] ?? '')
   const next = currentAlert
     ? lines.slice(1).map((line) => line.replace(/^>\s?/, '')).join('\n')
     : [`> [!${kind}]`, ...lines.map((line) => `> ${line}`)].join('\n')
-  applyEditorChange(`${value.slice(0, lineStart)}${next}${value.slice(blockEnd)}`, lineStart, lineStart + next.length)
+  target.apply(`${value.slice(0, lineStart)}${next}${value.slice(blockEnd)}`, lineStart, lineStart + next.length)
 }
 
-function insertEditorCodeBlock() {
+function insertEditorCodeBlock(target?: EditorInputTarget) {
   const language = editorCodeLanguage.value.trim() || advancedSettings.value.defaultCodeLanguage || 'text'
   if (advancedSettings.value.rememberCodeLanguage) advancedSettings.value.defaultCodeLanguage = language
-  wrapEditorSelection(`\`\`\`${language}\n`, '\n```', '代码')
+  wrapEditorSelection(`\`\`\`${language}\n`, '\n```', '代码', target)
 }
 
 async function chooseEditorCodeLanguage() {
@@ -2971,17 +3122,17 @@ function insertEditorSymbol(value: string) {
   applyEditorChange(`${editorSource.value.slice(0, start)}${value}${editorSource.value.slice(end)}`, start + value.length)
 }
 
-function insertEditorDivider() {
+function insertEditorDivider(target?: EditorInputTarget) {
   updateEditor((value, start, end) => {
     const divider = '---'
     const next = `${value.slice(0, start)}${divider}${value.slice(end)}`
     return { value: next, start: start + divider.length, end: start + divider.length }
-  })
+  }, target)
 }
 
-function prefixEditorLines(prefix: string) {
+function prefixEditorLines(prefix: string, target?: EditorInputTarget) {
   if (prefix === '1. ') {
-    updateEditor(setOrderedListLines)
+    updateEditor(setOrderedListLines, target)
     return
   }
   updateEditor((value, start, end) => {
@@ -2996,7 +3147,7 @@ function prefixEditorLines(prefix: string) {
     const next = `${value.slice(0, lineStart)}${lines.join('\n')}${value.slice(stop)}`
     const added = prefix.length * lines.length
     return { value: next, start: start + prefix.length, end: end + added }
-  })
+  }, target)
 }
 
 function editorBlockLineRange(lines: string[], line: number) {
@@ -3030,7 +3181,7 @@ function lineOffset(lines: string[], line: number) {
   return lines.slice(0, line).join('\n').length + (line ? 1 : 0)
 }
 
-function moveEditorLine(delta: number) {
+function moveEditorLine(delta: number, target?: EditorInputTarget) {
   updateEditor((value, start, end) => {
     const lines = value.split('\n')
     const startLine = value.slice(0, start).split('\n').length - 1
@@ -3068,7 +3219,7 @@ function moveEditorLine(delta: number) {
     nextLines.splice(blockStart, nextBlock.endLine - blockStart + 1, ...followingBlock, ...between, ...currentBlock)
     const nextStart = lineOffset(nextLines, blockStart + followingBlock.length + between.length)
     return { value: nextLines.join('\n'), start: nextStart + relativeStart, end: nextStart + relativeEnd }
-  })
+  }, target)
 }
 
 async function runImageMenu(action: 'location' | 'reveal' | 'rename' | 'upload' | 'delete' | 'copy' | 'source' | 'cut' | 'save' | 'remove' | 'syntax' | number) {
@@ -3138,16 +3289,18 @@ async function runImageMenu(action: 'location' | 'reveal' | 'rename' | 'upload' 
   }
 }
 
-function openEditorContextMenu(event: MouseEvent) {
-  const image = editorTextarea.value?.imageAt(event) ?? undefined
-  if (!image && (editorMode.value === 'preview' || !(event.target instanceof Element) || !event.target.closest('.markdown-editor'))) return
+function openEditorContextMenu(event: MouseEvent, comparisonInput?: EditorInput) {
+  const target = editorInputTarget(comparisonInput)
+  if (!target) return
+  const element = target.input
+  const image = comparisonInput ? undefined : element.imageAt(event) ?? undefined
+  if (!image && ((!comparisonInput && editorMode.value === 'preview') || !(event.target instanceof Element) || !event.target.closest('.markdown-editor'))) return
   event.preventDefault()
-  if (!image) editorTextarea.value?.placeContextCaret(event)
+  if (!image) element.placeContextCaret(event)
   const path = editorDocumentPath.value
   const local = image && isRealDocumentPath(path) ? localEditorImagePath(path, image.url) : null
   const managed = Boolean(local && image && /^(?:\.\/)?\.moyue-assets\/[^/?#]+$/.test(image.url) && !image.html && image.source.endsWith(`](${image.url})`))
-  const element = editorTextarea.value
-  const position = { x: event.clientX, y: event.clientY, image, local: local ?? undefined, managed, hasSelection: Boolean(element && element.selectionStart !== element.selectionEnd) }
+  const position = { x: event.clientX, y: event.clientY, image, local: local ?? undefined, managed, hasSelection: element.selectionStart !== element.selectionEnd, comparisonId: comparisonInput ? comparisonDraft.value?.document.id : undefined }
   editorContextMenu.value = position
   void nextTick(() => {
     const menu = editorContextMenuElement.value
@@ -3160,42 +3313,49 @@ function openEditorContextMenu(event: MouseEvent) {
 
 function closeEditorContextMenu() { editorContextMenu.value = null }
 
-function finishEditorContextMenu() {
-  closeEditorContextMenu()
-  editorTextarea.value?.focus()
+function runEditorContextAction(action: (target: NonNullable<EditorInputTarget>, comparisonInput?: EditorInput) => void) {
+  if (!editorContextMenu.value) return
+  const comparisonId = editorContextMenu.value?.comparisonId
+  const input = comparisonId && comparisonDraft.value?.document.id === comparisonId ? comparisonSurface.value?.input : undefined
+  if (comparisonId && !input) return
+  const target = editorInputTarget(input)
+  if (target) action(target, input)
 }
 
-async function copyEditorSelection(cut = false) {
-  const editor = editorTextarea.value
-  if (!editor || editor.selectionStart === editor.selectionEnd) return
+function finishEditorContextMenu() {
+  runEditorContextAction(({ input }) => input.focus())
+  closeEditorContextMenu()
+}
+
+async function copyEditorSelection(cut = false, target = editorInputTarget()) {
+  if (!target) return
+  const { input: editor, source } = target
   const { selectionStart: start, selectionEnd: end } = editor
-  const source = editorSource.value
-  const documentId = editorDocumentId.value
+  if (start === end) return
   try {
     await writeTextToClipboard(source.slice(start, end))
     if (!cut) return
-    if (!editorOpen.value || editorMode.value === 'preview' || editorDocumentId.value !== documentId || editorSource.value !== source) {
+    if (!target.unchanged()) {
       notify('已复制选区；文档发生变化，未删除内容')
       return
     }
-    applyEditorChange(source.slice(0, start) + source.slice(end), start)
+    target.apply(source.slice(0, start) + source.slice(end), start)
   } catch { notify('无法写入剪贴板，原文已保留') }
 }
 
-async function pasteIntoEditor(plain = false) {
-  const editor = editorTextarea.value
-  if (!editor) return
+async function pasteIntoEditor(plain = false, comparisonInput?: EditorInput) {
+  const target = editorInputTarget(comparisonInput)
+  if (!target) return
+  const { input: editor } = target
   const { selectionStart: start, selectionEnd: end } = editor
-  const source = editorSource.value
-  const documentId = editorDocumentId.value
   try {
     const { text, html, image } = await readClipboardContent()
-    if (!editorOpen.value || editorMode.value === 'preview' || editorDocumentId.value !== documentId || editorSource.value !== source || editor.selectionStart !== start || editor.selectionEnd !== end) {
+    if (!target.unchanged() || editor.selectionStart !== start || editor.selectionEnd !== end) {
       notify('编辑位置已变化，请重新粘贴')
       return
     }
     if (plain) {
-      if (text) insertEditorTextAt(text.replace(/\r\n?/g, '\n'), start, end)
+      if (text) insertEditorTextAt(text.replace(/\r\n?/g, '\n'), start, end, false, comparisonInput)
       else notify('剪贴板中没有纯文本')
       return
     }
@@ -3204,50 +3364,55 @@ async function pasteIntoEditor(plain = false) {
     if (html) clipboard.setData('text/html', html)
     if (image) clipboard.items.add(new File([image], 'clipboard-image', { type: image.type }))
     const event = new ClipboardEvent('paste', { clipboardData: clipboard, cancelable: true })
-    await onEditorPaste(event)
-    if (!event.defaultPrevented && text) insertEditorTextAt(text.replace(/\r\n?/g, '\n'), start, end)
+    await onEditorPaste(event, comparisonInput)
+    if (!event.defaultPrevented && text && target.unchanged()) insertEditorTextAt(text.replace(/\r\n?/g, '\n'), start, end, false, comparisonInput)
   } catch { notify('无法读取剪贴板，请直接按 Ctrl/Cmd+V') }
 }
 
+const editorContextAction = (action: Parameters<typeof runEditorContextAction>[0]) => () => runEditorContextAction(action)
 const editorContextClipboard = computed<ContextAction[]>(() => [
-  { label: '剪切', icon: 'cut', disabled: !editorContextMenu.value?.hasSelection, action: () => copyEditorSelection(true) },
-  { label: '复制', icon: 'copy', disabled: !editorContextMenu.value?.hasSelection, action: () => copyEditorSelection() },
-  { label: '粘贴', icon: 'paste', action: () => pasteIntoEditor() },
-  { label: '删除当前行', icon: 'trash', action: deleteEditorLine },
+  { label: '剪切', icon: 'cut', disabled: !editorContextMenu.value?.hasSelection, action: editorContextAction(target => copyEditorSelection(true, target)) },
+  { label: '复制', icon: 'copy', disabled: !editorContextMenu.value?.hasSelection, action: editorContextAction(target => copyEditorSelection(false, target)) },
+  { label: '粘贴', icon: 'paste', action: editorContextAction((_, input) => pasteIntoEditor(false, input)) },
+  { label: '删除当前行', icon: 'trash', action: editorContextAction(deleteEditorLine) },
 ])
 const editorContextFormat: ContextAction[] = [
-  { label: '粗体', icon: 'bold', shortcut: 'Ctrl+B', action: () => wrapEditorSelection('**', '**', '粗体') },
-  { label: '斜体', icon: 'italic', shortcut: 'Ctrl+I', action: () => wrapEditorSelection('*', '*', '斜体') },
-  { label: '行内代码', icon: 'code', action: () => wrapEditorSelection('`', '`', '代码') },
-  { label: '链接', icon: 'link', shortcut: 'Ctrl+K', action: insertEditorLink },
-  { label: '引用', icon: 'quote', action: () => prefixEditorLines('> ') },
-  { label: '有序列表', icon: 'ordered-list', action: () => prefixEditorLines('1. ') },
-  { label: '无序列表', icon: 'unordered-list', action: () => prefixEditorLines('- ') },
-  { label: '任务列表', icon: 'task-list', action: () => prefixEditorLines('- [ ] ') },
+  { label: '粗体', icon: 'bold', shortcut: 'Ctrl+B', action: editorContextAction(target => wrapEditorSelection('**', '**', '粗体', target)) },
+  { label: '斜体', icon: 'italic', shortcut: 'Ctrl+I', action: editorContextAction(target => wrapEditorSelection('*', '*', '斜体', target)) },
+  { label: '行内代码', icon: 'code', action: editorContextAction(target => wrapEditorSelection('`', '`', '代码', target)) },
+  { label: '链接', icon: 'link', shortcut: 'Ctrl+K', action: editorContextAction(insertEditorLink) },
+  { label: '引用', icon: 'quote', action: editorContextAction(target => prefixEditorLines('> ', target)) },
+  { label: '有序列表', icon: 'ordered-list', action: editorContextAction(target => prefixEditorLines('1. ', target)) },
+  { label: '无序列表', icon: 'unordered-list', action: editorContextAction(target => prefixEditorLines('- ', target)) },
+  { label: '任务列表', icon: 'task-list', action: editorContextAction(target => prefixEditorLines('- [ ] ', target)) },
 ]
 const editorContextGroups = [
   { label: '剪贴板', items: [
-    { label: '粘贴为纯文本', action: () => pasteIntoEditor(true) },
-    { label: '选中当前行', action: selectEditorLine },
-    { label: '剪切当前行', action: cutEditorLine },
+    { label: '粘贴为纯文本', action: editorContextAction((_, input) => pasteIntoEditor(true, input)) },
+    { label: '选中当前行', action: editorContextAction(selectEditorLine) },
+    { label: '剪切当前行', action: editorContextAction(cutEditorLine) },
   ] },
   { label: '格式', items: [
-    { label: '删除线', action: () => wrapEditorSelection('~~', '~~', '删除线') },
-    { label: '高亮', action: () => wrapEditorSelection('==', '==', '高亮') },
-    { label: '下标', action: () => wrapEditorSelection('~', '~', '下标') },
-    { label: '上标', action: () => wrapEditorSelection('^', '^', '上标') },
+    { label: '删除线', action: editorContextAction(target => wrapEditorSelection('~~', '~~', '删除线', target)) },
+    { label: '高亮', action: editorContextAction(target => wrapEditorSelection('==', '==', '高亮', target)) },
+    { label: '下标', action: editorContextAction(target => wrapEditorSelection('~', '~', '下标', target)) },
+    { label: '上标', action: editorContextAction(target => wrapEditorSelection('^', '^', '上标', target)) },
   ] },
   { label: '段落', items: [
-    ...[1, 2, 3, 4, 5, 6].map(level => ({ label: `${level} 级标题`, shortcut: `Ctrl+${level}`, action: () => updateEditor((value, start, end) => toggleHeadingLines(value, start, end, level)) })),
-    { label: '警告框', action: () => toggleEditorAlert('NOTE') },
+    ...[1, 2, 3, 4, 5, 6].map(level => ({ label: `${level} 级标题`, shortcut: `Ctrl+${level}`, action: editorContextAction(target => updateEditor((value, start, end) => toggleHeadingLines(value, start, end, level), target)) })),
+    { label: '警告框', action: editorContextAction(target => toggleEditorAlert('NOTE', target)) },
   ] },
   { label: '插入', items: [
-    { label: '代码块', action: insertEditorCodeBlock },
-    { label: '表格', action: insertEditorTable },
-    { label: '图片', action: insertEditorImage },
-    { label: '分隔线', action: insertEditorDivider },
+    { label: '代码块', action: editorContextAction(insertEditorCodeBlock) },
+    { label: '表格', action: editorContextAction((_, input) => insertEditorTable(input)) },
+    { label: '图片', action: editorContextAction((_, input) => importEditorMedia('image', input)) },
+    { label: '分隔线', action: editorContextAction(insertEditorDivider) },
   ] },
 ]
+
+function isEditingDocument(document: ReaderDocument) {
+  return (editorOpen.value && editorDocumentId.value === document.id) || comparisonDraft.value?.document.id === document.id
+}
 
 function exportSnapshot() {
   const document = store.currentDocument
@@ -3450,8 +3615,8 @@ async function replaceSearchMatches() {
 }
 
 async function toggleTask(region: ReaderRegion) {
-  const document = store.currentDocument
-  if (!document || region.type !== 'list') return
+  const document = store.documents.find(item => item.id === region.documentId)
+  if (!document || isEditingDocument(document) || region.type !== 'list') return
   const original = document.source.slice(region.sourceStart, region.sourceEnd)
   if (!/\[[ xX]\]/.test(original)) return
   const nextRegion = original.replace(/\[([ xX])\]/, (_, mark: string) => mark.toLowerCase() === 'x' ? '[ ]' : '[x]')
@@ -3614,6 +3779,11 @@ function renameReaderDocument(id: string, nextPath: string, nextSource?: string)
     const next = await store.renameDocument(id, nextPath, nextSource)
     if (!previous || !next || previous.id === next.id) return next
     if (editorOpen.value && editorDocumentId.value === id) editorDocumentId.value = next.id
+    if (comparisonDraft.value?.document.id === id) {
+      const draft = comparisonDraft.value
+      draft.document = next
+      await comparisonEditor.backup(draft)
+    }
     knowledgeAnswerRenames?.push({ previous, next })
     if (knowledgeDocumentIds.value.includes(previous.id)) {
       knowledgeDocumentIds.value = [...new Set(knowledgeDocumentIds.value.map((sourceId) => sourceId === previous.id ? next.id : sourceId))]
@@ -5211,6 +5381,10 @@ async function renameFileContextEntry() {
   if (hasCurrentFile(nextPath)) { notify('同名文件已存在'); return }
   busyAction.value = 'file'
   try {
+    if (comparisonDraft.value && filePathKey(comparisonDraft.value.document.path) === filePathKey(file.path)) {
+      if (comparisonDirty.value || comparisonDraft.value.saving) { notify('请先保存对照文档，再重命名文件'); return }
+      if (!(await closeComparisonEditor())) return
+    }
     const renamedSource = await renameMarkdownPath(file.path, nextPath)
     if (file.documentId) await renameReaderDocument(file.documentId, nextPath, renamedSource ?? undefined)
     await refreshFileTree()
@@ -5242,6 +5416,10 @@ async function moveFileToDirectory(file: FileTreeEntry, directory: string) {
   busyAction.value = 'file'
   filesystemMovingSource.value = sourceKey
   try {
+    if (comparisonDraft.value && filePathKey(comparisonDraft.value.document.path) === sourceKey) {
+      if (comparisonDirty.value || comparisonDraft.value.saving) { notify('请先保存对照文档，再移动文件'); return }
+      if (!(await closeComparisonEditor())) return
+    }
     const { source: movedSource, retainedAssets } = await moveFilePath(file.path, nextPath)
     const document = store.documents.find(item => filePathKey(item.path) === filePathKey(file.path))
     let syncFailed = false
@@ -5494,7 +5672,11 @@ onMounted(() => {
   void boot()
   if (isTauriRuntime()) {
     void import('@tauri-apps/api/window').then(({ getCurrentWindow }) => getCurrentWindow().isAlwaysOnTop()).then(value => { editorAlwaysOnTop.value = value }).catch(() => {})
-    void bindNativeClose(() => editorDirty.value, persistEditorDraft, notify).then(stop => { stopNativeClose = stop }).catch(() => notify('无法启用关闭前草稿保护'))
+    void bindNativeClose(
+      () => editorDirty.value || comparisonDirty.value,
+      async () => (await Promise.all([persistEditorDraft(), comparisonEditor.backup()])).every(Boolean),
+      notify,
+    ).then(stop => { stopNativeClose = stop }).catch(() => notify('无法启用关闭前草稿保护'))
   }
   void migrateEditorDrafts()
   void loadDurableData('moyue:clipboard-history', value => Array.isArray(value) ? value : null)
@@ -5507,7 +5689,9 @@ onMounted(() => {
   window.addEventListener('paste', onPaste)
   if (!isTauriRuntime()) window.addEventListener('beforeunload', protectUnsavedEditor)
   editorAutoSaveTimer = window.setInterval(() => {
-    if (advancedSettings.value.editorAutoSave && editorOpen.value && editorDirty.value && !editorConflict.value && !tableEditor.value) void saveEditor()
+    if (!advancedSettings.value.editorAutoSave) return
+    if (editorOpen.value && editorDirty.value && !editorConflict.value && !tableEditor.value) void saveEditor()
+    if (comparisonDirty.value && !comparisonDraft.value?.conflict && !tableEditor.value) saveComparisonEditor()
   }, 60000)
   document.addEventListener('fullscreenchange', onFullscreenChange)
   document.addEventListener('click', onTabOutsideClick)
@@ -5515,6 +5699,7 @@ onMounted(() => {
 })
 onUnmounted(() => {
   void persistEditorDraft()
+  void comparisonEditor.backup()
   if (!isTauriRuntime()) window.removeEventListener('beforeunload', protectUnsavedEditor)
   if (editorAutoSaveTimer !== null) window.clearInterval(editorAutoSaveTimer)
   stopOutlinePanelResize()
@@ -5942,16 +6127,22 @@ function onDragLeave(event: DragEvent) {
   const next = event.relatedTarget as Node | null
   if (!next || !current.contains(next)) draggingFiles.value = false
 }
-async function importNativeDroppedPaths(paths: string[]) {
-  const document = store.currentDocument
+async function importNativeDroppedPaths(paths: string[], inComparison: boolean) {
+  const draft = inComparison ? comparisonDraft.value : undefined
+  const comparisonInput = inComparison ? comparisonSurface.value?.input : undefined
+  const document = inComparison ? draft?.document : store.currentDocument
   const mediaPaths = paths.filter((path) => /\.(?:avif|bmp|gif|jiff?|jfif|jpe?g|png|svg|webp|mp4|webm|mov|m4v|ogv|ogg)$/i.test(path))
-  if (editorOpen.value && advancedSettings.value.dropBehavior === 'insert' && document && isRealDocumentPath(document.path) && mediaPaths.length) {
+  if ((inComparison ? comparisonInput : editorOpen.value) && advancedSettings.value.dropBehavior === 'insert' && document && isRealDocumentPath(document.path) && mediaPaths.length) {
     busyAction.value = 'drop'
     try {
       for (const path of mediaPaths) {
         const kind = /\.(?:mp4|webm|mov|m4v|ogv|ogg)$/i.test(path) ? 'video' : 'image'
         const url = await importMarkdownAssetFromPath(document.path, kind, path, kind === 'image' && advancedSettings.value.relativeImagePathPrefix)
-        insertEditorMedia(kind, url)
+        if (inComparison ? comparisonDraft.value !== draft || draft?.document.id !== document.id : !editorOpen.value || editorDocumentId.value !== document.id) {
+          notify('编辑文档已变化，未插入拖放媒体')
+          return
+        }
+        insertEditorMedia(kind, url, '', comparisonInput)
       }
       notify(`已插入 ${mediaPaths.length} 个媒体文件`)
     } catch (error) { notify(error instanceof Error ? error.message : '插入拖放媒体失败') }
@@ -6005,7 +6196,9 @@ async function bindNativeFileDrop() {
       if (payload.type === 'leave') draggingFiles.value = false
       if (payload.type === 'drop') {
         draggingFiles.value = false
-        void importNativeDroppedPaths(payload.paths)
+        const { x, y } = payload.position
+        const target = document.elementFromPoint(x / window.devicePixelRatio, y / window.devicePixelRatio)
+        void importNativeDroppedPaths(payload.paths, Boolean(target?.closest('.second-document-editor')))
       }
     })
   } catch (error) {
@@ -6016,23 +6209,35 @@ async function bindNativeFileDrop() {
 function openImportedFiles(files: OpenedFile[], options: { persist?: boolean } = {}) {
   return store.addOpenedFiles(files, {
     ...options,
-    activate: id => editorOpen.value ? chooseDocument(id) : store.openDocument(id),
+    activate: id => editorOpen.value || comparisonDraft.value ? chooseDocument(id) : store.openDocument(id),
   })
 }
 
-async function chooseDocument(id: string) {
-  const continueEditing = editorOpen.value && id !== editorDocumentId.value
-  if (continueEditing && !(await closeEditor())) return false
+async function chooseDocument(id: string, mode?: 'read' | 'edit') {
+  const switchPane = showSecondDocument.value && id !== store.currentDocumentId && id === comparisonDocumentId.value
+  const nextActiveSide = switchPane ? !activeDocumentOnRight.value : activeDocumentOnRight.value
+  const switchingEditor = editorOpen.value && id !== editorDocumentId.value
+  const previousEditorId = switchPane && switchingEditor ? editorDocumentId.value : undefined
+  const comparisonWasEditing = comparisonDraft.value?.document.id === id
+  if (comparisonWasEditing && !(await closeComparisonEditor())) return false
+  if (switchingEditor && !(await closeEditor())) {
+    if (comparisonWasEditing) await openComparisonEditor(id)
+    return false
+  }
   const keepFocusMode = store.mode === 'focus'
   await store.openDocument(id)
   if (store.currentDocumentId !== id) return false
+  if (switchPane && showSecondDocument.value) activeDocumentOnRight.value = nextActiveSide
   if (keepFocusMode) store.setMode('focus')
   view.value = 'reader'
   await nextTick()
   invalidateRegionLayout()
   observeReaderLayout()
   restoreScroll()
-  if (continueEditing && store.currentDocumentId === id) await openEditor()
+  if (store.currentDocumentId !== id) return false
+  if (mode === 'edit' || ((switchingEditor || comparisonWasEditing) && mode !== 'read')) await openEditor()
+  else if (mode === 'read') readerViewport.value?.focus({ preventScroll: true })
+  if (previousEditorId && store.currentDocumentId === id) await openComparisonEditor(previousEditorId, false)
   return store.currentDocumentId === id
 }
 async function chooseSearchResult(documentId: string, regionId: string) {
@@ -6161,6 +6366,11 @@ async function reloadDocumentFromDisk(path: string, quiet = false): Promise<Know
     return state
   }
   try {
+    if (comparisonDraft.value?.document.id === current.id) {
+      const conflict = comparisonEditor.checkDiskSource(source)
+      if (conflict && !quiet) notify('对照文档的磁盘文件已变更，草稿已保留')
+      return conflict ? 'conflict' : 'ready'
+    }
     if (editorOpen.value && editorDocumentId.value === current.id) {
       editorConflict.value = hasSaveConflict(editorOriginalSource.value, source, editorSourceForSave.value)
       if (editorConflict.value && !quiet) notify('磁盘文件已变更；正在编辑的草稿已保留，保存不会覆盖外部修改')
@@ -6276,6 +6486,7 @@ async function confirmDeleteFile() {
       await deleteLocalEntry(files[0], Boolean(confirmation.cleanupImages))
       return
     }
+    if (files.some(file => file.documentId && file.documentId === comparisonDraft.value?.document.id) && !(await closeComparisonEditor())) return
     for (const file of files) if (file.documentId) await store.removeDocument(file.documentId)
     selectedFilePaths.value = []
     await refreshFileTree()
@@ -6295,6 +6506,10 @@ async function deleteLocalEntry(file: FileTreeEntry, cleanupImages: boolean) {
   if (editorOpen.value && matches(editorDocumentPath.value)) {
     if (editorDirty.value || editorSaving.value) throw new Error('此文件或文件夹内有正在编辑的草稿，请先保存再删除')
     if (!(await closeEditor())) throw new Error('请先退出编辑再删除文件')
+  }
+  if (comparisonDraft.value && matches(comparisonDraft.value.document.path)) {
+    if (comparisonDirty.value || comparisonDraft.value.saving) throw new Error('此文件或文件夹内有对照文档草稿，请先保存再删除')
+    if (!(await closeComparisonEditor())) return
   }
 
   const parent = parentFilesystemPath(file.path)!
@@ -6321,12 +6536,15 @@ async function deleteLocalEntry(file: FileTreeEntry, cleanupImages: boolean) {
   }
 }
 async function closeDocument(id: string) {
+  const remainingEditorId = store.openDocuments.length === 2 && id === store.currentDocumentId ? comparisonDraft.value?.document.id : undefined
+  if ((remainingEditorId || comparisonDraft.value?.document.id === id) && !(await closeComparisonEditor())) return
   if (editorOpen.value && editorDocumentId.value === id && !(await closeEditor())) return
   if (store.openDocumentIds.includes(id)) recentlyClosedTabs.value = [id, ...recentlyClosedTabs.value.filter((item) => item !== id)].slice(0, 8)
   await store.closeDocument(id)
   if (!store.currentDocument) { view.value = 'library'; return }
   await nextTick()
   restoreScroll()
+  if (remainingEditorId === store.currentDocumentId) await openEditor()
 }
 function invalidateRegionLayout() {
   regionLayoutDocumentId = null
@@ -6850,9 +7068,11 @@ async function copyableMathPng(math: HTMLElement) {
 }
 
 async function deleteViewerDiagram() {
-  const document = store.currentDocument
+  const document = viewerDocument.value
   const region = viewer.value?.region
-  if (!document || !region || viewer.value?.type !== 'mermaid' || !(await confirmAppAction({ title: '删除 Mermaid 图表？', description: '这张图表将从当前文档中移除。', confirmLabel: '删除', destructive: true }))) return
+  if (!document || !region || viewer.value?.type !== 'mermaid' || isEditingDocument(document) || !document.regions.some(item => item.id === region.id)) return
+  if (!(await confirmAppAction({ title: '删除 Mermaid 图表？', description: '这张图表将从当前文档中移除。', confirmLabel: '删除', destructive: true }))) return
+  if (viewerDocument.value !== document || viewer.value?.region !== region || isEditingDocument(document)) return
   const nextSource = `${document.source.slice(0, region.sourceStart)}${document.source.slice(region.sourceEnd)}`.replace(/\n{3,}/g, '\n\n')
   try {
     if (isRealDocumentPath(document.path)) await writeMarkdownFile(document.path, nextSource, document.source)
@@ -7246,13 +7466,12 @@ async function requestFullscreen() {
           <div><p class="section-kicker">本地阅读</p><h1>让想法停留得更久。</h1><p class="hero-copy">离线打开、安静阅读，所有内容都留在你的设备上。</p></div>
           <button v-if="continueReadingDocument" class="hero-continue" type="button" @click="chooseDocument(continueReadingDocument.id)"><span>继续阅读</span><strong>{{ displayTitle(continueReadingDocument.title) }}</strong><small>{{ Math.round((currentProgress?.scrollPercent ?? 0) * 100) }}% 已读 · 约 {{ continueReadingDocument.estimatedReadMinutes }} 分钟</small><AppIcon name="chevron-right" :size="16" /></button>
         </div>
-        <div class="page-toolbar reveal-2"><div class="library-toolbar-heading"><div><h2>最近阅读 <span>{{ filteredLibraryDocuments.length }}<i v-if="librarySearchQuery.trim()"> / {{ store.recentDocuments.length }}</i></span></h2></div><Input v-model="librarySearchQuery" class="library-search" allow-clear placeholder="搜索已打开的 Markdown…" :input-attrs="{ 'aria-label': '按名称搜索已打开的 Markdown' }"><template #prefix><AppIcon name="search" :size="14" /></template></Input></div><div class="toolbar-actions">
+        <div class="page-toolbar reveal-2"><div class="library-toolbar-heading"><div><h2>最近阅读 <span>{{ filteredLibraryDocuments.length }}<i v-if="librarySearchTerm"> / {{ store.recentDocuments.length }}</i></span></h2></div><Input v-model="librarySearchQuery" class="library-search" allow-clear placeholder="搜索文档名称或路径…" :input-attrs="{ 'aria-label': '搜索最近阅读的文档名称或路径' }"><template #prefix><AppIcon name="search" :size="14" /></template></Input></div><div class="toolbar-actions">
           <Button v-if="store.recentDocuments.length" class="ghost-button" type="secondary" :disabled="busyAction !== null" @click="clearRecentReading">清空最近阅读</Button>
           <AppDropdown panel-class="library-more-popover">
             <Button class="ghost-button" type="secondary"><template #icon><AppIcon name="copy" :size="14" /></template>更多导入</Button>
             <template #menu>
               <Button class="library-import-action" type="text" long :loading="busyAction === 'pandoc'" :disabled="busyAction !== null" @click="importOfficeDocument">导入 Word / EPUB…</Button>
-              <Button class="library-import-action" type="text" long :loading="busyAction === 'paste'" :disabled="busyAction !== null" @click="() => pasteFromClipboard()">粘贴并格式化</Button>
               <Button class="library-import-action" type="text" long :loading="busyAction === 'paste'" :disabled="busyAction !== null" @click="() => pasteFromClipboard(false, 'baidu-netdisk-ai')">百度网盘 AI 粘贴</Button>
               <Button class="library-import-action" type="text" long :loading="busyAction === 'paste-save'" :disabled="busyAction !== null" @click="() => pasteFromClipboard(true, 'baidu-netdisk-ai')">百度网盘 AI 粘贴并保存</Button>
               <Button class="library-import-action" type="text" long :loading="busyAction === 'paste'" :disabled="busyAction !== null" @click="() => pasteFromClipboard(false, 'wechat-article')">微信公众号粘贴</Button>
@@ -7274,23 +7493,43 @@ async function requestFullscreen() {
               </div>
             </template>
           </AppDropdown>
-          <Button class="ghost-button" type="secondary" :loading="busyAction === 'folder'" :disabled="busyAction !== null" @click="openFolder"><template #icon><AppIcon name="folder" :size="14" /></template>打开文件夹</Button><Button class="primary-button" type="primary" :loading="busyAction === 'file'" :disabled="busyAction !== null" @click="openFile"><template #icon><AppIcon name="plus" :size="14" /></template>导入 Markdown</Button></div></div>
-        <div class="document-grid reveal-3">
-          <div v-if="librarySearchQuery.trim() && !filteredLibraryDocuments.length" class="library-empty"><AppIcon name="search" :size="20" /><strong>没有找到匹配的文档</strong><span>试试搜索其他 Markdown 名称</span></div>
-          <article v-for="document in filteredLibraryDocuments" :key="document.id" class="document-card">
-            <button class="document-card-main" type="button" @click="chooseDocument(document.id)">
-              <div class="card-topline"><span class="file-badge">MD</span><span>{{ document.id === store.recentDocuments[0]?.id ? '刚刚' : '本地文档' }}</span></div>
-              <h3>{{ displayTitle(document.title) }}</h3>
-              <p>{{ document.regions.length }} 个阅读区域 · {{ document.estimatedReadMinutes }} 分钟</p>
-              <div class="card-footer"><span>{{ document.path }}</span><span class="arrow"><AppIcon name="external" :size="14" /></span></div>
+          <Button class="ghost-button" type="secondary" :loading="busyAction === 'folder'" :disabled="busyAction !== null" @click="openFolder"><template #icon><AppIcon name="folder" :size="14" /></template>打开文件夹</Button>
+          <Button class="ghost-button" type="secondary" :loading="busyAction === 'paste'" :disabled="busyAction !== null" @click="() => pasteFromClipboard()"><template #icon><AppIcon name="copy" :size="14" /></template>粘贴并格式化</Button>
+          <Button class="primary-button" type="primary" title="也可将 Markdown 文件拖到窗口" :loading="busyAction === 'file'" :disabled="busyAction !== null" @click="openFile"><template #icon><AppIcon name="plus" :size="14" /></template>导入 Markdown</Button>
+        </div></div>
+        <div v-if="librarySearchTerm && !filteredLibraryDocuments.length" class="library-recent-groups library-empty reveal-3">
+          <AppIcon name="search" :size="20" /><strong>没有找到匹配的文档</strong><span>试试其他文档名称或文件夹名称</span>
+        </div>
+        <div v-else-if="!store.recentDocuments.length" class="library-recent-groups library-empty reveal-3">
+          <AppIcon name="folder" :size="20" /><strong>暂无最近阅读</strong><span>可以将 Markdown 文件拖到窗口导入</span>
+        </div>
+        <div v-if="libraryDocumentGroups.length" class="library-recent-groups reveal-3">
+          <div v-for="group in libraryDocumentGroups" :key="group.key" class="library-recent-folder">
+            <button class="library-recent-summary" type="button" :title="group.path" :aria-expanded="group.open" @click="toggleLibraryFolder(group.key, group.open)">
+              <AppIcon class="library-folder-chevron" name="chevron-right" :size="12" />
+              <AppIcon class="library-folder-icon" name="folder" :size="17" />
+              <span class="library-folder-label">
+                <strong>{{ group.path ? folderNameOf(group.path) : '无文件夹' }}</strong>
+                <small v-if="group.path && folderNameOf(group.path) !== group.path">{{ group.path }}</small>
+              </span>
+              <span class="library-folder-count">{{ group.documents.length }} 篇</span>
             </button>
-            <div class="card-actions">
-              <button class="card-action" type="button" :aria-label="`从最近阅读移除 ${displayTitle(document.title)}`" title="从最近阅读移除" @click="store.removeRecentDocuments([document.id])"><AppIcon name="close" :size="13" /></button>
-              <button class="card-action" :class="{ active: favoriteDocumentIds.includes(document.id) }" type="button" :aria-label="favoriteDocumentIds.includes(document.id) ? '取消收藏' : '加入收藏夹'" :title="favoriteDocumentIds.includes(document.id) ? '取消收藏' : '加入收藏夹'" @click="toggleFavorite(document.id)"><AppIcon :name="favoriteDocumentIds.includes(document.id) ? 'star-filled' : 'star'" :size="15" /></button>
-            </div>
-          </article>
-          <button class="import-card" type="button" :disabled="busyAction !== null" @click="openFile"><span class="import-plus"><AppIcon name="plus" :size="22" /></span><span>{{ busyAction === 'file' ? '正在打开…' : '拖入 Markdown' }}<br /><small>或从本地打开</small></span></button>
-          <button class="import-card" type="button" :disabled="busyAction !== null" @click="() => pasteFromClipboard()"><span class="import-plus"><AppIcon name="copy" :size="22" /></span><span>{{ busyAction === 'paste' ? '正在格式化…' : '粘贴内容' }}<br /><small>自动整理成 Markdown</small></span></button>
+            <template v-if="group.open">
+              <ul class="library-recent-documents">
+                <li v-for="document in librarySearchTerm || expandedLibraryLists.has(group.key) ? group.documents : group.documents.slice(0, libraryFolderPreviewCount)" :key="document.id" class="library-recent-document">
+                  <button class="library-recent-open" type="button" :title="document.path" @click="chooseDocument(document.id)">
+                    <span class="library-recent-title">{{ displayTitle(document.title) }}</span>
+                    <small>{{ document.estimatedReadMinutes }} 分钟</small>
+                  </button>
+                  <button class="card-action" :class="{ active: favoriteDocumentIds.includes(document.id) }" type="button" :aria-label="favoriteDocumentIds.includes(document.id) ? '取消收藏' : '加入收藏夹'" :title="favoriteDocumentIds.includes(document.id) ? '取消收藏' : '加入收藏夹'" @click="toggleFavorite(document.id)"><AppIcon :name="favoriteDocumentIds.includes(document.id) ? 'star-filled' : 'star'" :size="15" /></button>
+                  <button class="card-action" type="button" :aria-label="`从最近阅读移除 ${displayTitle(document.title)}`" title="从最近阅读移除" @click="store.removeRecentDocuments([document.id])"><AppIcon name="close" :size="13" /></button>
+                </li>
+              </ul>
+              <button v-if="!librarySearchTerm && group.documents.length > libraryFolderPreviewCount" class="library-recent-more text-button" type="button" :aria-expanded="expandedLibraryLists.has(group.key)" @click="toggleLibraryFolderList(group.key)">
+                {{ expandedLibraryLists.has(group.key) ? '收起其余文档' : `查看其余 ${group.documents.length - libraryFolderPreviewCount} 篇` }}
+              </button>
+            </template>
+          </div>
         </div>
         <div class="library-note reveal-4"><span class="note-line" /> <span>当前工作区完全离线运行 · 阅读位置会自动保存</span></div>
       </section>
@@ -7766,6 +8005,7 @@ async function requestFullscreen() {
           <MarkdownSyntaxGuide v-if="editorOpen && editorSyntaxGuideOpen" :can-insert="editorMode !== 'preview' && !!editorTextarea" :copy="writeTextToClipboard" @close="editorSyntaxGuideOpen = false" @insert="insertFromSyntaxGuide" />
           <div v-if="editorOpen && editorToolbarVisible" class="editor-document-actions" role="group" aria-label="编辑文档操作">
             <Button type="outline" @click="closeEditor"><template #icon><AppIcon name="chevron-left" :size="16" /></template>返回阅读</Button>
+            <Button v-if="store.openDocuments.length > 1 && !comparisonDraft" type="secondary" @click="openDualEditor">双编辑</Button>
             <Button v-if="editorPreviewDocument?.headings.length" type="secondary" :aria-expanded="editorOutlineOpen" aria-controls="editor-draft-outline" @click="editorOutlineOpen = !editorOutlineOpen"><template #icon><AppIcon name="reader" :size="16" /></template>{{ editorOutlineOpen ? '隐藏大纲' : '显示大纲' }}</Button>
             <span class="editor-save-state" role="status">
               <AppIcon :name="editorSaving ? 'sync' : editorDirty ? 'edit' : 'check'" :size="14" />
@@ -7780,7 +8020,7 @@ async function requestFullscreen() {
                     <span><AppIcon name="reader" :size="15" /></span>
                     <strong>{{ tabLabel(document) }}</strong>
                     <button class="reader-tab-close" type="button" :aria-label="`关闭 ${tabLabel(document)}`" @click.stop="closeDocument(document.id)" @keydown.enter.stop @keydown.space.stop>
-                      <AppIcon name="close" :size="14" />
+                      <AppIcon name="close" :size="12" />
                     </button>
                   </div>
                 </div>
@@ -7792,7 +8032,7 @@ async function requestFullscreen() {
                         :aria-expanded="tabListOpen" :aria-controls="tabListOpen ? 'reader-tab-list' : undefined" @click.stop="toggleTabList" />
                     </div>
                   </div>
-                  <button class="dual-document-toggle" type="button" :aria-pressed="dualDocumentMode" :disabled="store.openDocuments.length < 2" :title="store.openDocuments.length < 2 ? '先打开两篇 Markdown 文档' : dualDocumentMode ? '返回单文档阅读' : '并排阅读两篇 Markdown 文档'" @click="dualDocumentMode = !dualDocumentMode">
+                  <button class="dual-document-toggle" type="button" :aria-pressed="dualDocumentMode" :disabled="store.openDocuments.length < 2" :title="store.openDocuments.length < 2 ? '先打开两篇 Markdown 文档' : dualDocumentMode ? '返回单文档' : '并排打开两篇 Markdown 文档'" @click="dualDocumentMode ? exitDualDocumentMode() : (dualDocumentMode = true)">
                     <span class="dual-document-mark" aria-hidden="true" />双文档
                   </button>
                 </div>
@@ -7819,6 +8059,7 @@ async function requestFullscreen() {
                       <AppIcon name="sidebar-expand" :size="16" />
                     </button>
                     <button type="button" :class="{ active: editorOpen }" @click="editorOpen ? closeEditor() : openEditor()">{{ editorOpen ? '阅读' : '编辑' }}</button>
+                    <button v-if="showSecondDocument" type="button" @click="openDualEditor">双编辑</button>
                     <button v-if="hasReaderDirectoryTrees && (readerDisplayMode === 'markdown' || readerDisplayMode === 'split')" type="button" @click="readerTreeExpansionRequest = { open: false }">折叠全部目录树</button>
                     <button v-if="!isRealDocumentPath(store.currentDocument?.path ?? '')" class="save-pasted-button" type="button" :disabled="savingDocument" @click="saveCurrentDocument">{{ savingDocument ? '保存中…' : '保存 Markdown' }}</button>
                     <AppDropdown class="reader-more-menu">
@@ -7894,7 +8135,7 @@ async function requestFullscreen() {
           <div class="reader-document-panes" :class="{ 'has-second-document': showSecondDocument }">
           <div class="reader-column">
             <div id="reader-mindmap-toolbar"></div>
-            <div ref="readerViewport" class="reader-viewport"
+            <div ref="readerViewport" class="reader-viewport" tabindex="-1"
               v-bind="!editorOpen && readerDisplayMode === 'mindmap' ? { class: ['reader-mindmap-scroll', { 'has-mindmap-path-motion': mindmapMotion }], role: 'region', 'aria-label': '思维导图画布', tabindex: 0 } : {}"
               @scroll="onReaderScroll" @wheel="onReaderWheel" @pointerdown="onReaderPointerDown" @mouseup="captureSelection">
               <div v-if="exporting" class="editor-safety-notice" role="status">正在生成完整导出文件…</div>
@@ -8032,7 +8273,26 @@ async function requestFullscreen() {
             </div>
           </div>
           <KeepAlive>
-            <SecondDocumentPane v-if="showSecondDocument" :documents="store.openDocuments" :current-document-id="store.currentDocumentId" :theme-mode="store.activeTheme?.manifest.mode" :theme-key="store.activeThemeId" @close="dualDocumentMode = false" @activate="chooseDocument" @notify="notify" @open-link="openExternalLink" @open-viewer="openViewer" @copy-image="copyRegionAsImage" />
+            <SecondDocumentPane v-if="showSecondDocument" :class="{ 'is-left-pane': activeDocumentOnRight }"
+              :documents="store.openDocuments" :current-document-id="store.currentDocumentId" :theme-mode="store.activeTheme?.manifest.mode" :theme-key="store.activeThemeId"
+              :editing-document-id="comparisonDraft?.document.id" :opening="comparisonOpening"
+              :saving="!!comparisonDraft?.saving" :status="comparisonStatus" :before-change="comparisonDraft || comparisonOpening ? closeComparisonEditor : undefined"
+              @select-document="comparisonDocumentId = $event" @close="exitDualDocumentMode" @activate="chooseDocument($event, comparisonDraft?.document.id === $event ? 'edit' : 'read')"
+              @edit="openComparisonEditor" @read="closeComparisonEditor" @save="saveComparisonEditor"
+              @notify="notify" @open-link="openExternalLink" @open-viewer="openViewer" @copy-image="copyRegionAsImage" @toggle-task="toggleTask">
+              <template #editor="{ document, outlineOpen, toggleOutline }">
+                <template v-if="comparisonDraft?.document.id === document.id">
+                  <div v-if="comparisonDraft.conflict || comparisonDraft.backupError" class="comparison-draft-actions">
+                    <Button type="secondary" size="small" @click="saveComparisonCopy">另存草稿副本</Button>
+                  </div>
+                  <ComparisonDocumentEditor :key="document.id" ref="comparisonSurface" v-model="comparisonDraft.source" :path="document.path" :autofocusing="comparisonAutofocus"
+                    :initial-mode="editorMode" :spellcheck="advancedSettings.spellcheck" :typewriter="advancedSettings.typewriterMode" :focus-mode="editorFocusMode"
+                    :theme-mode="store.activeTheme?.manifest.mode" :outline-open="outlineOpen" :resolve-url="url => resolveMarkdownAssetUrl(document.path, url, store.getDocumentAssets(document.id))"
+                    @save="saveComparisonEditor" @keydown="onEditorKeydown" @paste="onEditorPaste" @line-clipboard="onEditorLineClipboard" @editor-context="openEditorContextMenu"
+                    @message="notify" @link="openExternalLink($event, document)" @open-image="openDocumentImage($event, document.id)" @toggle-outline="toggleOutline" />
+                </template>
+              </template>
+            </SecondDocumentPane>
           </KeepAlive>
           </div>
           </div>
@@ -8318,7 +8578,7 @@ async function requestFullscreen() {
           <Button v-if="viewerTab === 'preview' && viewerHasFlowchart" type="text" size="small" @click="viewerFlowPlaying = !viewerFlowPlaying">{{ viewerFlowPlaying ? '停止数据流' : '播放数据流' }}</Button>
         </nav>
         <div ref="viewerStage" class="viewer-stage" :class="{ 'is-image-viewer': viewer.type === 'image', 'is-pan-enabled': viewerCanPan, 'is-dragging': viewerDragging }" :style="viewerStageStyle" @wheel="onViewerWheel" @pointerdown="onViewerPointerDown" @pointermove="onViewerPointerMove" @pointerup="onViewerPointerUp" @pointercancel="onViewerPointerUp" @dblclick="onViewerDoubleClick">
-          <TreeDiagram v-if="viewer.type === 'tree' && activeViewerTree" :node="activeViewerTree" root directory :copy-text="viewer.region.textContent" @open-link="openExternalLink" />
+          <TreeDiagram v-if="viewer.type === 'tree' && activeViewerTree" :node="activeViewerTree" root directory :copy-text="viewer.region.textContent" @open-link="viewerDocument && openExternalLink($event, viewerDocument)" />
           <MermaidBlock v-else-if="viewer.type === 'mermaid' && viewerTab === 'preview'" :code="String(viewer.region.metadata?.code ?? viewer.region.textContent)" :native-labels="Boolean(viewer.region.metadata?.autoDiagram)" :play-flow="viewerHasFlowchart && viewerFlowPlaying" large @rendered="fitViewer" />
           <div v-else-if="viewer.type === 'mermaid' && viewerTab === 'source'" class="viewer-source-panel">
             <div class="viewer-source-toolbar"><span>Mermaid 源码</span><Button type="text" size="small" @click="copyViewerSource"><template #icon><AppIcon name="copy" :size="13" /></template>复制源码</Button></div>
