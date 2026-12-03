@@ -95,6 +95,44 @@ it('creates a JSON block in prose and pastes raw JSON inside a fence', async () 
   await vi.waitFor(() => expect(editor.state.doc.toString()).toBe(withFence.replace(formatted, '{"a":1}')))
 })
 
+it('shows the first Obsidian image immediately in both editors', async () => {
+  document.addEventListener('selectionchange', ignoreSynchronousSelectionChange, true)
+  const pinia = createPinia()
+  const store = useReaderStore(pinia)
+  vi.spyOn(store, 'bootstrap').mockResolvedValue()
+  const images = ['Pasted image 20260713105544.png', 'Pasted image 20260713105614.png']
+  const source = images.map(image => `![[${image}]]`).join('\n\n')
+  await store.addOpenedFiles(['comparison', 'primary'].map(name => ({
+    path: `first-image-${name}.md`, source,
+    assets: Object.fromEntries(images.map((image, index) => [image, `blob:${name}-${index}`])),
+  })), { persist: false })
+  const host = document.body.appendChild(document.createElement('div'))
+  const app = createApp(App).use(pinia)
+  app.mount(host)
+  unmount = () => app.unmount()
+
+  const click = async (selector: string, label: string) => {
+    const button = await vi.waitFor(() => {
+      const match = [...host.querySelectorAll<HTMLButtonElement>(selector)].find(item => item.textContent?.trim() === label)
+      expect(match).toBeDefined()
+      return match!
+    })
+    button.click()
+  }
+  await click('.reader-edit-actions button', '编辑')
+  await click('.editor-document-actions button', '双编辑')
+
+  await vi.waitFor(() => {
+    for (const [selector, name] of [['.reader-column', 'primary'], ['.second-document-pane', 'comparison']]) {
+      const editor = host.querySelector<HTMLElement>(`${selector} .cm-editor`)
+      expect(editor).not.toBeNull()
+      expect(EditorView.findFromDOM(editor!)?.state.selection.main.head).toBe(0)
+      const previews = [...editor!.querySelectorAll('.live-preview-widget img')].map(img => img.getAttribute('src'))
+      expect(previews).toEqual([`blob:${name}-0`, `blob:${name}-1`])
+    }
+  })
+})
+
 it.each([
   { kind: 'files', comparison: false },
   { kind: 'native', comparison: false },

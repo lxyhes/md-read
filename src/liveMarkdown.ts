@@ -520,7 +520,8 @@ export function liveMarkdown(options: LiveOptions) {
         }
       }
       const htmlImage = (node.name === 'HTMLTag' || node.name === 'HTMLBlock') && /^<img\s[^<>]*>\s*$/i.test(raw)
-      if ((node.name === 'Image' || htmlImage) && (!active || keepLongImagePreview(raw))) {
+      // A caret at either edge is outside the image source, including offset zero on open.
+      if ((node.name === 'Image' || htmlImage) && (!touches(node.from + 1, node.to - 1) || keepLongImagePreview(raw))) {
         const block = node.name === 'HTMLBlock'
         ranges.push(Decoration.replace({ widget: new PreviewWidget(raw, node.from, options, block, `${raw}\n\n${referenceDefinitions}`, true), block }).range(node.from, node.to))
         return false

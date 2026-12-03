@@ -6235,11 +6235,9 @@ async function chooseDocument(id: string, mode?: 'read' | 'edit') {
     if (comparisonWasEditing) await openComparisonEditor(id)
     return false
   }
-  const keepFocusMode = store.mode === 'focus'
-  await store.openDocument(id)
+  await store.openDocument(id, { preserveFocus: true })
   if (store.currentDocumentId !== id) return false
   if (switchPane && showSecondDocument.value) activeDocumentOnRight.value = nextActiveSide
-  if (keepFocusMode) store.setMode('focus')
   view.value = 'reader'
   await nextTick()
   invalidateRegionLayout()

@@ -333,45 +333,44 @@ export const useReaderStore = defineStore('reader', () => {
     return refreshing
   }
 
-  async function openDocument(id: string, options: { deferProgress?: boolean; recordRecent?: boolean; activate?: false } = {}) {
+  async function openDocument(id: string, options: { deferProgress?: boolean; preserveFocus?: boolean; recordRecent?: boolean; activate?: false } = {}) {
     if (pendingImports.has(id)) publishImports()
     if (!documents.value.some(item => item.id === id)) return
+    let savedProgress: ReadingProgress | null = null
     if (options.activate !== false) {
       const request = ++openDocumentRequest
       const refreshing = refreshDocumentIfRestored(id)
-      if (refreshing) {
-        await refreshing
-        if (request !== openDocumentRequest || !documents.value.some(item => item.id === id)) return
-      }
+      if (refreshing) await refreshing
+      savedProgress = getLocalProgress(id)
+      if (!savedProgress && !options.deferProgress) savedProgress = await getProgress(id).catch(() => null)
+      // Publish the document with its reading position so the first render can restore it.
+      if (request !== openDocumentRequest || !documents.value.some(item => item.id === id)) return
     }
-    const keepCleanMode = mode.value === 'clean'
+    const nextMode = mode.value === 'clean' || (options.preserveFocus && mode.value === 'focus') ? mode.value : 'normal'
     if (options.recordRecent !== false) updateHiddenRecentDocuments([], [id])
     if (!openDocumentIds.value.includes(id)) openDocumentIds.value.push(id)
     if (options.activate !== false) currentDocumentId.value = id
     persistSession()
     if (options.activate === false) return
-    mode.value = keepCleanMode ? 'clean' : 'normal'
     activeRegionId.value = null
     activeHeadingId.value = null
     focusedRegionId.value = null
     selection.value = null
     annotations.value = loadAnnotations(id)
-    const localProgress = getLocalProgress(id)
     const applyProgress = (saved: ReadingProgress | null) => {
       if (!saved) return
       progress.value[id] = saved
       activeRegionId.value = saved.regionId
       activeHeadingId.value = saved.headingId
     }
-    if (localProgress) {
-      applyProgress(localProgress)
+    if (savedProgress) {
+      applyProgress(savedProgress)
     } else if (options.deferProgress) {
       void getProgress(id).then((saved) => {
         if (currentDocumentId.value === id && !getLocalProgress(id)) applyProgress(saved)
       }).catch(() => {})
-    } else {
-      applyProgress(await getProgress(id))
     }
+    setMode(nextMode)
   }
 
   async function closeDocument(id: string) {

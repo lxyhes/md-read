@@ -4,6 +4,7 @@ import { parseMarkdown } from '../parser'
 import { useReaderStore } from './reader'
 import { saveDocument, deleteDocument, loadAnnotations, loadDocumentSnapshots, loadDocumentSnapshotsAsync, saveDocumentSnapshot, getProgress } from '../persistence'
 import { createRemoteAssetMap, createTauriAssetMap, readMarkdownPath } from '../fileService'
+import type { ReadingProgress } from '../types'
 
 vi.mock('../persistence', () => ({
   deleteAnnotation: vi.fn(), deleteDocument: vi.fn(), getLocalProgress: vi.fn(),
@@ -45,6 +46,49 @@ it('resolves a local video on import even without any images', async () => {
   expect(video?.type).toBe('video')
   expect(video?.html).toContain('src="http://asset.localhost/./clip.mp4"')
   expect(video?.html).toContain('src="http://asset.localhost/./captions.vtt"')
+})
+
+it('keeps the old page visible until the next document and its reading position are ready', async () => {
+  const store = useReaderStore()
+  await store.addOpenedFiles([
+    { path: 'next.md', source: '# Next' },
+    { path: 'current.md', source: '# Current' },
+  ], { persist: false })
+  const next = store.documents.find(document => document.path === 'next.md')!
+  const heading = next.headings[0]!
+  const saved = { documentId: next.id, headingId: heading.id, regionId: heading.regionId, scrollPercent: 0.6, readingTime: 20, updatedAt: 1 }
+  let finishProgress!: (progress: ReadingProgress) => void
+  vi.mocked(getProgress).mockReturnValueOnce(new Promise(resolve => { finishProgress = resolve }))
+  store.setMode('focus')
+
+  const opening = store.openDocument(next.id, { preserveFocus: true })
+  expect(store.currentDocument?.path).toBe('current.md')
+  finishProgress(saved)
+  await opening
+
+  expect(store.currentDocumentId).toBe(next.id)
+  expect(store.progress[next.id]).toEqual(saved)
+  expect(store.focusedRegionId).toBe(heading.regionId)
+  expect(store.mode).toBe('focus')
+})
+
+it('keeps the latest selection when an earlier progress read finishes late', async () => {
+  const store = useReaderStore()
+  await store.addOpenedFiles([
+    { path: 'slow.md', source: '# Slow' },
+    { path: 'latest.md', source: '# Latest' },
+  ], { persist: false })
+  const slow = store.documents.find(document => document.path === 'slow.md')!
+  const latestId = store.currentDocumentId!
+  let finishProgress!: (progress: ReadingProgress | null) => void
+  vi.mocked(getProgress).mockReturnValueOnce(new Promise(resolve => { finishProgress = resolve }))
+
+  const opening = store.openDocument(slow.id)
+  await store.openDocument(latestId)
+  finishProgress(null)
+  await opening
+
+  expect(store.currentDocumentId).toBe(latestId)
 })
 
 describe('path-only document rename', () => {
