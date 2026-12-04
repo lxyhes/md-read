@@ -36,7 +36,7 @@ const lines = computed(() => {
   if (!rows.length) return
   const center = height / 2
   const single = rows.length === 1
-  const step = Math.min(9, 28 / rows.length)
+  const step = Math.min(11, 40 / rows.length)
   const origin = (index: number) => center + (index - (rows.length - 1) / 2) * step
   const origins = rows.map((_, index) => origin(index))
   const pathFor = (y: number, index: number) => {
@@ -68,17 +68,18 @@ const lines = computed(() => {
     <svg ref="canvas" class="tree-connection-canvas" focusable="false">
       <template v-if="lines">
         <path v-if="lines.stem" class="tree-connection-stem" :d="lines.stem" />
-        <g v-for="branch in lines.branches" :key="branch.index">
-          <path class="tree-connection-halo" :d="branch.path" />
-          <path
-            class="tree-connection-branch"
-            :class="[`branch-tone-${(branch.index % 4) + 1}`, { 'is-summary-connection': branch.summary }]"
-            :style="{ '--branch-index': branch.index }"
-            pathLength="1"
-            stroke-dasharray="1"
-            :d="branch.path"
-          />
-        </g>
+        <!-- 先画完所有光晕再画线身：否则后一条线的光晕会盖住前面已画好的线。 -->
+        <path v-for="branch in lines.branches" :key="`halo-${branch.index}`" class="tree-connection-halo" :d="branch.path" />
+        <path
+          v-for="branch in lines.branches"
+          :key="branch.index"
+          class="tree-connection-branch"
+          :class="[`branch-tone-${(branch.index % 4) + 1}`, { 'is-summary-connection': branch.summary }]"
+          :style="{ '--branch-index': branch.index }"
+          pathLength="1"
+          stroke-dasharray="1"
+          :d="branch.path"
+        />
         <g v-if="lines.active" :key="selectedChild">
           <path class="tree-connection-halo is-active-halo" :d="lines.active" />
           <path class="tree-connection-active" pathLength="1" stroke-dasharray="1" :d="lines.active" />
