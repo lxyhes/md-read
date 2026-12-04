@@ -21,8 +21,8 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import AppIcon from './AppIcon.vue'
 import { parseWebPreviewAddress } from '../webPreviewAddress'
 
-const props = defineProps<{ url: string; session: string; name?: string; layoutKey?: string; compact?: boolean; draft?: { text: string; copied: Promise<boolean> } }>()
-const emit = defineEmits<{ close: []; external: [url: string]; navigate: [url: string]; 'open-web': [url: string]; 'draft-done': [] }>()
+const props = withDefaults(defineProps<{ url: string; session: string; active?: boolean; ai?: boolean; name?: string; layoutKey?: string; compact?: boolean; draft?: { text: string; copied: Promise<boolean> } }>(), { active: true })
+const emit = defineEmits<{ close: []; external: [url: string]; navigate: [url: string]; 'open-web': [url: string]; 'page-title': [title: string]; 'draft-done': [] }>()
 const native = isTauri()
 const surface = ref<HTMLElement | null>(null)
 const frame = ref<HTMLIFrameElement | null>(null)
@@ -35,7 +35,7 @@ const error = ref('')
 const delayed = ref(false)
 const feedback = ref('')
 const draftFeedback = ref('')
-const zoomKey = `moyue:web-preview-zoom:${props.session || 'web'}`
+const zoomKey = `moyue:web-preview-zoom:${props.ai ? props.session : 'web'}`
 const savedZoom = Number(localStorage.getItem(zoomKey) ?? 100)
 const zoomPercent = ref(Number.isInteger(savedZoom) && savedZoom >= 60 && savedZoom <= 150 ? savedZoom : 100)
 const zoomBusy = ref(false)
@@ -55,6 +55,7 @@ function command(action: string, url: string | null = null, zoom: number | null 
   queue = queue.then(async () => {
     if (action === 'resize') resizeQueued = false
     if (!alive && action !== 'close') return false
+    if (!props.active && (action === 'open' || action === 'resume' || action === 'resize')) return false
     const rect = action === 'open' || action === 'resume' || action === 'resize' ? bounds() : null
     if (action === 'resize' && (error.value || !rect)) return false
     await invoke<string | null>('web_preview', { action, session: props.session, url, bounds: rect, zoom })
@@ -65,9 +66,9 @@ function command(action: string, url: string | null = null, zoom: number | null 
         if (alive) feedback.value = String(cause)
         return false
       }
-      if (action === 'close') console.warn('收起网页预览失败', cause)
+      if (action === 'close' || action === 'park') console.warn('收起网页预览失败', cause)
       else if (alive) { error.value = String(cause); finished() }
-      if (action !== 'close') await invoke('web_preview', { action: 'close', session: props.session, url: null, bounds: null }).catch(() => {})
+      if (action !== 'close' && action !== 'park') await invoke('web_preview', { action: 'close', session: props.session, url: null, bounds: null }).catch(() => {})
       return false
     })
   return queue
@@ -137,17 +138,25 @@ function submitAddress() {
   address.value = url
   feedback.value = ''
   if (url === currentUrl.value && !error.value) return
-  if (props.session) emit('open-web', url)
+  if (props.ai) emit('open-web', url)
   else if (url === props.url) void open('open', url)
   else emit('navigate', url)
 }
 function scheduleResize() {
-  if (!native || !alive || !ready || error.value || resizeQueued) return
+  if (!native || !alive || !ready || !props.active || error.value || resizeQueued) return
   resizeQueued = true
   void command('resize')
 }
 watch(() => props.layoutKey, scheduleResize, { flush: 'post' })
 watch(() => props.url, () => { if (ready) void open('open') })
+watch(() => props.active, async active => {
+  if (!native || !ready) return
+  if (!active) {
+    await command('park')
+  } else if (await command('resume', props.url) && zoomPercent.value !== 100) {
+    await command('zoom', null, zoomPercent.value / 100)
+  }
+}, { flush: 'post' })
 watch(currentUrl, (url) => { if (!addressFocused.value) address.value = url })
 
 watch([draftReady, () => props.draft], ([canFill, draft], _, onCleanup) => {
@@ -190,13 +199,18 @@ onMounted(async () => {
     const subscriptions = await Promise.all([
       listen<{ session: string; title?: string; url?: string; loading?: boolean }>('web-preview-update', ({ payload }) => {
         if (!alive || payload.session !== props.session) return
-        if (payload.title) title.value = payload.title
+        if (payload.title) {
+          title.value = payload.title
+          if (!props.ai) emit('page-title', payload.title)
+        }
         if (payload.url) currentUrl.value = payload.url
         if (payload.loading === false) finished()
         else if (payload.loading === true) startLoading()
       }),
       listen<{ session: string; url: string }>('web-preview-popup', ({ payload }) => {
-        if (alive && payload.session === props.session) emit('navigate', payload.url)
+        if (!alive || !props.active || payload.session !== props.session) return
+        if (props.ai) emit('navigate', payload.url)
+        else emit('open-web', payload.url)
       }),
     ]).catch(() => [] as UnlistenFn[])
     if (!alive) { subscriptions.forEach((stop) => stop()); return }
@@ -206,7 +220,7 @@ onMounted(async () => {
   }
   if (alive) {
     ready = true
-    await open(props.session ? 'resume' : 'open')
+    if (props.active) await open(props.ai ? 'resume' : 'open')
     if (alive && native) draftReady.value = true
   }
 })
@@ -217,7 +231,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section class="web-preview-panel" :class="{ 'is-compact': compact }" :aria-label="name ?? '网页预览'">
+  <section v-show="props.active" class="web-preview-panel" :class="{ 'is-compact': compact }" :aria-label="name ?? '网页预览'">
     <header class="web-preview-header">
       <div class="web-preview-heading">
         <AppIcon name="external" :size="16" /><strong :title="title">{{ name ?? title }}</strong>

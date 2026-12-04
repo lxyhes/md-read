@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createPinia } from 'pinia'
 import { createApp, nextTick } from 'vue'
+import { invoke } from '@tauri-apps/api/core'
 import App from './App.vue'
 import { activeAppDialog, confirmAppAction, resolveAppDialog } from './appDialog'
 import { deleteSystemEntry, listFileSystemEntries } from './fileService'
@@ -114,6 +115,68 @@ it('opens word count using the WebView dialog fallback', async () => {
   expect(dialog.textContent).toContain('正文字符')
   pressEnter(dialog)
   await vi.waitFor(() => expect((dialog as HTMLElement).style.display).toBe('none'))
+})
+
+it('keeps resource tabs open when switching tabs and opening an AI session', async () => {
+  const aiMenu = await findButton('button', '打开 AI')
+  const resourcesMenu = await findButton('button', 'AI 工具与资讯')
+  expect(aiMenu.nextElementSibling).toBe(resourcesMenu)
+
+  const resources = [
+    ['AI 工具集', 'https://ai-bot.cn/', 'ai-bot'],
+    ['Toolify 工具导航', 'https://www.toolify.ai/zh/category', 'toolify'],
+    ['每日 AI 资讯', 'https://ai-bot.cn/daily-ai-news/', 'ai-bot'],
+    ['AIHOT', 'https://aihot.news/', 'aihot'],
+    ['机器之心', 'https://www.jiqizhixin.com/', 'jiqizhixin'],
+    ['Hugging Face Spaces', 'https://huggingface.co/spaces', 'hugging-face'],
+    ['量子位', 'https://www.qbitai.com/', 'qbitai'],
+    ['GitHub 热门项目', 'https://github.com/trending', 'github'],
+    ['HelloGitHub', 'https://hellogithub.com/', 'hellogithub'],
+    ['MDN Web 文档', 'https://developer.mozilla.org/zh-CN/', 'mdn'],
+    ['Can I use 兼容性', 'https://caniuse.com/', 'caniuse'],
+    ['PageSpeed Insights', 'https://pagespeed.web.dev/', 'pagespeed'],
+    ['web.dev', 'https://web.dev/', 'web-dev'],
+    ['Iconify 图标库', 'https://icon-sets.iconify.design/', 'iconify'],
+  ]
+  for (const [index, [name, url, logo]] of resources.entries()) {
+    resourcesMenu.click()
+    const resource = await findButton('.web-resources-menu button', name)
+    expect(resource.querySelector('img')?.getAttribute('src')).toContain(`/web-sites/${logo}.png`)
+    resource.click()
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith('web_preview', expect.objectContaining({
+      action: 'open', session: `web-${index + 1}`, url,
+    })))
+  }
+  const browserTabs = '[aria-label="浏览器标签"]'
+  expect(host.querySelectorAll(`${browserTabs} button[aria-pressed]`)).toHaveLength(resources.length)
+  expect(invoke).toHaveBeenCalledWith('web_preview', expect.objectContaining({ action: 'park', session: 'web-1' }))
+  expect(invoke).not.toHaveBeenCalledWith('web_preview', expect.objectContaining({ action: 'close', session: 'web-1' }))
+
+  const firstTab = await findButton(`${browserTabs} button`, 'AI 工具集')
+  firstTab.click()
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith('web_preview', expect.objectContaining({
+    action: 'resume', session: 'web-1', url: 'https://ai-bot.cn/',
+  })))
+  expect(firstTab.getAttribute('aria-pressed')).toBe('true')
+
+  host.querySelector<HTMLButtonElement>(`${browserTabs} button[aria-label="关闭 AI 工具集"]`)!.click()
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith('web_preview', expect.objectContaining({ action: 'close', session: 'web-1' })))
+  const nextTab = await findButton(`${browserTabs} button`, 'Toolify 工具导航')
+  expect(nextTab.getAttribute('aria-pressed')).toBe('true')
+
+  aiMenu.click()
+  await findButton('.ai-web-menu button', 'DeepSeek')
+  const foreignModels = ['ChatGPT', 'Claude', 'Gemini', 'Perplexity']
+  const buttons = await Promise.all(foreignModels.map(name => findButton('.ai-web-menu button', name)))
+  for (const [index, button] of buttons.entries()) {
+    expect(button.querySelector('img')?.getAttribute('src')).toContain(`${foreignModels[index].toLowerCase()}.png`)
+  }
+  const [chatgpt] = buttons
+  chatgpt.click()
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith('web_preview', expect.objectContaining({
+    action: 'resume', session: 'chatgpt', url: 'https://chatgpt.com/',
+  })))
+  expect(host.querySelectorAll(`${browserTabs} button[aria-pressed]`)).toHaveLength(resources.length - 1)
 })
 
 it('accepts Enter as the default for a regular confirmation and preserves focused button behavior', async () => {

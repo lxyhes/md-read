@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { domesticAiWebModels, type AiWebModel } from '../aiWebModels'
+import { aiWebModelGroups, type AiWebModel } from '../aiWebModels'
 import AppDropdown from './AppDropdown.vue'
 import AppIcon from './AppIcon.vue'
 
@@ -23,12 +23,15 @@ const emit = defineEmits<{ select: [model: AiWebModel] }>()
       </button>
     </template>
     <template #menu>
-      <button v-for="model in domesticAiWebModels" :key="model.id" type="button" class="ai-web-option"
-        @keydown.enter.stop @click="emit('select', model)">
-        <img :src="model.logo" alt="" width="28" height="28" />
-        <span>{{ model.name }}</span>
-        <small v-if="props.previews.some(({ id }) => id === model.id)">已打开</small>
-      </button>
+      <template v-for="group in aiWebModelGroups" :key="group.name">
+        <div class="ai-web-group-label">{{ group.name }}</div>
+        <button v-for="model in group.models" :key="model.id" type="button" class="ai-web-option"
+          @keydown.enter.stop @click="emit('select', model)">
+          <img :src="model.logo" alt="" width="28" height="28" />
+          <span>{{ model.name }}</span>
+          <small v-if="props.previews.some(({ id }) => id === model.id)">已打开</small>
+        </button>
+      </template>
     </template>
   </AppDropdown>
 </template>
@@ -68,6 +71,13 @@ const emit = defineEmits<{ select: [model: AiWebModel] }>()
   font: 500 12px/1.3 var(--ui-font);
   text-align: center;
   cursor: pointer;
+}
+
+.ai-web-group-label {
+  grid-column: 1 / -1;
+  padding: 4px 6px 0;
+  color: var(--muted);
+  font: 500 11px/1.4 var(--ui-font);
 }
 
 .ai-web-option:has(small),

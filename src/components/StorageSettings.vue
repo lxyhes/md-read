@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { invoke, isTauri } from '@tauri-apps/api/core'
-import { domesticAiWebModels, type AiWebModel } from '../aiWebModels'
+import { aiWebModels, type AiWebModel } from '../aiWebModels'
 import { confirmAppAction } from '../appDialog'
 import { compactDatabase, inspectDatabaseStorage } from '../persistence'
 import Button from './AppButton.vue'
@@ -33,7 +33,7 @@ function siteStorage(model: AiWebModel, clear = false) {
 async function refresh() {
   const [db, web] = await Promise.allSettled([
     inspectDatabaseStorage(),
-    Promise.all(domesticAiWebModels.map(async (model): Promise<SiteUsage> => {
+    Promise.all(aiWebModels.map(async (model): Promise<SiteUsage> => {
       try { return { model, usage: await siteStorage(model) } }
       catch (error) { return { model, error: String(error) } }
     })),

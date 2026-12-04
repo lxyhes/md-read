@@ -88,6 +88,7 @@ import { knowledgeOverviewMatches, type KnowledgeSearchMatch } from './knowledge
 import { aiEndpoint, aiPayload, aiRequestErrorMessage, aiResponseText, aiTemperature, DEFAULT_OLLAMA_CHAT_MODEL, defaultAiSettings, ollamaModelNames, ollamaReasoningLevels, ollamaShowEndpoint, ollamaTagsEndpoint, openAiModelNames, openAiModelsEndpoint, openAiReasoningLevels, type AiMessage, type AiReasoning, type AiSettings } from './aiProvider'
 import type { AiWebModel } from './aiWebModels'
 import { parseWebPreviewAddress } from './webPreviewAddress'
+import { webResourceGroups } from './webResourceSites'
 import { availableKnowledgeSourceIds, citationRegionId, citationState, citationsForMatches, createKnowledgeId, createKnowledgeMessage, filterKnowledgeConversations, isKnowledgeCapabilityQuestion, knowledgeAnswerLines, knowledgeArticleReview, knowledgeCitationContext, knowledgeDocumentOverview, knowledgeRetrievalQuery, localDayKey, messagesForKnowledgeQuestion, migrateKnowledgeCitation, migrateKnowledgeDocument, recentKnowledgeContext, summarizeKnowledgeActivity, titleForKnowledgeQuestion, validatedKnowledgeAnswer, type KnowledgeActivity, type KnowledgeCitation, type KnowledgeConversation, type KnowledgeMessage } from './knowledgeConversations'
 import { deleteKnowledgeConversation, loadAppSetting, loadDurableData, loadKnowledgeActivity, loadKnowledgeConversations, recordKnowledgeAnswer, saveAppSetting, saveDurableData, saveKnowledgeConversation } from './persistence'
 import { defaultToolSettings, enabledKnowledgeTools, knowledgeTools, knowledgeToolsSchema, type KnowledgeToolId, type ToolSettings } from './tools'
@@ -135,7 +136,9 @@ function getControlPopupContainer(trigger?: HTMLElement) {
 }
 const exportAppContext = getCurrentInstance()!.appContext
 const view = ref<View>('library')
-const webPreviewUrl = ref('')
+const webTabs = ref<{ id: string; url: string; title: string }[]>([])
+const activeWebTabId = ref<string>()
+let nextWebTabId = 0
 const aiWebPreviews = ref<{ id: AiWebModel['id']; name: string; url: string; logo: string }[]>([])
 const activeAiWebId = ref<AiWebModel['id']>()
 const previousAiWebId = ref<AiWebModel['id']>()
@@ -143,7 +146,6 @@ const aiWebDraft = shallowRef<{ session: AiWebModel['id']; text: string; copied:
 const aiWebCompare = ref(true)
 const webPreviewContentWidth = ref(0)
 watch(view, (next) => {
-  if (next !== 'reader') webPreviewUrl.value = ''
   if (next === 'knowledge') void loadKnowledgeBubble().catch(() => { /* The component reports errors when rendered. */ })
 })
 const libraryTab = ref<'home' | 'all'>('all')
@@ -487,7 +489,7 @@ const editorStatusbarVisible = ref(true)
 const editorEmojiPickerOpen = ref(false)
 const editorAlwaysOnTop = ref(false)
 const webPreviewsBlocked = computed(() => Boolean(editorOpen.value || searchOpen.value || quickOpenOpen.value || viewer.value || wordCountOpen.value || fileProperties.value || deleteConfirmation.value))
-const hasWebPreviews = computed(() => view.value === 'reader' && !webPreviewsBlocked.value && !activeAppDialog.value && Boolean(webPreviewUrl.value || aiWebPreviews.value.length))
+const hasWebPreviews = computed(() => view.value === 'reader' && !webPreviewsBlocked.value && !activeAppDialog.value && Boolean(webTabs.value.length || aiWebPreviews.value.length))
 watch(hasWebPreviews, (visible) => {
   if (visible) return
   aiWebDraft.value = undefined
@@ -503,9 +505,6 @@ const visibleAiWebPreviews = computed(() => {
   return other ? [active, other] : [active]
 })
 const aiWebLayoutKey = computed(() => visibleAiWebPreviews.value.map(({ id }) => id).join(','))
-watch(webPreviewsBlocked, (blocked) => {
-  if (blocked) webPreviewUrl.value = ''
-})
 const editorFindOpen = ref(false)
 const editorFindQuery = ref('')
 const editorFindReplacement = ref('')
@@ -1178,7 +1177,7 @@ async function openExternalLink(url: string, sourceDocument = store.currentDocum
   if (!normalized) return
   if (/^(?:https?:|mailto:|tel:|\/\/)/i.test(normalized)) {
     if (/^(?:https?:|\/\/)/i.test(normalized)) {
-      webPreviewUrl.value = normalized.startsWith('//') ? `https:${normalized}` : normalized
+      openWebTab(normalized)
       return
     }
     if (!isTauriRuntime()) {
@@ -1242,12 +1241,25 @@ async function openPreviewInBrowser(url: string) {
   if (isTauriRuntime()) await invoke('open_external_url', { url }).catch(() => notify('链接打开失败，请检查链接地址'))
   else window.open(url, '_blank', 'noopener,noreferrer')
 }
+function openWebTab(address: string, title?: string) {
+  const url = parseWebPreviewAddress(address)
+  if (!url) {
+    notify('请输入有效的 HTTP 或 HTTPS 网址')
+    return
+  }
+  const id = `web-${++nextWebTabId}`
+  webTabs.value.push({ id, url, title: title ?? new URL(url).hostname })
+  activeWebTabId.value = id
+}
+function closeWebTab(id: string) {
+  const index = webTabs.value.findIndex(tab => tab.id === id)
+  if (index === -1) return
+  webTabs.value.splice(index, 1)
+  if (activeWebTabId.value === id) activeWebTabId.value = (webTabs.value[index] ?? webTabs.value[index - 1])?.id
+}
 async function openWebAddress() {
   const input = await promptAppText({ title: '打开网页', inputLabel: '网址', defaultValue: '', confirmLabel: '打开' })
-  if (input === null) return
-  const url = parseWebPreviewAddress(input)
-  if (url) webPreviewUrl.value = url
-  else notify('请输入有效的 HTTP 或 HTTPS 网址')
+  if (input !== null) openWebTab(input)
 }
 function directoryOf(path: string) {
   const normalized = normalizedPath(path)
@@ -7270,7 +7282,7 @@ async function captureSelection(event: MouseEvent) {
 }
 
 function openAiWebModel(model: AiWebModel) {
-  webPreviewUrl.value = ''
+  activeWebTabId.value = undefined
   if (!aiWebPreviews.value.some(({ id }) => id === model.id)) {
     aiWebPreviews.value.push({ ...model })
   }
@@ -7287,6 +7299,7 @@ function selectAiWebModel(id: AiWebModel['id']) {
 function closeAiWebModel(id: AiWebModel['id']) {
   if (aiWebDraft.value?.session === id) aiWebDraft.value = undefined
   aiWebPreviews.value = aiWebPreviews.value.filter((preview) => preview.id !== id)
+  if (!aiWebPreviews.value.length && !activeWebTabId.value) activeWebTabId.value = webTabs.value.at(-1)?.id
   if (id === activeAiWebId.value) {
     activeAiWebId.value = aiWebPreviews.value.find((preview) => preview.id === previousAiWebId.value)?.id
       ?? aiWebPreviews.value[0]?.id
@@ -8148,6 +8161,21 @@ async function requestFullscreen() {
                     </AppDropdown>
                     <FontPicker class="reader-toolbar-font-picker" compact label="正文字体" :model-value="store.readerSettings.fontFamily" :fallback-family="defaultTokens.reader.fontFamily" @update:model-value="store.updateSettings({ fontFamily: $event })" />
                     <AiWebMenu :previews="aiWebPreviews" @select="openAiWebModel" />
+                    <AppDropdown panel-class="reader-more-popover web-resources-menu" position="br" focus-on-open initial-focus="button">
+                      <template #default="{ open }">
+                        <button type="button" :aria-expanded="open" @keydown.enter.stop>AI 工具与资讯</button>
+                      </template>
+                      <template #menu>
+                        <template v-for="group in webResourceGroups" :key="group.name">
+                          <div class="web-site-group">{{ group.name }}</div>
+                          <button v-for="site in group.sites" :key="site.url" type="button" class="web-site-option"
+                            @keydown.enter.stop @click="openWebTab(site.url, site.name)">
+                            <img :src="site.logo" alt="" width="18" height="18" />
+                            {{ site.name }}
+                          </button>
+                        </template>
+                      </template>
+                    </AppDropdown>
                     <button type="button" @keydown.enter.stop @click="openWebAddress">打开网页</button>
                     <button v-if="(hasWebPreviews || readerDisplayMode === 'html') && readerSidebarAvailable" type="button" aria-controls="reader-sidebar"
                       :aria-expanded="!outlinePanelCollapsed && leftPanelTab === 'outline'"
@@ -8444,10 +8472,22 @@ async function requestFullscreen() {
         <div v-show="settingsTab === 'shortcuts'" class="settings-card shortcuts-card"><span class="section-kicker">快捷操作</span><h2>快捷键</h2><div class="shortcut-row"><span>全局搜索</span><kbd>Ctrl / Cmd + K</kbd></div><div class="shortcut-row"><span>当前文档搜索</span><kbd>Ctrl / Cmd + F</kbd></div><div class="shortcut-row"><span>阅读缩放</span><kbd>Ctrl / Cmd + + / -</kbd></div><div class="shortcut-row"><span>专注模式</span><kbd>F</kbd></div><div class="shortcut-row"><span>退出聚焦</span><kbd>Esc</kbd></div><div class="shortcut-row"><span>切换区域</span><kbd>↑ ↓</kbd></div></div><div v-show="settingsTab === 'extensions'" class="settings-card extensions-card"><div class="extensions-head"><div><span class="section-kicker">插件中心</span><h2>插件扩展</h2></div><Button class="ghost-button" type="secondary" @click="notify('插件运行时将在后续版本启用')"><template #icon><AppIcon name="plugin" :size="14" /></template>打开插件目录</Button></div><div class="extension-filter"><AppIcon name="search" :size="14" /><span>按需扩展阅读能力</span></div><div class="extension-list"><div class="extension-item"><span class="extension-icon purple"><AppIcon name="sparkle" :size="17" /></span><span><b>AI 阅读助手</b><small>总结、解释与问答适配器</small></span><Button type="secondary" @click="notify('请先在翻译与解释中配置服务')">配置</Button></div><div class="extension-item"><span class="extension-icon green"><AppIcon name="download" :size="17" /></span><span><b>导出增强</b><small>为阅读内容准备更多导出格式</small></span><Button type="secondary" @click="notify('导出增强将在下一阶段接入')">安装</Button></div><div class="extension-item"><span class="extension-icon pink"><AppIcon name="components" :size="17" /></span><span><b>思维导图</b><small>把长文转换为结构化视图</small></span><Button type="secondary" @click="notify('插件运行时暂未启用')">安装</Button></div></div><div class="knowledge-tools-card"><div class="knowledge-tools-head"><div><span class="section-kicker">知识库工具</span><h2>问答辅助能力</h2></div><span class="muted-copy">已启用 {{ enabledToolCount }} 项</span></div><p class="muted-copy">在知识库问答时，AI 可按需调用以下工具获取补充信息。工具默认关闭，开启后才会生效；工具结果仅作参考，不会冒充资料原文。</p><div class="knowledge-tools-list"><div class="knowledge-tool-item"><span class="knowledge-tool-icon"><AppIcon name="search" :size="16" /></span><span class="knowledge-tool-info"><b>联网检索</b><small>在互联网上检索公开信息，作为补充证据</small></span><Switch v-model:checked="toolSettings.enabled.web_search" aria-label="联网检索" @change="persistToolSettings" /></div><div class="knowledge-tool-item"><span class="knowledge-tool-icon"><AppIcon name="link" :size="16" /></span><span class="knowledge-tool-info"><b>网页抓取</b><small>抓取指定公开网页的文本内容</small></span><Switch v-model:checked="toolSettings.enabled.fetch_url" aria-label="网页抓取" @change="persistToolSettings" /></div><div class="knowledge-tool-item"><span class="knowledge-tool-icon"><AppIcon name="file" :size="16" /></span><span class="knowledge-tool-info"><b>读取资料原文</b><small>读取当前知识库收录文档的原文（仅限已收录）</small></span><Switch v-model:checked="toolSettings.enabled.read_file" aria-label="读取资料原文" @change="persistToolSettings" /></div><div class="knowledge-tool-item"><span class="knowledge-tool-icon"><AppIcon name="components" :size="16" /></span><span class="knowledge-tool-info"><b>自定义 HTTP 请求</b><small>调用自定义 HTTP API（需配置基础地址）</small></span><Switch v-model:checked="toolSettings.enabled.http_request" aria-label="自定义 HTTP 请求" @change="persistToolSettings" /></div></div><div v-if="toolSettings.enabled.http_request" class="knowledge-tool-config"><label class="setting-input">基础地址<Input v-model="toolSettings.httpUrl" spellcheck="false" placeholder="https://api.example.com/v1" @change="persistToolSettings" /></label><label class="setting-input">接口密钥<InputPassword v-model:value="toolSettings.httpKey" autocomplete="off" placeholder="可选，仅当前会话使用" @change="persistToolSettings" /></label><p class="muted-copy">仅允许公开的 http/https 地址；相对路径会拼接在基础地址之后。</p></div></div></div></div></section>
       <ClipboardManager v-show="view === 'clipboard'" @notify="notify" />
     </main>
-    <WebPreviewDock v-if="hasWebPreviews" :columns="!webPreviewUrl && visibleAiWebPreviews.length === 2 ? 2 : 1"
+    <WebPreviewDock v-if="webTabs.length || hasWebPreviews" v-show="hasWebPreviews" :columns="!activeWebTabId && visibleAiWebPreviews.length === 2 ? 2 : 1"
       @resize-content="webPreviewContentWidth = $event">
-      <template v-if="!webPreviewUrl" #toolbar>
-        <div class="ai-web-switcher">
+      <template #toolbar>
+        <div v-if="webTabs.length" class="ai-web-switcher">
+          <div class="ai-web-tabs" role="group" aria-label="浏览器标签">
+            <div v-for="tab in webTabs" :key="tab.id" class="ai-web-tab" :class="{ active: tab.id === activeWebTabId }">
+              <button type="button" class="web-tab-title" :aria-pressed="tab.id === activeWebTabId" :title="tab.title"
+                @keydown.enter.stop @click="activeWebTabId = tab.id">{{ tab.title }}</button>
+              <button type="button" class="ai-web-tab-close" :aria-label="`关闭 ${tab.title}`"
+                @keydown.enter.stop @click="closeWebTab(tab.id)"><AppIcon name="close" :size="12" /></button>
+            </div>
+          </div>
+          <button type="button" aria-label="新建网页标签" title="新建网页标签" @keydown.enter.stop @click="openWebAddress"><AppIcon name="plus" :size="15" /></button>
+          <button v-if="activeWebTabId && aiWebPreviews.length" type="button" @keydown.enter.stop @click="activeWebTabId = undefined">AI 会话</button>
+        </div>
+        <div v-if="!activeWebTabId" class="ai-web-switcher">
           <div class="ai-web-tabs" role="group" aria-label="已打开的 AI">
             <div v-for="preview in aiWebPreviews" :key="preview.id" class="ai-web-tab"
               :class="{ active: preview.id === activeAiWebId, compared: visibleAiWebPreviews[1]?.id === preview.id }">
@@ -8468,13 +8508,13 @@ async function requestFullscreen() {
           </div>
         </div>
       </template>
-      <WebPreviewPanel v-if="webPreviewUrl" :url="webPreviewUrl" session=""
-        @close="webPreviewUrl = ''" @navigate="webPreviewUrl = $event" @external="openPreviewInBrowser" />
-      <template v-else>
+      <WebPreviewPanel v-for="tab in webTabs" :key="tab.id" :url="tab.url" :session="tab.id" :active="hasWebPreviews && tab.id === activeWebTabId"
+        @close="closeWebTab(tab.id)" @navigate="tab.url = $event" @page-title="tab.title = $event" @open-web="openWebTab" @external="openPreviewInBrowser" />
+      <template v-if="hasWebPreviews && !activeWebTabId">
         <WebPreviewPanel v-for="preview in visibleAiWebPreviews" :key="preview.id"
-          :url="preview.url" :session="preview.id" :name="preview.name" :layout-key="aiWebLayoutKey" :compact="visibleAiWebPreviews.length > 1"
+          :url="preview.url" :session="preview.id" :name="preview.name" :layout-key="aiWebLayoutKey" :compact="visibleAiWebPreviews.length > 1" ai
           :draft="aiWebDraft?.session === preview.id ? aiWebDraft : undefined" @draft-done="aiWebDraft = undefined"
-          @close="closeAiWebModel(preview.id)" @navigate="preview.url = $event" @open-web="webPreviewUrl = $event" @external="openPreviewInBrowser" />
+          @close="closeAiWebModel(preview.id)" @navigate="preview.url = $event" @open-web="openWebTab" @external="openPreviewInBrowser" />
       </template>
     </WebPreviewDock>
 
@@ -8667,5 +8707,10 @@ async function requestFullscreen() {
 .ai-web-switcher button:disabled { opacity: .45; }
 .ai-web-tab-name { display: flex; align-items: center; gap: 5px; }
 .ai-web-tab-name img { border-radius: 3px; object-fit: contain; }
+:global(.reader-more-popover.web-resources-menu) { max-height: min(70vh, 410px); overflow-y: auto; }
+.web-site-group { padding: 5px 9px 2px; color: var(--muted); font: 500 11px/1.4 var(--ui-font); }
+.web-site-option { display: flex; align-items: center; gap: 7px; }
+.web-site-option img { flex: none; border-radius: 4px; background: #fff; object-fit: contain; }
+.web-tab-title { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
 .ai-web-switcher .ai-web-tab-close { display: grid; place-items: center; padding-inline: 5px; color: var(--muted); }
 </style>

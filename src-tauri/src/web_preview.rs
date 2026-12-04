@@ -2,20 +2,23 @@ use serde::Deserialize;
 use tauri::{Emitter, Manager, WebviewBuilder, WebviewUrl};
 
 const LABEL: &str = "link-preview";
+const WEB_LABEL_PREFIX: &str = "web-preview-";
 const AI_LABEL_PREFIX: &str = "ai-preview-";
 static AI_SESSIONS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn dismiss_preview(view: &tauri::Webview) -> tauri::Result<()> {
+fn park_preview(view: &tauri::Webview) -> tauri::Result<()> {
     // Keep a retained child outside the visible window even if the platform shows it again.
     let hidden = view.hide();
     let parked = view.set_bounds(tauri::Rect {
         position: tauri::LogicalPosition::new(-1.0, -1.0).into(),
         size: tauri::LogicalSize::new(1.0, 1.0).into(),
     });
-    if view.label() == LABEL {
-        return view.close();
-    }
     hidden.or(parked)
+}
+
+fn web_tab_id(session: &str) -> Option<u32> {
+    let id = session.strip_prefix("web-")?.parse::<u32>().ok()?;
+    (id > 0 && session == format!("web-{id}")).then_some(id)
 }
 
 #[derive(Deserialize)]
@@ -64,6 +67,10 @@ fn ai_draft_origin(session: &str) -> Option<&'static str> {
         "zhida" => Some("https://zhida.zhihu.com"),
         "mimo" => Some("https://aistudio.xiaomimimo.com"),
         "longcat" => Some("https://longcat.chat"),
+        "chatgpt" => Some("https://chatgpt.com"),
+        "claude" => Some("https://claude.ai"),
+        "gemini" => Some("https://gemini.google.com"),
+        "perplex" => Some("https://www.perplexity.ai"),
         _ => None,
     }
 }
@@ -174,12 +181,13 @@ pub async fn ai_web_storage(app: tauri::AppHandle, webview: tauri::Webview, sess
 pub async fn web_preview(app: tauri::AppHandle, webview: tauri::Webview, action: String, url: Option<String>, bounds: Option<Bounds>, session: String, zoom: Option<f64>, draft: Option<String>) -> Result<Option<String>, String> {
     // Remote pages must never be able to control the reader or create other webviews.
     if webview.label() != "main" { return Err("仅阅读器可控制网页预览".into()); }
+    let ai = ai_draft_origin(&session).is_some();
     let label = match session.as_str() {
         "" => LABEL.to_owned(),
-        session if ai_draft_origin(session).is_some() => format!("{AI_LABEL_PREFIX}{session}"),
+        session if ai => format!("{AI_LABEL_PREFIX}{session}"),
+        session if web_tab_id(session).is_some() => format!("{WEB_LABEL_PREFIX}{session}"),
         _ => return Err("未知网页会话".into()),
     };
-    let ai = !session.is_empty();
     let result = match action.as_str() {
         "fill-draft" => {
             let origin = ai_draft_origin(&session).ok_or("仅支持内置 AI 网页")?;
@@ -202,12 +210,16 @@ pub async fn web_preview(app: tauri::AppHandle, webview: tauri::Webview, action:
             validate_preview_url(&url, ai)?;
             return Ok(Some(url.into()));
         }
-        "close" => app.get_webview(&label).as_ref().map(dismiss_preview).unwrap_or(Ok(())),
+        "park" => app.get_webview(&label).as_ref().map(park_preview).unwrap_or(Ok(())),
+        "close" => app.get_webview(&label).map(|child| {
+            let parked = park_preview(&child);
+            if ai { parked } else { child.close() }
+        }).unwrap_or(Ok(())),
         "hide-all" => {
             let mut result = Ok(());
             for child in webview.window().webviews() {
-                if child.label() == LABEL || child.label().starts_with(AI_LABEL_PREFIX) {
-                    result = dismiss_preview(&child).and(result);
+                if child.label() == LABEL || child.label().starts_with(AI_LABEL_PREFIX) || child.label().starts_with(WEB_LABEL_PREFIX) {
+                    result = park_preview(&child).and(result);
                 }
             }
             result
@@ -304,6 +316,13 @@ pub async fn web_preview(app: tauri::AppHandle, webview: tauri::Webview, action:
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn accepts_only_canonical_browser_tab_ids() {
+        assert_eq!(web_tab_id("web-42"), Some(42));
+        for invalid in ["", "claude", "web-0", "web-01", "web-+1", "web-../1", "web-4294967296"] {
+            assert_eq!(web_tab_id(invalid), None);
+        }
+    }
     #[test]
     fn preserves_video_timestamps_and_rejects_privileged_schemes() {
         let url = "https://b.quark.cn/apps/course?debug=0&fid=example#?seek_t=3778";
