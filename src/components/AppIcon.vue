@@ -37,8 +37,6 @@ import {
   ItalicOutlined,
   LeftOutlined,
   LinkOutlined,
-  MenuFoldOutlined,
-  MenuUnfoldOutlined,
   MinusOutlined,
   OrderedListOutlined,
   PictureOutlined,
@@ -114,8 +112,6 @@ const icons = {
   table: TableOutlined,
   image: PictureOutlined,
   info: InfoCircleOutlined,
-  'sidebar-collapse': MenuFoldOutlined,
-  'sidebar-expand': MenuUnfoldOutlined,
   type: FontSizeOutlined,
   components: AppstoreOutlined,
   cut: ScissorOutlined,
@@ -129,12 +125,12 @@ const icons = {
   'task-list': CheckCircleOutlined,
 }
 
-export type AppIconName = keyof typeof icons | 'logo' | 'sparkle' | 'palette' | 'plugin'
+export type AppIconName = keyof typeof icons | 'logo' | 'sparkle' | 'palette' | 'plugin' | 'sidebar'
 
 const props = withDefaults(defineProps<{ name: AppIconName; size?: number }>(), { size: 16 })
 const frameworkIcon = computed(() => {
   const { name } = props
-  if (name === 'logo' || name === 'sparkle' || name === 'palette' || name === 'plugin') return undefined
+  if (name === 'logo' || name === 'sparkle' || name === 'palette' || name === 'plugin' || name === 'sidebar') return undefined
   return icons[name]
 })
 </script>
@@ -158,7 +154,7 @@ const frameworkIcon = computed(() => {
     viewBox="0 0 24 24"
     fill="none"
     stroke="currentColor"
-    stroke-width="1.75"
+    :stroke-width="name === 'sidebar' ? 1.25 : 1.75"
     stroke-linecap="round"
     stroke-linejoin="round"
     aria-hidden="true"
@@ -176,6 +172,10 @@ const frameworkIcon = computed(() => {
     </template>
     <template v-else-if="name === 'plugin'">
       <path d="M9 5V4a2 2 0 0 1 4 0v1h5a1 1 0 0 1 1 1v4h1a2 2 0 0 1 0 4h-1v5a1 1 0 0 1-1 1h-4v-1a2 2 0 0 0-4 0v1H5a1 1 0 0 1-1-1v-5h1a2 2 0 0 0 0-4H4V6a1 1 0 0 1 1-1h4Z" />
+    </template>
+    <template v-else-if="name === 'sidebar'">
+      <rect x="3" y="4" width="18" height="16" rx="3" />
+      <path d="M9 4v16" />
     </template>
   </svg>
 </template>

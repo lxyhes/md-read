@@ -7,6 +7,48 @@ import { useReaderStore } from './stores/reader'
 
 vi.mock('./startup', () => ({ startupStylesReady: Promise.resolve() }))
 
+it('toggles the toolbar and reader sidebar between expanded and collapsed states', async () => {
+  const pinia = createPinia()
+  const store = useReaderStore(pinia)
+  vi.spyOn(store, 'bootstrap').mockResolvedValue()
+  await store.addOpenedFiles([{ path: 'sidebar.md', source: '# Sidebar' }], { persist: false })
+
+  const host = document.createElement('div')
+  document.body.append(host)
+  const app = createApp(App).use(pinia)
+  app.mount(host)
+  try {
+    await vi.waitFor(() => expect(host.querySelector('.outline-panel-toggle')).not.toBeNull())
+    const rail = host.querySelector<HTMLButtonElement>('.rail-collapse')!
+    expect(rail.getAttribute('aria-expanded')).toBe('true')
+    rail.click()
+    await nextTick()
+    expect(rail.getAttribute('aria-expanded')).toBe('false')
+    expect(host.querySelector('#workspace-rail')?.getAttribute('style')).toContain('display: none')
+    rail.click()
+    await nextTick()
+    expect(rail.getAttribute('aria-expanded')).toBe('true')
+
+    host.querySelector<HTMLButtonElement>('.outline-panel-toggle')!.click()
+    await nextTick()
+    const expand = host.querySelector<HTMLButtonElement>('.reader-tabbar > .outline-panel-expand:first-child')!
+    expect(expand.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(expand)
+    expect(host.querySelector('#reader-sidebar')?.classList.contains('is-collapsed')).toBe(true)
+
+    expand.click()
+    await nextTick()
+    const collapse = host.querySelector<HTMLButtonElement>('.outline-panel-toggle')!
+    expect(collapse.getAttribute('aria-expanded')).toBe('true')
+    expect(document.activeElement).toBe(collapse)
+    expect(host.querySelector('#reader-sidebar')?.classList.contains('is-collapsed')).toBe(false)
+  } finally {
+    app.unmount()
+    host.remove()
+    localStorage.clear()
+  }
+})
+
 it('indents skipped heading depths by their actual nesting and collapses the matching branch', async () => {
   const pinia = createPinia()
   const store = useReaderStore(pinia)

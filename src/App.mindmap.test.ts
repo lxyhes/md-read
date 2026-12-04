@@ -1,11 +1,18 @@
 // @vitest-environment happy-dom
 import { expect, it, vi } from 'vitest'
 import { createPinia } from 'pinia'
-import { createApp, nextTick } from 'vue'
+import { createApp, defineComponent, h, nextTick } from 'vue'
 import App from './App.vue'
 import { useReaderStore } from './stores/reader'
 
 vi.mock('./startup', () => ({ startupStylesReady: Promise.resolve() }))
+vi.mock(import('./components/WebPreviewPanel.vue'), async importOriginal => ({
+  ...await importOriginal(),
+  default: defineComponent({
+    props: { url: String, active: Boolean },
+    setup: props => () => props.active ? h('div', { 'data-preview-url': props.url }) : null,
+  }),
+}))
 
 it('keeps document tabs and view controls usable when switching documents in the mind map', async () => {
   const pinia = createPinia()
@@ -169,6 +176,50 @@ it.each(['思维导图', '并排'])('opens the shared image viewer from %s', asy
     await nextTick()
     expect(document.querySelector('.viewer-overlay')).toBeNull()
     expect(host.querySelector('.tree-summary-leaf')).not.toBeNull()
+  } finally {
+    app.unmount()
+    host.remove()
+    localStorage.clear()
+  }
+})
+
+it.each(['思维导图', '并排'])('opens links from a full-text node in the built-in browser in %s mode', async mode => {
+  const pinia = createPinia()
+  const store = useReaderStore(pinia)
+  vi.spyOn(store, 'bootstrap').mockResolvedValue()
+  await store.addOpenedFiles([{
+    path: 'notes/links.md',
+    source: '# 链接测试\n\n## [课程](https://course.example/)\n\n[课程资料](https://resources.example/)\n\nhttps://files.example/',
+  }], { persist: false })
+  const host = document.body.appendChild(document.createElement('div'))
+  const app = createApp(App).use(pinia)
+  app.mount(host)
+  try {
+    const tab = await vi.waitFor(() => {
+      const button = [...host.querySelectorAll<HTMLButtonElement>('.reader-display-switch button')]
+        .find(button => button.textContent?.trim() === mode)
+      expect(button).toBeDefined()
+      return button!
+    })
+    tab.click()
+    await nextTick()
+    host.querySelector<HTMLAnchorElement>('.reader-mindmap a[href="https://course.example/"]')!.click()
+    await nextTick()
+    const activeWebTab = () => host.querySelector('.web-tab-title[aria-pressed="true"]')?.textContent
+    expect(activeWebTab()).toBe('course.example')
+    host.querySelector<HTMLButtonElement>('.tree-node-row > .tree-expand-step')!.click()
+    await nextTick()
+    const summary = host.querySelector<HTMLButtonElement>('.tree-summary-leaf')!
+    summary.click()
+    await nextTick()
+    for (const hostname of ['resources.example', 'files.example']) {
+      const link = document.querySelector<HTMLAnchorElement>(`.tree-summary-markdown a[href="https://${hostname}/"]`)!
+      expect(link).not.toBeNull()
+      expect(link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))).toBe(false)
+      await nextTick()
+      expect(activeWebTab()).toBe(hostname)
+      expect(host.querySelector('[data-preview-url]')?.getAttribute('data-preview-url')).toBe(`https://${hostname}/`)
+    }
   } finally {
     app.unmount()
     host.remove()

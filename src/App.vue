@@ -957,7 +957,7 @@ const readerContextVisible = computed(() => contextPanelOpen.value && readerSide
 const readerWebPreviewColumns = computed(() => {
   if (!hasWebPreviews.value) return undefined
   return readerSidebarAvailable.value && !outlinePanelCollapsed.value
-    ? 'min(44%, var(--outline-panel-width)) minmax(0, 1fr)'
+    ? 'min(44%, var(--outline-panel-width)) minmax(0, 1fr) 0px'
     : 'minmax(0, 1fr)'
 })
 const readerHtmlPreview = ref('')
@@ -7587,7 +7587,7 @@ async function requestFullscreen() {
     <AppDialog />
     <aside class="global-nav" :inert="store.mode === 'focus' || editorOpen">
       <button class="rail-item rail-collapse" type="button" :title="navCollapsed ? '展开工具栏' : '收起工具栏'" :aria-label="navCollapsed ? '展开工具栏' : '收起工具栏'" :aria-expanded="!navCollapsed" aria-controls="workspace-rail" @click="toggleNavCollapsed">
-        <AppIcon :name="navCollapsed ? 'sidebar-expand' : 'sidebar-collapse'" :size="16" />
+        <AppIcon name="sidebar" :size="16" />
       </button>
       <div v-show="!navCollapsed" id="workspace-rail" class="workspace-rail" role="navigation" aria-label="阅读工具栏">
         <button class="rail-item" :class="{ active: view === 'library' }" type="button" title="阅读空间" aria-label="阅读空间" @click="openLibrary('all')"><AppIcon name="home" :size="20" /><span>文档</span></button>
@@ -8109,7 +8109,7 @@ async function requestFullscreen() {
                 :title="outlinePanelPreview ? '固定阅读侧栏' : '收起阅读侧栏'"
                 :aria-label="outlinePanelPreview ? '固定阅读侧栏' : '收起阅读侧栏'"
                 aria-expanded="true" aria-controls="reader-sidebar" @click="toggleOutlinePanel">
-                <AppIcon :name="outlinePanelPreview ? 'pin' : 'sidebar-collapse'" :size="16" />
+                <AppIcon :name="outlinePanelPreview ? 'pin' : 'sidebar'" :size="16" />
               </button>
             </div>
             <div v-if="leftPanelTab === 'files'" class="file-browser-panel">
@@ -8199,6 +8199,11 @@ async function requestFullscreen() {
           <ReaderHeader>
             <template #tabs>
               <div class="reader-tabbar" aria-label="已打开文档">
+                <button v-if="!editorOpen && readerSidebarAvailable && outlinePanelCollapsed" ref="outlinePanelExpandButton" class="outline-panel-expand" type="button"
+                  title="悬停预览，点击展开阅读侧栏" aria-label="展开阅读侧栏" :aria-expanded="outlinePanelPreview" aria-controls="reader-sidebar"
+                  @pointerenter="scheduleOutlinePanelPreview" @pointerleave="leaveOutlinePanel" @click="toggleOutlinePanel">
+                  <AppIcon name="sidebar" :size="16" />
+                </button>
                 <div ref="readerTabScroll" class="reader-tab-scroll" role="tablist" aria-label="已打开文档">
                   <div v-for="document in store.openDocuments" :key="document.id" class="reader-tab" :class="{ active: store.currentDocumentId === document.id }" role="tab" :aria-selected="store.currentDocumentId === document.id" :aria-label="`打开 ${tabLabel(document)}`" :title="`${tabLabel(document)}\n${document.path}`" tabindex="0" @click="chooseDocument(document.id)" @contextmenu.prevent="openTabContextMenu($event, document.id)" @keydown.shift.f10.prevent.stop="openTabContextMenu($event, document.id)" @auxclick="onTabAuxClick($event, document.id)" @keydown.enter="chooseDocument(document.id)" @keydown.space.prevent="chooseDocument(document.id)">
                     <span><AppIcon name="reader" :size="15" /></span>
@@ -8237,11 +8242,6 @@ async function requestFullscreen() {
                 </div>
                 <div v-if="!editorOpen" class="reader-meta-tools">
                   <div class="reader-edit-actions">
-                    <button v-if="readerSidebarAvailable && outlinePanelCollapsed" ref="outlinePanelExpandButton" class="outline-panel-expand" type="button"
-                      title="悬停预览，点击展开阅读侧栏" aria-label="展开阅读侧栏" :aria-expanded="outlinePanelPreview" aria-controls="reader-sidebar"
-                      @pointerenter="scheduleOutlinePanelPreview" @pointerleave="leaveOutlinePanel" @click="toggleOutlinePanel">
-                      <AppIcon name="sidebar-expand" :size="16" />
-                    </button>
                     <button type="button" :class="{ active: editorOpen }" @click="editorOpen ? closeEditor() : openEditor()">{{ editorOpen ? '阅读' : '编辑' }}</button>
                     <button v-if="showSecondDocument" type="button" @click="openDualEditor">双编辑</button>
                     <button v-if="hasReaderDirectoryTrees && (readerDisplayMode === 'markdown' || readerDisplayMode === 'split')" type="button" @click="readerTreeExpansionRequest = { open: false }">折叠全部目录树</button>

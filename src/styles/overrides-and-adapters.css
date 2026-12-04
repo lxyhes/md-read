@@ -3041,6 +3041,11 @@ a:active > .app-icon-vector { transform: scale(.92); }
   flex-basis: 36px !important;
 }
 .app-shell.nav-collapsed .workspace-drawer { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .app-shell:not(.is-focus, .is-editor-studio) .global-nav {
+    transition: width .22s cubic-bezier(.2, .8, .2, 1), flex-basis .22s cubic-bezier(.2, .8, .2, 1);
+  }
+}
 .app-shell.is-focus .global-nav {
   width: 0 !important;
   flex-basis: 0 !important;
@@ -3058,6 +3063,7 @@ a:active > .app-icon-vector { transform: scale(.92); }
   box-shadow: none;
 }
 @media (prefers-reduced-motion: reduce) {
+  .global-nav,
   .rail-item { transition: none; }
 }
 
@@ -4244,15 +4250,20 @@ body .app-shell.is-editor-studio .reader-layout {
   }
 }
 
-/* The sidebar preview floats below its toolbar control. */
+/* Keep the sidebar grid track so its width can animate to zero. */
 .app-shell:not(.is-editor-studio):not(.is-focus) .reader-layout.outline-panel-collapsed:not(.context-open):not(.focus-layout):not(.clean-layout) {
-  grid-template-columns: minmax(0, 1fr) !important;
+  grid-template-columns: 0px minmax(0, 1fr) 0px !important;
 }
 
 .app-shell:not(.is-editor-studio):not(.is-focus) .reader-layout.outline-panel-collapsed.context-open:not(.focus-layout):not(.clean-layout) {
-  grid-template-columns: minmax(0, 1fr) 260px !important;
+  grid-template-columns: 0px minmax(0, 1fr) 260px !important;
 }
 
+.app-shell:not(.is-editor-studio):not(.is-focus) .reader-layout.outline-panel-collapsed:not(.focus-layout):not(.clean-layout) > .reader-main-column {
+  grid-column: 2;
+}
+
+/* The sidebar preview floats below its toolbar control. */
 .app-shell:not(.is-editor-studio):not(.is-focus) .reader-layout > .outline-panel.is-collapsed {
   position: absolute;
   inset: 0 auto 0 0;
@@ -4729,29 +4740,34 @@ body .app-shell.is-editor-studio .reader-layout {
   background: transparent;
 }
 
-.app-shell :is(.global-nav, .panel-switcher, .reader-meta-topbar .reader-edit-actions) > button:is(.rail-collapse, .outline-panel-toggle, .outline-panel-expand) {
+.app-shell :is(.global-nav, .panel-switcher, .reader-tabbar) > button:is(.rail-collapse, .outline-panel-toggle, .outline-panel-expand) {
   display: inline-grid;
   place-items: center;
   width: 30px;
   height: 30px;
   flex: none;
   padding: 0;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--surface-raised) 62%, transparent);
-  color: color-mix(in srgb, var(--ink) 68%, var(--muted));
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
 }
 
-.app-shell :is(.global-nav, .panel-switcher, .reader-meta-topbar .reader-edit-actions) > button:is(.rail-collapse, .outline-panel-toggle, .outline-panel-expand):hover {
-  border-color: var(--border);
-  background: color-mix(in srgb, var(--ink) 8%, transparent);
-  color: var(--ink);
+.app-shell :is(.global-nav, .panel-switcher, .reader-tabbar) > button:is(.rail-collapse, .outline-panel-toggle, .outline-panel-expand):hover {
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+  color: color-mix(in srgb, var(--ink) 50%, var(--muted));
   box-shadow: none;
   transform: none;
 }
-.app-shell .reader-meta-topbar .reader-edit-actions > button.outline-panel-expand[aria-expanded="true"] {
-  background: var(--accent-soft);
+.app-shell :is(.global-nav, .panel-switcher, .reader-tabbar) > button:is(.rail-collapse, .outline-panel-toggle, .outline-panel-expand)[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
   color: var(--ink);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .app-shell :is(.global-nav, .panel-switcher, .reader-tabbar) > button:is(.rail-collapse, .outline-panel-toggle, .outline-panel-expand) {
+    transition: background-color .16s ease, color .16s ease;
+  }
 }
 
 .app-shell :is(.rail-collapse, .outline-panel-toggle, .outline-panel-expand):focus-visible {
@@ -4761,6 +4777,7 @@ body .app-shell.is-editor-studio .reader-layout {
 
 .rail-collapse { margin-top: 8px; }
 .outline-panel-toggle { margin-inline-start: auto; }
+.reader-tabbar > .outline-panel-expand { align-self: center; margin-inline-end: 4px; }
 
 .app-shell:not(.is-editor-studio) .reader-reading-actions {
   min-height: 34px;

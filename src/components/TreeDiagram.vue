@@ -155,10 +155,13 @@ const captureNodePosition = (event: MouseEvent) => {
     if (offset > 8) canvas.scrollLeft += offset
   })
 }
-const openNodeLink = (event: MouseEvent) => {
+const openLink = (event: MouseEvent) => {
+  const link = event.target instanceof Element ? event.target.closest('a[href]') : null
+  const url = link?.getAttribute('href')?.trim()
+  if (!url) return
   event.preventDefault()
   event.stopPropagation()
-  if (props.node.href) emit('open-link', props.node.href)
+  emit('open-link', url)
 }
 const toggleSummary = () => {
   selectNode()
@@ -296,14 +299,14 @@ watch(summaryOpen, (open, _, onCleanup) => {
       </details>
       <button v-if="navigation && node.children.length" class="tree-expand-step" type="button" :title="stepAction" :aria-label="`${stepAction}：${nodeLabel}`" :aria-expanded="expanded" @click="toggleBranch">{{ expanded ? '−' : '+' }}</button>
       <button v-if="canExpandAll" class="tree-expand-all" :class="{ 'is-expanded': bulkOpen }" type="button" :title="bulkAction" :aria-label="`${bulkAction}：${nodeLabel}`" @click="toggleAll"><AppIcon name="chevrons-right" :size="16" /></button>
-      <a v-if="node.href" class="tree-timestamp-link" :href="node.href" target="_blank" rel="noreferrer" :aria-label="nodeLinkLabel(node.label)" :title="node.href" @click="openNodeLink">{{ linkText }}</a>
+      <a v-if="node.href" class="tree-timestamp-link" :href="node.href" target="_blank" rel="noreferrer" :aria-label="nodeLinkLabel(node.label)" :title="node.href" @click="openLink">{{ linkText }}</a>
       <div v-if="node.blockPreview" class="tree-block-preview" :data-preview-type="node.blockPreview.type">
         <div class="tree-block-preview-bar">
           <span>{{ node.blockPreview.type === 'code' ? node.blockPreview.metadata?.language || blockPreviewLabel : blockPreviewLabel }}</span>
           <button type="button" class="text-button" :aria-label="`定位${blockPreviewLabel}`" @click="emit('jump-to-source', node.blockPreview!.id)">定位原文</button>
         </div>
         <pre v-if="node.blockPreview.type === 'code'"><code>{{ codeExcerpt }}</code></pre>
-        <MarkdownContent v-else :html="node.blockPreview.html" :preview-images="node.blockPreview.type === 'image'" @open-image="emit('open-image', $event)" />
+        <MarkdownContent v-else :html="node.blockPreview.html" :preview-images="node.blockPreview.type === 'image'" @click.capture="openLink" @open-image="emit('open-image', $event)" />
       </div>
     </div>
     <div v-else class="tree-leaf-row">
@@ -319,10 +322,10 @@ watch(summaryOpen, (open, _, onCleanup) => {
         </template>
         <template v-else>{{ nodeLabel }}</template>
       </span>
-      <a v-if="node.href" class="tree-timestamp-link" :href="node.href" target="_blank" rel="noreferrer" :aria-label="nodeLinkLabel(node.label)" :title="node.href" @click="openNodeLink">{{ linkText }}</a>
+      <a v-if="node.href" class="tree-timestamp-link" :href="node.href" target="_blank" rel="noreferrer" :aria-label="nodeLinkLabel(node.label)" :title="node.href" @click="openLink">{{ linkText }}</a>
     </div>
     <div v-if="node.introImage" class="tree-intro-image">
-      <MarkdownContent :html="node.introImage.html" preview-images @open-image="emit('open-image', $event)" />
+      <MarkdownContent :html="node.introImage.html" preview-images @click.capture="openLink" @open-image="emit('open-image', $event)" />
       <button type="button" class="text-button" aria-label="定位原图" @click="emit('jump-to-source', node.introImage!.id)">定位原图</button>
     </div>
     <ul v-if="(horizontal || navigation) && expanded && node.children.length" ref="horizontalChildren" class="tree-children" :class="{ 'tree-horizontal-children': horizontal, 'tree-compact-children': compact }" role="list">
@@ -336,7 +339,7 @@ watch(summaryOpen, (open, _, onCleanup) => {
           <button type="button" class="tree-summary-close" aria-label="关闭全文" @click="closeSummary"><AppIcon name="close" :size="15" /></button>
         </header>
         <TextSelectionSurface class="tree-summary-scroll" tabindex="0" role="region" aria-label="正文">
-          <MarkdownContent class="tree-summary-markdown" :source="node.detail || summaryText(node.label)" :resolve-url="resolveUrl" preview-images @open-image="openSummaryImage" />
+          <MarkdownContent class="tree-summary-markdown" :source="node.detail || summaryText(node.label)" :resolve-url="resolveUrl" preview-images @click.capture="openLink" @open-image="openSummaryImage" />
         </TextSelectionSurface>
       </div>
     </Teleport>
