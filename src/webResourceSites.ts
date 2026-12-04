@@ -17,6 +17,8 @@ import douyinLogo from './assets/web-sites/douyin.png'
 import tiktokLogo from './assets/web-sites/tiktok.png'
 import awwwardsLogo from './assets/web-sites/awwwards.png'
 import behanceLogo from './assets/web-sites/behance.png'
+import kr36Logo from './assets/web-sites/kr36.png'
+import oschinaLogo from './assets/web-sites/oschina.png'
 
 export const webResourceGroups = [
   {
@@ -36,6 +38,7 @@ export const webResourceGroups = [
     sites: [
       { name: 'GitHub 热门项目', url: 'https://github.com/trending', logo: githubLogo },
       { name: 'HelloGitHub', url: 'https://hellogithub.com/', logo: helloGithubLogo },
+      { name: '开源中国', url: 'https://www.oschina.net/', logo: oschinaLogo },
       { name: 'MDN Web 文档', url: 'https://developer.mozilla.org/zh-CN/', logo: mdnLogo },
       { name: 'Can I use 兼容性', url: 'https://caniuse.com/', logo: caniuseLogo },
       { name: 'PageSpeed Insights', url: 'https://pagespeed.web.dev/', logo: pagespeedLogo },
@@ -48,6 +51,7 @@ export const webResourceGroups = [
     sites: [
       { name: 'B 站排行榜', url: 'https://www.bilibili.com/v/popular/rank', logo: bilibiliLogo },
       { name: 'Google Trends', url: 'https://trends.google.com/trending', logo: googleTrendsLogo },
+      { name: '36氪', url: 'https://www.36kr.com/', logo: kr36Logo },
       { name: '抖音热点榜', url: 'https://www.douyin.com/share/billboard', logo: douyinLogo },
       { name: 'TikTok Top Ads', url: 'https://ads.tiktok.com/business/creativecenter/inspiration/topads/pc/en', logo: tiktokLogo },
     ],
