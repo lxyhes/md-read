@@ -3668,7 +3668,8 @@ body .app-shell.is-editor-studio .reader-layout {
 }
 
 .app-shell .reader-viewport .reader-content.reader-display-split {
-  width: min(1600px, calc(100% - 2 * clamp(14px, 3cqi, 40px))) !important;
+  width: calc(100% - 2 * clamp(14px, 2cqi, 32px)) !important;
+  padding-top: var(--split-mindmap-inset) !important;
 }
 
 #reader-mindmap-toolbar {

@@ -436,6 +436,7 @@
   color: var(--ink);
 }
 .reader-viewport:has(> .reader-display-split) {
+  --split-mindmap-inset: 20px;
   container: reader-split / inline-size;
 }
 .reader-markdown,
@@ -573,25 +574,29 @@
 @container reader-split (min-width: 640px) {
   .reader-content.reader-display-split {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: clamp(16px, 2.5cqi, 36px);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: clamp(16px, 2cqi, 32px);
   }
   .reader-display-split > .reader-mindmap {
-    --split-mindmap-inset: 42px;
     position: sticky;
     top: var(--split-mindmap-inset);
     align-self: start;
     display: flex;
     flex-direction: column;
-    max-height: max(0px, calc(var(--reader-viewport-height, 70dvh) - var(--split-mindmap-inset) - 24px));
     overflow-anchor: none;
   }
+  .reader-display-split > .reader-mindmap:has(> .reader-split-mindmap-scroll) {
+    height: max(0px, calc(var(--reader-viewport-height, 70dvh) - var(--split-mindmap-inset) - 16px));
+  }
   .reader-split-mindmap-scroll {
+    flex: 1;
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior-y: contain;
     scrollbar-color: var(--accent-soft) transparent;
-    border-radius: 8px;
+  }
+  .reader-mindmap .reader-split-mindmap-scroll > .tree-diagram.is-horizontal {
+    min-height: max(260px, 100%);
   }
 }
 .reader-split-mindmap-scroll:focus-visible {

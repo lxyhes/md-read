@@ -215,6 +215,51 @@ it('shows a lead image in the split map before opening any node and can jump to 
   }
 })
 
+it('locates the document start, intro, timestamped chapter and chapter summary in split view', async () => {
+  const pinia = createPinia()
+  const store = useReaderStore(pinia)
+  vi.spyOn(store, 'bootstrap').mockResolvedValue()
+  await store.addOpenedFiles([{
+    path: '会议记录.md',
+    source: '开场白。\r\n\r\n讨论议题 00:05\r\n\r\n会议原文。',
+  }], { persist: false })
+  const [intro, chapter, body] = store.currentDocument!.regions
+  const host = document.body.appendChild(document.createElement('div'))
+  const app = createApp(App).use(pinia)
+  app.mount(host)
+  try {
+    await vi.waitFor(() => expect(host.querySelector('.reader-display-switch')).not.toBeNull())
+    host.querySelector<HTMLButtonElement>('[aria-keyshortcuts="Control+Alt+M Meta+Alt+M"]')!.click()
+    await nextTick()
+    const locate = [...host.querySelectorAll<HTMLButtonElement>('.reader-mindmap-actions button')]
+      .find(button => button.textContent?.trim() === '定位原文')!
+    const node = (path: string) => host.querySelector<HTMLButtonElement>(`[data-mindmap-node="${path}"]`)!
+    const scrollIntoView = (regionId: string) => vi.spyOn(host.querySelector<HTMLElement>(`[data-region-id="${regionId}"]`)!, 'scrollIntoView')
+    const introScroll = scrollIntoView(intro.id)
+    const chapterScroll = scrollIntoView(chapter.id)
+    const bodyScroll = scrollIntoView(body.id)
+    for (const [path, scroll] of [['0', introScroll], ['0.0', introScroll], ['0.1', chapterScroll]] as const) {
+      scroll.mockClear()
+      node(path).click()
+      await nextTick()
+      expect(locate.disabled).toBe(false)
+      locate.click()
+      expect(scroll).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' })
+    }
+    node('0.1').parentElement!.querySelector<HTMLButtonElement>('.tree-expand-step')!.click()
+    await nextTick()
+    node('0.1.0').click()
+    await nextTick()
+    expect(locate.disabled).toBe(false)
+    locate.click()
+    expect(bodyScroll).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' })
+  } finally {
+    app.unmount()
+    host.remove()
+    localStorage.clear()
+  }
+})
+
 it('shows representative chapter blocks while chapters are collapsed and jumps to the original code', async () => {
   const pinia = createPinia()
   const store = useReaderStore(pinia)
@@ -223,6 +268,8 @@ it('shows representative chapter blocks while chapters are collapsed and jumps t
     '# 工作笔记', '## 脚本', '```sh\n# 初始化脚本\nprintf "one"\nprintf "two"\nprintf "three"\n```',
     '## 公式章节', '$$\nx^2 + 1\n$$', '## 表格章节', '| Name | Value |\n| --- | --- |\n| Example | 42 |',
     '## 图片章节', '![参考图](example.png)',
+    '## 课程文件', '├── 第一课.mp4\n└── 第二课.mp4',
+    '## 课程资料', '```\n资料\n└── 讲义.pdf\n```',
   ].join('\n\n')
   await store.addOpenedFiles([{ path: 'notes/examples.md', source, assets: { 'notes/example.png': 'blob:https://moyue.example/example' } }], { persist: false })
   const codeRegion = store.currentDocument!.regions.find(region => region.type === 'code')!
@@ -234,7 +281,9 @@ it('shows representative chapter blocks while chapters are collapsed and jumps t
     host.querySelector<HTMLButtonElement>('[aria-keyshortcuts="Control+Alt+M Meta+Alt+M"]')!.click()
     await nextTick()
     const map = host.querySelector('.reader-split-mindmap-scroll')!
-    expect(map.querySelectorAll('.tree-branch-label')).toHaveLength(4)
+    expect(map.textContent).toContain('课程文件')
+    expect(map.textContent).toContain('课程资料')
+    expect(map.querySelectorAll('[data-preview-type="code"]')).toHaveLength(1)
     const code = map.querySelector('[data-preview-type="code"]')!
     expect(code.querySelector('code')?.textContent).toBe('# 初始化脚本\nprintf "one"\nprintf "two"\n…')
     expect(map.querySelector('[data-preview-type="math"] .math-block')).not.toBeNull()
