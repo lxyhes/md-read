@@ -1079,6 +1079,21 @@ function focusMindmapBranch() {
   mindmapFocusedPath.value = mindmapFocusedPath.value === path ? '' : path
   if (mindmapFocusedPath.value) revealMindmapNode(path, false, true)
 }
+function centerMindmapRoot() {
+  void nextTick(() => {
+    if (readerDisplayMode.value !== 'mindmap') return
+    const root = mindmapPanel.value?.querySelector<HTMLElement>('.tree-root')
+    const viewport = readerViewport.value
+    if (!root || !viewport) return
+    const rootRect = root.getBoundingClientRect()
+    const bounds = viewport.getBoundingClientRect()
+    viewport.scrollTo({
+      left: Math.max(0, viewport.scrollLeft + rootRect.left - bounds.left + (rootRect.width - viewport.clientWidth) / 2),
+      top: Math.max(0, viewport.scrollTop + rootRect.top - bounds.top + (rootRect.height - viewport.clientHeight) / 2),
+      behavior: 'instant',
+    })
+  })
+}
 function centerMindmap() {
   mindmapFocusedPath.value = ''
   revealMindmapNode('0', true)
@@ -1103,6 +1118,7 @@ watch(() => [store.currentDocumentId, store.currentDocument?.sourceHash], () => 
   mindmapFocusedPath.value = ''
   mindmapReturnPath.value = ''
   mindmapBranches.value = { mindmap: new Set(['0']), split: new Set(['0']) }
+  if (readerDisplayMode.value === 'mindmap') centerMindmapRoot()
 })
 const mindmapFlowcharts = computed(() => {
   let heading = ''
@@ -3506,6 +3522,7 @@ function setReaderDisplayMode(mode: 'markdown' | 'mindmap' | 'split') {
   }
   readerDisplayMode.value = mode
   if (readingPath) revealMindmapNode(readingPath)
+  else if (mode === 'mindmap') centerMindmapRoot()
   if (mode === 'split') {
     openMindmapPath(mindmapSelectedPath.value, mindmapBranches.value.split)
     void nextTick(() => {
@@ -8386,7 +8403,7 @@ async function requestFullscreen() {
                     </ul>
                   </div>
                   </Teleport>
-                  <TreeDiagram v-if="currentMindmap && readerDisplayMode === 'mindmap'" :node="currentMindmap" root horizontal node-path="0" :navigation="mindmapNavigation" :resolve-url="resolveMindmapUrl" @select-node="selectMindmapNode" @open-link="openExternalLink" @open-image="openDocumentImage" @jump-to-source="scrollToHeading" />
+                  <TreeDiagram v-if="currentMindmap && readerDisplayMode === 'mindmap'" :node="currentMindmap" root horizontal balanced node-path="0" :navigation="mindmapNavigation" :resolve-url="resolveMindmapUrl" @select-node="selectMindmapNode" @open-link="openExternalLink" @open-image="openDocumentImage" @jump-to-source="scrollToHeading" />
                   <div v-else-if="currentMindmap" ref="splitMindmapViewport" class="reader-split-mindmap-scroll" role="region" aria-label="并排思维导图" tabindex="0">
                     <TreeDiagram :node="currentMindmap" root horizontal balanced node-path="0" :navigation="mindmapNavigation" :resolve-url="resolveMindmapUrl" @select-node="selectMindmapNode" @open-link="openExternalLink" @open-image="openDocumentImage" @jump-to-source="scrollToHeading" />
                   </div>

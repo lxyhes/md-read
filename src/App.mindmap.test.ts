@@ -51,7 +51,27 @@ it('keeps document tabs and view controls usable when switching documents in the
     intro.click()
     await nextTick()
     expect(intro.closest('.tree-root-intro')?.classList.contains('is-intro-selected')).toBe(true)
-    expect(document.querySelector('.tree-summary-popover')?.textContent).toContain('这是文档的导读。')
+    const summaryPopover = document.querySelector<HTMLElement>('.tree-summary-popover')!
+    expect(summaryPopover.textContent).toContain('这是文档的导读。')
+    expect(summaryPopover.style.getPropertyValue('--summary-left')).toBe('16px')
+
+    // 节点位于右侧时，全文面板应从右侧展开。
+    summaryPopover.querySelector<HTMLButtonElement>('[aria-label="关闭全文"]')!.click()
+    await nextTick()
+    const originalRect = intro.getBoundingClientRect
+    const fakeLeft = window.innerWidth - 160
+    intro.getBoundingClientRect = () => ({
+      x: fakeLeft, y: 100, left: fakeLeft, right: fakeLeft + 100,
+      top: 100, bottom: 140, width: 100, height: 40, toJSON: () => ({}),
+    }) as DOMRect
+    intro.click()
+    await nextTick()
+    const rightPopover = document.querySelector<HTMLElement>('.tree-summary-popover')!
+    const panelWidth = Math.min(560, window.innerWidth - 32)
+    const expectedLeft = Math.min(window.innerWidth - panelWidth - 16, Math.max(16, fakeLeft + 100 - panelWidth))
+    expect(rightPopover.style.getPropertyValue('--summary-left')).toBe(`${expectedLeft}px`)
+    intro.getBoundingClientRect = originalRect
+
     mode('Markdown').click()
     await nextTick()
     expect(mode('Markdown').getAttribute('aria-selected')).toBe('true')

@@ -35,32 +35,30 @@ const lines = computed(() => {
   const { width, height, rows } = geometry.value
   if (!rows.length) return
   const center = height / 2
-  const joint = width / 2
-  const first = rows[0]
-  const last = rows[rows.length - 1]
-  const radius = Math.min(5, joint, (last - first) / 2)
   const single = rows.length === 1
-  const target = props.selectedChild === undefined ? undefined : rows[props.selectedChild]
-  const direction = target === undefined ? 0 : Math.sign(target - center)
-  const distance = target === undefined ? 0 : Math.abs(target - center)
-  const atEnd = target === first || target === last
-  const exit = atEnd ? radius : Math.min(radius, distance / 2)
-  const turn = Math.min(radius, Math.max(0, distance - exit))
-  const entry = target === undefined ? `M 0 ${center} H ${joint} ` : ''
-  const stem = single ? ''
-    : `${entry}M ${joint + radius} ${first} Q ${joint} ${first} ${joint} ${first + radius} V ${last - radius} Q ${joint} ${last} ${joint + radius} ${last}`
-  const branches = rows.map((y, index) => ({
-    path: single ? `M 0 ${y} H ${width}` : `M ${joint + (y === target ? exit : y === first || y === last ? radius : 0)} ${y} H ${width}`,
-    summary: /^(?:内容|导读)：/.test(props.children[index]?.label ?? ''),
-  }))
-  let active = ''
-  if (target !== undefined) {
-    active = single || !distance ? `M 0 ${target} H ${width}` : `M 0 ${center} H ${joint - turn}`
-    if (!single && distance) {
-      if (turn) active += ` Q ${joint} ${center} ${joint} ${center + direction * turn}`
-      active += ` V ${target - direction * exit} Q ${joint} ${target} ${joint + exit} ${target} H ${width}`
+  const step = Math.min(9, 28 / rows.length)
+  const origin = (index: number) => center + (index - (rows.length - 1) / 2) * step
+  const origins = rows.map((_, index) => origin(index))
+  const pathFor = (y: number, index: number) => {
+    const start = origin(index)
+    if (single) return `M 0 ${y} H ${width}`
+    const distance = y - start
+    if (Math.abs(distance) < width * 1.1) {
+      return `M 0 ${start} C ${width * 0.45} ${start}, ${width * 0.62} ${y}, ${width} ${y}`
     }
+    const bend = rows.length > 1 ? width * (0.24 + 0.52 * index / (rows.length - 1)) : width * 0.5
+    const radius = Math.min(10, Math.abs(distance) / 2, width * 0.18)
+    const direction = Math.sign(distance)
+    return `M 0 ${start} H ${bend - radius} Q ${bend} ${start} ${bend} ${start + direction * radius} V ${y - direction * radius} Q ${bend} ${y} ${bend + radius} ${y} H ${width}`
   }
+  const stem = single ? '' : `M 0 ${Math.min(...origins)} V ${Math.max(...origins)}`
+  const branches = rows.map((y, index) => ({
+    path: pathFor(y, index),
+    summary: /^(?:内容|导读)：/.test(props.children[index]?.label ?? ''),
+    index,
+  }))
+  const target = props.selectedChild === undefined ? undefined : rows[props.selectedChild]
+  const active = target === undefined ? '' : pathFor(target, props.selectedChild ?? 0)
   return { stem, branches, active }
 })
 </script>
@@ -70,8 +68,21 @@ const lines = computed(() => {
     <svg ref="canvas" class="tree-connection-canvas" focusable="false">
       <template v-if="lines">
         <path v-if="lines.stem" class="tree-connection-stem" :d="lines.stem" />
-        <path v-for="(branch, index) in lines.branches" :key="index" :class="{ 'is-summary-connection': branch.summary }" :d="branch.path" />
-        <path v-if="lines.active" :key="selectedChild" class="tree-connection-active" :d="lines.active" />
+        <g v-for="branch in lines.branches" :key="branch.index">
+          <path class="tree-connection-halo" :d="branch.path" />
+          <path
+            class="tree-connection-branch"
+            :class="[`branch-tone-${(branch.index % 4) + 1}`, { 'is-summary-connection': branch.summary }]"
+            :style="{ '--branch-index': branch.index }"
+            pathLength="1"
+            stroke-dasharray="1"
+            :d="branch.path"
+          />
+        </g>
+        <g v-if="lines.active" :key="selectedChild">
+          <path class="tree-connection-halo is-active-halo" :d="lines.active" />
+          <path class="tree-connection-active" pathLength="1" stroke-dasharray="1" :d="lines.active" />
+        </g>
       </template>
     </svg>
   </li>

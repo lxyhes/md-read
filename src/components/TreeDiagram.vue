@@ -170,30 +170,43 @@ const positionSummary = (event?: Event) => {
   if (!target || !panel || (event?.type === 'scroll' && event.target instanceof Node && panel.contains(event.target))) return
 
   const targetRect = target.getBoundingClientRect()
-  const gap = 10
   const viewportPadding = 16
   const preferredHeight = Math.max(0, Math.min(640, window.innerHeight * 0.72, window.innerHeight - viewportPadding * 2))
+  const width = Math.min(560, window.innerWidth - viewportPadding * 2)
+  const popoverHeight = Math.min(preferredHeight, panel.offsetHeight)
+
+  // 节点在视口左半边就往左侧展开，右半边就往右侧展开；始终与节点保持间距，不遮挡节点。
+  const gap = 10
+  const maxLeft = window.innerWidth - width - viewportPadding
+  const showOnLeft = targetRect.left + targetRect.width / 2 < window.innerWidth / 2
+  const sameSideSpace = showOnLeft
+    ? targetRect.left - gap - viewportPadding
+    : window.innerWidth - targetRect.right - gap - viewportPadding
   const topSpace = targetRect.top - gap - viewportPadding
   const bottomSpace = window.innerHeight - targetRect.bottom - gap - viewportPadding
-  const rightSpace = window.innerWidth - targetRect.right - gap - viewportPadding
-  const leftSpace = targetRect.left - gap - viewportPadding
-  const sideSpace = Math.max(leftSpace, rightSpace)
-  const showOnSide = sideSpace >= 400
-  const width = Math.min(560, showOnSide ? sideSpace : window.innerWidth - viewportPadding * 2)
   const showBelow = bottomSpace >= topSpace
-  const verticalSpace = Math.max(topSpace, bottomSpace)
-  const availableHeight = showOnSide || verticalSpace < 180 ? preferredHeight : Math.min(preferredHeight, verticalSpace)
-  const popoverHeight = Math.min(availableHeight, panel.offsetHeight)
-  const left = showOnSide
-    ? rightSpace >= width ? targetRect.right + gap : targetRect.left - width - gap
-    : Math.min(Math.max(viewportPadding, targetRect.left), window.innerWidth - width - viewportPadding)
-  const top = showOnSide ? targetRect.top : showBelow ? targetRect.bottom + gap : targetRect.top - gap - popoverHeight
+
+  let left: number
+  let top: number
+  if (sameSideSpace >= width) {
+    // 同侧有足够空间：紧贴节点，中间只留一点间距。
+    left = showOnLeft
+      ? Math.max(viewportPadding, targetRect.left - width - gap)
+      : Math.min(maxLeft, targetRect.right + gap)
+    top = targetRect.top
+  } else {
+    // 同侧放不下：移到节点上/下方，水平方向仍与节点同侧对齐。
+    left = showOnLeft
+      ? Math.min(maxLeft, Math.max(viewportPadding, targetRect.left))
+      : Math.min(maxLeft, Math.max(viewportPadding, targetRect.right - width))
+    top = showBelow ? targetRect.bottom + gap : targetRect.top - gap - popoverHeight
+  }
 
   summaryPopoverStyle.value = {
     '--summary-left': `${left}px`,
     '--summary-top': `${Math.max(viewportPadding, Math.min(top, window.innerHeight - popoverHeight - viewportPadding))}px`,
     '--summary-width': `${width}px`,
-    '--summary-max-height': `${availableHeight}px`,
+    '--summary-max-height': `${preferredHeight}px`,
   }
 }
 const closeSummary = () => {

@@ -494,6 +494,15 @@
   min-height: 100%;
   place-items: center;
 }
+/* 导图模式：让画布占满可视高度，根节点在垂直方向居中。 */
+.reader-display-mindmap:has(> .reader-mindmap > .tree-diagram) {
+  display: grid;
+  min-height: 100%;
+  align-items: center;
+}
+.reader-display-mindmap > .reader-mindmap {
+  display: contents;
+}
 .reader-mindmap-empty {
   margin: 0;
   padding: 24px;
@@ -3151,7 +3160,7 @@ body.is-resizing-outline * {
 }
 .reader-mindmap .tree-diagram.is-horizontal {
   --map-padding: clamp(12px, 2cqi, 28px);
-  --branch-gap: clamp(20px, 2.4cqi, 32px);
+  --branch-gap: clamp(26px, 3cqi, 40px);
   --four-column-width: calc((100cqi - 2 * var(--map-padding) - 3 * var(--branch-gap) - 2px) / 4);
   --node-width: clamp(150px, var(--four-column-width), 224px);
   display: flex;
@@ -3226,6 +3235,7 @@ body.is-resizing-outline * {
 .reader-mindmap .tree-diagram .tree-node-row.has-block-preview {
   grid-template-columns: minmax(0, 1fr) repeat(3, auto);
   grid-template-rows: auto auto;
+  overflow: hidden;
 }
 .tree-node-row.has-block-preview > :not(.tree-block-preview) { grid-row: 1; }
 .tree-block-preview {
@@ -3233,6 +3243,7 @@ body.is-resizing-outline * {
   min-width: 0;
   padding: 4px 6px 6px;
   border-top: 1px solid var(--map-line);
+  border-radius: 0 0 7px 7px;
   background: color-mix(in srgb, var(--accent) 4%, var(--surface-raised));
 }
 .tree-block-preview-bar {
@@ -3246,10 +3257,19 @@ body.is-resizing-outline * {
 }
 .tree-block-preview-bar .text-button { padding: 3px 0; color: var(--accent); font: inherit; }
 .tree-block-preview > :not(.tree-block-preview-bar) {
-  max-height: 80px;
-  overflow: auto;
+  max-height: 104px;
   margin: 2px 0 0;
   font-size: 12px;
+}
+.tree-block-preview > :not(.tree-block-preview-bar):is(pre, .math-block) {
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.tree-block-preview pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
 }
 .tree-block-preview :is(p, figure, table, .math-block) { margin: 0; }
 .tree-block-preview img { display: block; max-width: 100%; max-height: 80px; object-fit: contain; }
@@ -3346,36 +3366,66 @@ body.is-resizing-outline * {
   pointer-events: none;
 }
 .tree-connection-canvas {
+  --branch-tone-1: color-mix(in srgb, var(--accent) 22%, #2864b8);
+  --branch-tone-2: color-mix(in srgb, var(--accent) 22%, #c25420);
+  --branch-tone-3: color-mix(in srgb, var(--accent) 22%, #2b8a3e);
+  --branch-tone-4: color-mix(in srgb, var(--accent) 22%, #7048e8);
   display: block;
   width: 100%;
   height: 100%;
   overflow: visible;
   fill: none;
   stroke: var(--map-line);
+  stroke-linecap: round;
   stroke-linejoin: round;
 }
 .tree-connection-stem {
-  stroke: color-mix(in srgb, var(--accent) 46%, var(--border));
-  stroke-width: 1.15;
+  stroke: color-mix(in srgb, var(--accent) 38%, var(--border));
+  stroke-width: 1;
+  stroke-opacity: .5;
 }
-.tree-connection-canvas .is-summary-connection {
-  stroke: color-mix(in srgb, var(--accent) 15%, var(--border));
+.tree-connection-halo {
+  stroke: var(--surface, var(--surface-raised));
+  stroke-width: 3.5;
+  stroke-opacity: .96;
 }
-.tree-connection-canvas .tree-connection-active {
-  stroke: color-mix(in srgb, var(--accent) 82%, var(--border));
-  stroke-width: 1.6;
+.tree-connection-halo.is-active-halo {
+  stroke-width: 5;
+}
+.tree-connection-branch {
+  stroke: var(--branch-tone);
+  stroke-width: 1.5;
+  stroke-opacity: .96;
+}
+.tree-connection-branch.branch-tone-1 { --branch-tone: var(--branch-tone-1); }
+.tree-connection-branch.branch-tone-2 { --branch-tone: var(--branch-tone-2); }
+.tree-connection-branch.branch-tone-3 { --branch-tone: var(--branch-tone-3); }
+.tree-connection-branch.branch-tone-4 { --branch-tone: var(--branch-tone-4); }
+.tree-connection-branch.is-summary-connection {
+  stroke: color-mix(in srgb, var(--accent) 22%, var(--border));
+  stroke-width: 1.3;
+  stroke-opacity: .8;
+}
+.tree-connection-active {
+  stroke: color-mix(in srgb, var(--accent) 88%, #b45309);
+  stroke-width: 2.2;
+  stroke-opacity: 1;
 }
 .reader-mindmap .tree-diagram.is-horizontal .is-mindmap-selected:not(:focus-visible) {
   outline: 1px solid color-mix(in srgb, var(--accent) 72%, var(--border));
   outline-offset: -1px;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .has-mindmap-path-motion .tree-connection-active {
-    animation: mindmap-path-in 180ms ease-out both;
+  .has-mindmap-path-motion .tree-connection-branch {
+    animation: mindmap-branch-draw 520ms cubic-bezier(.22, 1, .36, 1) both;
+    animation-delay: calc(var(--branch-index, 0) * 45ms);
   }
-  @keyframes mindmap-path-in {
-    from { opacity: .55; }
-    to { opacity: 1; }
+  .has-mindmap-path-motion .tree-connection-active {
+    animation: mindmap-branch-draw 220ms cubic-bezier(.22, 1, .36, 1) both;
+  }
+  @keyframes mindmap-branch-draw {
+    from { stroke-dashoffset: 1; opacity: .35; }
+    to { stroke-dashoffset: 0; opacity: 1; }
   }
 }
 .is-horizontal :is(.tree-node-row, .tree-leaf-row) {
@@ -3418,6 +3468,10 @@ body.is-resizing-outline * {
   grid-auto-columns: auto;
   grid-auto-flow: column;
 }
+.reader-mindmap .tree-diagram:is(.is-horizontal, .is-compact) .tree-node-row.has-block-preview:has(> .tree-branch-label) {
+  grid-template-columns: minmax(0, 1fr) repeat(3, auto);
+  grid-auto-flow: row;
+}
 .reader-mindmap .is-compact .tree-branch-label {
   min-height: 36px;
   padding: 7px 6px;
@@ -3441,7 +3495,7 @@ body.is-resizing-outline * {
 }
 .reader-mindmap .tree-diagram.is-balanced {
   --node-width: clamp(112px, 26cqi, 180px);
-  --branch-gap: clamp(16px, 4cqi, 25px);
+  --branch-gap: clamp(22px, 4.5cqi, 32px);
   display: grid;
   grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr);
 }
