@@ -672,33 +672,30 @@ a:active > .app-icon-vector { transform: scale(.92); }
   color: var(--ink);
 }
 
-/* Library landing: one useful reading gesture, then the shelf. */
+/* Library landing */
 .app-shell:not(.is-focus) .library-page {
   padding-top: clamp(38px, 5vh, 54px);
   padding-bottom: 56px;
 }
 .app-shell:not(.is-focus) .library-hero {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(280px, 360px);
-  gap: clamp(40px, 7vw, 96px);
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 400px);
+  gap: clamp(24px, 5vw, 68px);
   align-items: center;
   width: min(1160px, 100%);
-  min-height: clamp(210px, 27vh, 260px);
-  margin-inline: auto;
-}
-.app-shell:not(.is-focus) .library-hero .section-kicker {
-  margin: 0;
-  font-size: 11px;
-  letter-spacing: .08em;
+  min-height: 156px;
+  margin: 0 auto 18px;
+  padding: clamp(20px, 3vw, 38px);
+  border: 1px solid var(--border);
+  border-radius: 24px 24px 12px 12px;
+  background: linear-gradient(112deg, color-mix(in srgb, var(--surface) 86%, var(--accent)), var(--surface) 66%);
 }
 .app-shell:not(.is-focus) .library-hero h1 {
-  max-width: 12ch;
-  margin: 14px 0 17px;
-  font-family: var(--ink-serif, inherit);
-  font-size: clamp(44px, 4.4vw, 62px);
-  line-height: 1.04;
-  letter-spacing: -.055em;
-  text-wrap: balance;
+  margin: 0 0 12px;
+  font-family: var(--ink-serif, var(--ui-font));
+  font-size: clamp(34px, 4vw, 54px);
+  line-height: 1.12;
+  letter-spacing: -.04em;
 }
 .app-shell:not(.is-focus) .hero-copy {
   max-width: 34em;
@@ -707,17 +704,19 @@ a:active > .app-icon-vector { transform: scale(.92); }
   line-height: 1.75;
 }
 .hero-continue {
-  position: relative;
   display: grid;
-  grid-template-columns: 1fr auto;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 7px 16px;
-  padding: 22px 2px;
-  border-block: 1px solid color-mix(in srgb, var(--ink) 18%, transparent);
-  background: transparent;
+  padding: 15px 18px;
+  border: 1px solid var(--border);
+  border-inline-start: 3px solid var(--accent);
+  border-radius: 6px 14px 14px 6px;
+  background: var(--surface-raised);
   color: var(--ink);
   text-align: left;
 }
-.hero-continue > span,
+.hero-continue > span:first-child,
 .hero-continue > small {
   color: var(--muted);
   font: 11px var(--ui-font);
@@ -734,11 +733,53 @@ a:active > .app-icon-vector { transform: scale(.92); }
   grid-column: 2;
   align-self: center;
   color: var(--accent);
-  transition: transform .18s ease;
 }
-.hero-continue:hover > .app-icon {
-  transform: translateX(4px);
+.hero-continue-progress {
+  grid-column: 1 / -1;
+  height: 4px;
+  margin-top: 5px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--accent-soft);
 }
+.hero-continue-progress i { display: block; height: 100%; background: var(--accent); }
+.library-shortcuts,
+.library-folder-shelf { width: min(1160px, 100%); margin: 0 auto 18px; }
+.library-shortcuts,
+.library-folder-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 8px; }
+.library-shortcuts button,
+.library-folder-cards button {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 10px;
+  padding: 11px 13px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  text-align: start;
+}
+.library-folder-cards button { background: color-mix(in srgb, var(--surface) 94%, var(--accent)); }
+.library-shortcuts button > .app-icon,
+.library-folder-cards button > .app-icon { flex: none; color: var(--accent); }
+.library-shortcuts button > span,
+.library-folder-cards button > span { display: grid; min-width: 0; gap: 3px; }
+.library-shortcuts strong,
+.library-folder-cards strong { font: 600 13px var(--ui-font); }
+.library-shortcuts small,
+.library-folder-cards small { overflow: hidden; color: var(--muted); font: 11px var(--ui-font); text-overflow: ellipsis; white-space: nowrap; }
+.library-folder-cards strong { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 8px; overflow-wrap: anywhere; }
+.library-folder-cards button:disabled { opacity: .65; cursor: default; }
+.library-page :is(.hero-continue, .library-shortcuts button, .library-folder-cards button):not(:disabled):hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--surface-raised) 94%, var(--accent));
+}
+.library-page :is(.hero-continue, .library-shortcuts button, .library-folder-cards button):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.library-folder-shelf h2 { margin: 0 0 8px; font: 600 14px var(--ui-font); }
 .app-shell:not(.is-focus) .page-toolbar {
   width: min(1160px, 100%);
   margin-top: 20px;
@@ -911,12 +952,8 @@ a:active > .app-icon-vector { transform: scale(.92); }
 @media (max-width: 980px) {
   .app-shell:not(.is-focus) .library-hero {
     min-height: 0;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 28px;
-  }
-  .app-shell:not(.is-focus) .hero-continue {
-    width: min(100%, 420px);
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
   }
   .app-shell:not(.is-focus) .page-toolbar {
     align-items: stretch;
@@ -1181,6 +1218,44 @@ a:active > .app-icon-vector { transform: scale(.92); }
 .markdown-editor .cm-line { padding: 0 4px; }
 .markdown-editor .cm-focused { outline: none; }
 .markdown-editor .cm-cursor { border-left-color: var(--accent); }
+.live-task-checkbox { accent-color: var(--accent); }
+.live-preview-widget.is-dropped-photo {
+  max-width: 100%;
+  padding: 7px 7px 14px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-raised);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--ink) 9%, transparent);
+}
+.drop-overlay.is-media-drop {
+  align-content: end;
+  padding-bottom: 24px;
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  box-shadow: none;
+  backdrop-filter: none;
+}
+.drop-overlay.is-media-drop :is(strong, small) {
+  padding: 5px 9px;
+  border-radius: 5px;
+  background: var(--surface-raised);
+  color: var(--ink);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .markdown-editor.is-live .cm-editor.has-caret-glide.cm-focused .cm-cursor-primary {
+    transition: left 70ms ease-out, top 70ms ease-out;
+  }
+  .live-preview-widget.is-dropped-photo { animation: dropped-photo-in 250ms cubic-bezier(.2, .8, .24, 1.15) both; }
+  .live-table-widget.is-new-table { animation: live-table-in 170ms ease-out both; }
+  @keyframes dropped-photo-in {
+    from { opacity: .55; transform: translateY(-10px) rotate(-4deg) scale(.97); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes live-table-in {
+    from { opacity: .7; transform: translateY(-4px); }
+    to { opacity: 1; transform: none; }
+  }
+}
 .markdown-editor .cm-selectionBackground, .markdown-editor .cm-focused .cm-selectionBackground { background: color-mix(in srgb, var(--accent) 22%, transparent); }
 .markdown-editor .cm-gutters { border: 0; background: transparent; color: var(--muted); }
 .markdown-editor.is-live .cm-scroller { font: var(--reader-size)/var(--reader-leading) var(--reader-font); }
@@ -1272,6 +1347,7 @@ a:active > .app-icon-vector { transform: scale(.92); }
 .markdown-editor .live-sup { vertical-align: super; font-size: .75em; }
 .markdown-editor.is-line-focus .cm-line { opacity: .65; }
 .markdown-editor.is-line-focus .cm-activeLine { opacity: 1; background: transparent; }
+.markdown-editor .live-display-formula:focus-visible { outline: 2px solid var(--editor-accent); outline-offset: -2px; border-radius: 6px; }
 .live-preview-widget { display: inline-block; vertical-align: middle; max-width: 100%; }
 .live-preview-widget p { margin: 0; }
 .live-preview-widget img, .live-preview-widget video { max-width: 100%; max-height: 60vh; object-fit: contain; }
@@ -4980,6 +5056,18 @@ body .app-shell.is-editor-studio .reader-layout {
 .reader-remove-description { line-height: 1.65; }
 .reader-operation-alert { flex-shrink: 0; margin: 8px 12px 0; }
 .editor-operation-alert { margin: 8px 12px; }
+.app-shell .reader-document-panes .is-writing-focused .editor-draft-layout {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+.app-shell .reader-document-panes .is-writing-focused .editor-mode-rich .editor-main-pane {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-raised);
+}
+.app-shell .reader-document-panes .is-writing-focused .editor-mode-rich .markdown-editor.is-live .cm-content {
+  width: min(var(--reader-width), calc(100% - clamp(32px, 8vw, 112px)));
+}
 .ai-settings-alert { margin-top: 12px; }
 :is(.reader-operation-alert, .editor-operation-alert, .ai-settings-alert, .knowledge-ai-error) .ant-alert-content {
   min-width: 0;

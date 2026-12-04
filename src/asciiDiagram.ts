@@ -22,6 +22,8 @@ export type AsciiTreeNode = {
   linkText?: string
   detail?: string
   regionId?: string
+  introImage?: Pick<ReaderRegion, 'id' | 'html'>
+  blockPreview?: ReaderRegion
   children: AsciiTreeNode[]
 }
 
@@ -95,7 +97,17 @@ export function markdownToTree(source: string, title: string, regions: readonly 
   const lines = formatted.split(/\r?\n/)
   const tableLines = markdownTableLineIndexes(formatted)
   const headings: MarkdownHeading[] = []
+  let openFence = ''
   for (const [lineIndex, line] of lines.entries()) {
+    const fence = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/)
+    if (openFence) {
+      if (fence && fence[1][0] === openFence[0] && fence[1].length >= openFence.length && !fence[2].trim()) openFence = ''
+      continue
+    }
+    if (fence && (fence[1][0] === '~' || !fence[2].includes('`'))) {
+      openFence = fence[1]
+      continue
+    }
     if (tableLines.has(lineIndex)) continue
     const heading = line.match(/^\s*(#{1,6})\s+(.+?)\s*$/)
     const isNestedListItem = /^\s+[-+*]\s+/.test(line)
@@ -126,21 +138,21 @@ export function markdownToTree(source: string, title: string, regions: readonly 
   if (titleRegion?.textContent === title) root.regionId = titleRegion.id
   const sourceLabels = regions.flatMap(region => {
     if (region.id === root.regionId) return []
-    if (region.type === 'heading') return [{ id: region.id, label: mindmapHeading(region.textContent) }]
+    if (region.type === 'heading') return [{ region, label: mindmapHeading(region.textContent) }]
     if (region.type !== 'paragraph' && region.type !== 'list') return []
     const rawLines = source.slice(region.sourceStart, region.sourceEnd).split(/\r?\n/)
     return rawLines.map(line => line.trim().replace(/^[-+*]\s+/, ''))
       .filter(line => /^(?:\*\*|__)/.test(line) || mindmapLink(line))
-      .map(line => ({ id: region.id, label: mindmapHeading(line) }))
+      .map(line => ({ region, label: mindmapHeading(line) }))
   })
   let sourceIndex = 0
+  const sections: { node: AsciiTreeNode; region?: ReaderRegion }[] = []
   const stack: Array<{ depth: number; node: AsciiTreeNode }> = [{ depth: 0, node: root }]
   const titleLine = lines.findIndex((line) => {
     const match = line.match(/^\s*#{1,6}\s+(.+?)\s*$/)
     return match?.[1].trim() === title.trim()
   })
   const intro = mindmapSummary(lines.slice(titleLine >= 0 ? titleLine + 1 : 0, headings[0].line))
-  if (intro) root.children.push({ label: `导读：${intro.preview}`, detail: intro.full, children: [] })
   for (const [index, heading] of headings.entries()) {
     while (stack.length > 1 && heading.depth <= stack[stack.length - 1].depth) stack.pop()
     const node: AsciiTreeNode = {
@@ -149,9 +161,11 @@ export function markdownToTree(source: string, title: string, regions: readonly 
       ...(heading.linkText ? { linkText: heading.linkText } : {}),
       children: [],
     }
+    let region: ReaderRegion | undefined
     for (let candidate = sourceIndex; candidate < sourceLabels.length; candidate += 1) {
       if (sourceLabels[candidate].label !== heading.label) continue
-      node.regionId = sourceLabels[candidate].id
+      region = sourceLabels[candidate].region
+      node.regionId = region.id
       sourceIndex = candidate + 1
       break
     }
@@ -160,6 +174,24 @@ export function markdownToTree(source: string, title: string, regions: readonly 
     if (summary) node.children.push({ label: `内容：${summary.preview}`, detail: summary.full, children: [] })
     stack[stack.length - 1].node.children.push(node)
     stack.push({ depth: heading.depth, node })
+    sections.push({ node, region })
+  }
+  for (const [index, { node, region }] of sections.entries()) {
+    const next = sections[index + 1]
+    if (!region || (next && !next.region)) continue
+    const preview = regions.slice(region.index + 1, next?.region?.index).find(block =>
+      block.type === 'code' || block.type === 'image' || ((block.type === 'math' || block.type === 'table') && block.html.length <= 24_000))
+    if (preview) node.blockPreview = preview
+  }
+  const firstSection = sections[0]?.region
+  const introImage = firstSection && regions.find(region => region.type === 'image' && region.sourceEnd <= firstSection.sourceStart)
+  if (intro || introImage) {
+    root.children.unshift({
+      label: `导读：${intro?.preview ?? introImage?.textContent ?? '图片'}`,
+      detail: intro?.full ?? (introImage && source.slice(introImage.sourceStart, introImage.sourceEnd)),
+      ...(introImage ? { introImage: { id: introImage.id, html: introImage.html } } : {}),
+      children: [],
+    })
   }
   return root
 }

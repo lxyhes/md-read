@@ -2,6 +2,7 @@
 import { aiWebModelGroups, type AiWebModel } from '../aiWebModels'
 import AppDropdown from './AppDropdown.vue'
 import AppIcon from './AppIcon.vue'
+import GroupedSiteMenu from './GroupedSiteMenu.vue'
 
 const props = defineProps<{
   previews: readonly { id: AiWebModel['id'] }[]
@@ -9,16 +10,23 @@ const props = defineProps<{
   searchTerm?: string
 }>()
 const emit = defineEmits<{ select: [model: AiWebModel] }>()
+const groups = aiWebModelGroups.map(({ name, models }) => ({ name, sites: models }))
+
+function modelStatus(model: AiWebModel) {
+  if (props.previews.some(({ id }) => id === model.id)) return '已打开'
+}
 </script>
 
 <template>
-  <AppDropdown :panel-class="props.forSelection ? 'ai-web-menu selection-ai-menu' : 'ai-web-menu'"
-    :position="props.forSelection || props.searchTerm ? 'bl' : 'br'" focus-on-open initial-focus="button">
+  <GroupedSiteMenu v-if="!props.forSelection && !props.searchTerm" label="打开 AI" :groups="groups" :status="modelStatus"
+    @select="emit('select', $event)" />
+  <AppDropdown v-else :panel-class="props.forSelection ? 'ai-web-menu selection-ai-menu' : 'ai-web-menu'"
+    position="bl" focus-on-open initial-focus="button">
     <template #default="{ open }">
       <button type="button" :class="{ 'wechat-search-term': props.searchTerm }" :aria-expanded="open"
         :aria-label="props.searchTerm ? `选择 AI 搜索 ${props.searchTerm}` : undefined"
         @keydown.enter.stop>
-        <span>{{ props.searchTerm ?? (props.forSelection ? '问 AI' : '打开 AI') }}</span>
+        <span>{{ props.searchTerm ?? '问 AI' }}</span>
         <AppIcon v-if="props.searchTerm" name="search" :size="13" class="wechat-search-icon" />
       </button>
     </template>
@@ -29,7 +37,7 @@ const emit = defineEmits<{ select: [model: AiWebModel] }>()
           @keydown.enter.stop @click="emit('select', model)">
           <img :src="model.logo" alt="" width="28" height="28" />
           <span>{{ model.name }}</span>
-          <small v-if="props.previews.some(({ id }) => id === model.id)">已打开</small>
+          <small v-if="modelStatus(model)">已打开</small>
         </button>
       </template>
     </template>

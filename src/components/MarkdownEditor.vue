@@ -2,7 +2,7 @@
 import { computed, getCurrentInstance, h, render, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { Compartment, EditorState, Prec } from '@codemirror/state'
 import { EditorView, keymap, drawSelection, dropCursor, lineNumbers, highlightActiveLine } from '@codemirror/view'
-import { defaultKeymap, history, historyKeymap, undo, redo, undoDepth, redoDepth } from '@codemirror/commands'
+import { defaultKeymap, history, historyKeymap, isolateHistory, undo, redo, undoDepth, redoDepth } from '@codemirror/commands'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { Subscript, Superscript } from '@lezer/markdown'
 import { syntaxHighlighting, defaultHighlightStyle, syntaxTree } from '@codemirror/language'
@@ -133,7 +133,7 @@ const liveExtensions = liveMarkdown({ resolveUrl: url => props.resolveUrl(url), 
 } })
 const extensions = () => [props.live && !fallback.value ? liveExtensions : [lineNumbers(), syntaxHighlighting(defaultHighlightStyle)], EditorView.contentAttributes.of({ 'aria-label': props.live && !fallback.value ? 'Markdown 所见即所得编辑器' : 'Markdown 源码编辑器', spellcheck: String(props.spellcheck) })]
 
-function replaceSource(value: string, start?: number, end = start) {
+function replaceSource(value: string, start?: number, end = start, isolated = false) {
   if (!view) return
   const previous = view.state.doc.toString()
   let from = 0, oldEnd = previous.length, newEnd = value.length
@@ -142,6 +142,7 @@ function replaceSource(value: string, start?: number, end = start) {
   view.dispatch({
     ...(previous !== value ? { changes: { from, to: oldEnd, insert: value.slice(from, newEnd) }, userEvent: 'input.command' } : {}),
     ...(start !== undefined ? { selection: { anchor: Math.min(start, value.length), head: Math.min(end ?? start, value.length) }, scrollIntoView: true } : {}),
+    annotations: isolated ? isolateHistory.of('full') : undefined,
   })
 }
 
@@ -181,6 +182,14 @@ onMounted(() => {
         cancelTypewriterCenter()
         const offset = update.state.selection.main.from
         const line = update.state.doc.lineAt(offset)
+        const previous = update.startState.selection.main
+        const current = update.state.selection.main
+        const localMove = previous.empty && current.empty && Math.abs(current.head - previous.head) <= 32
+          && Math.abs(line.number - update.startState.doc.lineAt(previous.head).number) <= 1
+        const typingOrKeyboard = update.transactions.some(transaction =>
+          transaction.isUserEvent('input.type') || transaction.isUserEvent('delete') || transaction.isUserEvent('select.keyboard'))
+        update.view.dom.classList.toggle('has-caret-glide', props.live && !fallback.value && localMove && typingOrKeyboard && !update.view.composing
+          && !update.transactions.some(transaction => transaction.isUserEvent('input.type.compose')))
         cursorLine.value = line.number
         emit('caret', { offset, line: line.number, column: offset - line.from + 1 })
         emit('history', { undo: undoDepth(update.state) > 0, redo: redoDepth(update.state) > 0 })
@@ -191,6 +200,7 @@ onMounted(() => {
           })
         }
       }
+      if (update.viewportChanged && !update.docChanged && !update.selectionSet) update.view.dom.classList.remove('has-caret-glide')
       if (activeDirectoryTree.value && (update.geometryChanged || update.viewportChanged)) update.view.requestMeasure(treeAnchorMeasure)
     }),
   ] }) })
@@ -254,6 +264,25 @@ defineExpose({
     })
   },
   replaceSource,
+  mediaDropOffset(x: number, y: number) {
+    if (!view) return null
+    const position = view.posAtCoords({ x, y }) ?? view.state.selection.main.to
+    let block = syntaxTree(view.state).resolveInner(position, 1)
+    while (block.parent?.parent) block = block.parent
+    return view.state.doc.lineAt(block.parent ? block.to : position).to
+  },
+  animateDroppedImages(from: number, to: number) {
+    const editor = view
+    if (!editor) return
+    const doc = editor.state.doc
+    requestAnimationFrame(() => {
+      if (view !== editor || editor.state.doc !== doc) return
+      for (const image of editor.dom.querySelectorAll<HTMLElement>('[data-image-offset]')) {
+        const offset = Number(image.dataset.imageOffset)
+        if (offset >= from && offset < to) image.classList.add('is-dropped-photo')
+      }
+    })
+  },
   placeContextCaret(event: MouseEvent) {
     if (!view || !(event.target instanceof Element) || !view.contentDOM.contains(event.target)) return
     const position = view.posAtCoords({ x: event.clientX, y: event.clientY })

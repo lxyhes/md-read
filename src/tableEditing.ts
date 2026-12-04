@@ -19,6 +19,13 @@ function cells(line: string) {
   return result
 }
 
+export function tableFromPipeHeader(line: string): EditableTable | null {
+  if (!/^ {0,3}\|.*\|[ \t]*$/.test(line)) return null
+  const headers = cells(line)
+  if (headers.length < 2 || headers.some(header => !header || /^:?-+:?$/.test(header))) return null
+  return { rows: [headers, headers.map(() => '')], alignments: headers.map(() => 'left') }
+}
+
 export function parseEditableTable(source: string): EditableTable | null {
   const lines = source.trim().split(/\r?\n/)
   if (lines.length < 2) return null

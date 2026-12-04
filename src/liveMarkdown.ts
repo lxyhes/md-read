@@ -6,7 +6,8 @@ import { undo, redo, isolateHistory } from '@codemirror/commands'
 import { renderMarkdownFragment } from './parser'
 import { articleStrongSpans, markdownProcessor } from './markdown/fragment'
 import { nodeText, safeUrl, type MdastNode } from './markdown/shared'
-import { parseEditableTable, serializeEditableTable, moveTableRow, moveTableColumn, deleteTableRow, deleteTableColumn, pasteTableCells, resizeEditableTable, type EditableTable } from './tableEditing'
+import { parseEditableTable, serializeEditableTable, moveTableRow, moveTableColumn, deleteTableRow, deleteTableColumn, pasteTableCells, resizeEditableTable, tableFromPipeHeader, type EditableTable } from './tableEditing'
+import { isTopLevelParagraph } from './editorInput'
 import { attachTableSizePicker } from './tableSizePicker'
 import { confirmAppAction } from './appDialog'
 import { isClipboardImageLink } from './pasteMarkdown'
@@ -96,24 +97,37 @@ function deleteEmptyCodeBlock(view: EditorView) {
 }
 
 class PreviewWidget extends WidgetType {
-  constructor(readonly source: string, readonly from: number, readonly options: LiveOptions, readonly block = false, readonly previewSource = source, readonly image = false) { super() }
-  eq(other: PreviewWidget) { return this.source === other.source && this.previewSource === other.previewSource && this.from === other.from && this.image === other.image }
+  constructor(readonly source: string, readonly from: number, readonly options: LiveOptions, readonly block = false, readonly previewSource = source, readonly kind?: 'image' | 'formula') { super() }
+  eq(other: PreviewWidget) { return this.source === other.source && this.previewSource === other.previewSource && this.from === other.from && this.kind === other.kind }
   toDOM(view: EditorView) {
-    const root = document.createElement(this.block ? 'div' : 'span')
+    const root: HTMLElement = document.createElement(this.block ? 'div' : 'span')
     root.className = 'live-preview-widget'
-    if (this.image) root.dataset.imageOffset = String(this.from)
+    if (this.kind === 'image') root.dataset.imageOffset = String(this.from)
     root.innerHTML = renderMarkdownFragment(this.previewSource, this.options.resolveUrl)
     if (!this.block && root.children.length === 1 && root.firstElementChild?.tagName === 'P') {
       const paragraph = root.firstElementChild
       while (paragraph.firstChild) root.append(paragraph.firstChild)
       paragraph.remove()
     }
-    root.setAttribute('aria-label', '预览内容，双击选中源码进行替换')
-    root.addEventListener('dblclick', event => {
+    const reveal = (event: Event) => {
       event.preventDefault()
-      view.dispatch({ selection: { anchor: this.from, head: this.from + this.source.length }, scrollIntoView: true, userEvent: selectPreviewSource })
+      const selection = this.kind === 'formula'
+        ? { anchor: this.from + 2 }
+        : { anchor: this.from, head: this.from + this.source.length }
+      view.dispatch({ selection, scrollIntoView: true, userEvent: selectPreviewSource })
       view.focus()
-    })
+    }
+    root.addEventListener('dblclick', reveal)
+    if (this.kind === 'formula') {
+      root.classList.add('live-display-formula')
+      root.tabIndex = 0
+      root.setAttribute('role', 'button')
+      root.setAttribute('aria-label', '编辑独立公式，按 Enter 或双击查看源码')
+      root.addEventListener('click', () => root.focus({ preventScroll: true }))
+      root.addEventListener('keydown', event => {
+        if (event.key === 'Enter' && !event.isComposing) { event.stopPropagation(); reveal(event) }
+      })
+    } else root.setAttribute('aria-label', '预览内容，双击选中源码进行替换')
     root.querySelectorAll<HTMLAnchorElement>('a').forEach(link => {
       link.classList.add('live-link')
       link.addEventListener('click', event => {
@@ -162,13 +176,28 @@ class TaskWidget extends WidgetType {
   eq(other: TaskWidget) { return this.checked === other.checked && this.from === other.from }
   toDOM(view: EditorView) {
     const input = document.createElement('input')
-    input.type = 'checkbox'; input.checked = this.checked
-    input.setAttribute('aria-label', this.checked ? '取消完成待办' : '完成待办')
+    input.type = 'checkbox'
+    input.className = 'live-task-checkbox'
+    this.updateDOM(input)
     input.addEventListener('change', () => {
-      if (!/^\[[ xX]\]$/.test(view.state.doc.sliceString(this.from, this.from + 3))) return
-      view.dispatch({ changes: { from: this.from + 1, to: this.from + 2, insert: input.checked ? 'x' : ' ' }, userEvent: 'input.task' })
+      const from = Number(input.dataset.taskOffset)
+      if (view.state.readOnly || !/^\[[ xX]\]$/.test(view.state.doc.sliceString(from, from + 3))) {
+        input.checked = input.getAttribute('aria-label') === '取消完成待办'
+        return
+      }
+      view.dispatch({ changes: { from: from + 1, to: from + 2, insert: input.checked ? 'x' : ' ' }, userEvent: 'input.task' })
+      if (!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+        input.getAnimations?.().forEach(animation => animation.cancel())
+        input.animate?.([{ scale: '.82' }, { scale: '1.14', offset: .6 }, { scale: '1' }], { duration: 180, easing: 'ease-out' })
+      }
     })
     return input
+  }
+  updateDOM(input: HTMLInputElement) {
+    input.checked = this.checked
+    input.dataset.taskOffset = String(this.from)
+    input.setAttribute('aria-label', this.checked ? '取消完成待办' : '完成待办')
+    return true
   }
   ignoreEvent() { return true }
 }
@@ -219,6 +248,7 @@ class TableWidget extends WidgetType {
     const resize = previous.table.rows.length !== table.rows.length || previous.table.alignments.length !== table.alignments.length
     const contentChanged = previous.raw !== this.raw
     Object.assign(previous, { from: this.from, to: this.to, raw: this.raw, table })
+    root.dataset.tableFrom = String(this.from)
     if (resize) {
       const wasFocused = root.contains(document.activeElement)
       this.fill(root, view)
@@ -252,6 +282,7 @@ class TableWidget extends WidgetType {
   toDOM(view: EditorView) {
     const root = document.createElement('div') as TableDOM
     root.className = 'live-table-widget'
+    root.dataset.tableFrom = String(this.from)
     root.tableContext = { from: this.from, to: this.to, raw: this.raw, table: parseEditableTable(this.raw)!, row: 0, col: 0 }
     this.fill(root, view)
     return root
@@ -454,6 +485,30 @@ class TableWidget extends WidgetType {
   ignoreEvent() { return true }
 }
 
+function completePipeTable(view: EditorView) {
+  const { state } = view
+  const { main, ranges } = state.selection
+  if (view.composing || state.readOnly || !main.empty || ranges.length !== 1) return false
+  const line = state.doc.lineAt(main.head)
+  if (main.head !== line.to || (line.number > 1 && state.doc.line(line.number - 1).text.trim())) return false
+  const table = tableFromPipeHeader(line.text)
+  if (!table || !isTopLevelParagraph(syntaxTree(state), line.from, line.to)) return false
+  const before = state.doc
+  const nextLine = line.number < before.lines ? before.line(line.number + 1).text : ''
+  // A separator on the next line belongs to a table already written in Markdown.
+  if (nextLine && parseEditableTable(`${line.text}\n${nextLine}`)) return false
+  const insert = serializeEditableTable(table) + (nextLine.trim() ? '\n' : '')
+  view.dispatch({ changes: { from: line.from, to: line.to, insert }, userEvent: 'input.table', annotations: isolateHistory.of('full') })
+  const doc = view.state.doc
+  requestAnimationFrame(() => {
+    if (!view.hasFocus || view.state.doc !== doc) return
+    const table = view.dom.querySelector<HTMLElement>(`[data-table-from="${line.from}"]`)
+    table?.classList.add('is-new-table')
+    table?.querySelector<HTMLTextAreaElement>('textarea[data-row="1"][data-col="0"]')?.focus({ preventScroll: true })
+  })
+  return true
+}
+
 export function liveMarkdown(options: LiveOptions) {
   function parseReferences(doc: Text) {
     const notes = new Map<string, MdastNode>(), references: MdastNode[] = [], definitions: MdastNode[] = []
@@ -480,9 +535,11 @@ export function liveMarkdown(options: LiveOptions) {
 
   // CodeMirror reuses the immutable text on selection-only transactions.
   const referenceCache = new WeakMap<Text, ReturnType<typeof parseReferences>>()
-  const build = (state: EditorState, selection: EditorSelection, revealSource = false) => {
+  const build = (state: EditorState, selection: EditorSelection, revealSource = false, composing = false) => {
     const touches = (from: number, to: number) => selection.ranges.some(range =>
       (range.empty || revealSource) && range.from <= to && range.to >= from)
+    const touchesInline = (from: number, to: number) => selection.ranges.some(range =>
+      (range.empty || revealSource) && (composing || revealSource ? range.from <= to : range.from < to) && range.to >= from)
     const ranges: Range<Decoration>[] = []
     const replace = (from: number, to: number) => { if (from < to) ranges.push(Decoration.replace({}).range(from, to)) }
     const replacedNotes: Array<{ from: number; to: number }> = []
@@ -523,7 +580,7 @@ export function liveMarkdown(options: LiveOptions) {
       // A caret at either edge is outside the image source, including offset zero on open.
       if ((node.name === 'Image' || htmlImage) && (!touches(node.from + 1, node.to - 1) || keepLongImagePreview(raw))) {
         const block = node.name === 'HTMLBlock'
-        ranges.push(Decoration.replace({ widget: new PreviewWidget(raw, node.from, options, block, `${raw}\n\n${referenceDefinitions}`, true), block }).range(node.from, node.to))
+        ranges.push(Decoration.replace({ widget: new PreviewWidget(raw, node.from, options, block, `${raw}\n\n${referenceDefinitions}`, 'image'), block }).range(node.from, node.to))
         return false
       }
       if (node.name === 'TaskMarker' && !active) {
@@ -628,7 +685,8 @@ export function liveMarkdown(options: LiveOptions) {
         }
         return false
       }
-      if (/^(HeaderMark|EmphasisMark|StrikethroughMark|CodeMark|SubscriptMark|SuperscriptMark)$/.test(node.name) && node.node.parent && !touches(node.node.parent.from, node.node.parent.to)) {
+      if (/^(HeaderMark|EmphasisMark|StrikethroughMark|CodeMark|SubscriptMark|SuperscriptMark)$/.test(node.name) && node.node.parent
+        && !(node.name === 'HeaderMark' ? touches : touchesInline)(node.node.parent.from, node.node.parent.to)) {
         let to = node.to
         if (node.name === 'HeaderMark' && state.doc.sliceString(to, to + 1) === ' ') to++
         replace(node.from, to)
@@ -666,7 +724,7 @@ export function liveMarkdown(options: LiveOptions) {
       if (node.name === 'Paragraph') {
         const display = /^(?:\$\$[\s\S]+\$\$|\\\[[\s\S]+\\\])\s*$/.test(raw)
         if (display && !active) {
-          ranges.push(Decoration.replace({ widget: new PreviewWidget(raw, node.from, options, true), block: true }).range(node.from, node.to))
+          ranges.push(Decoration.replace({ widget: new PreviewWidget(raw, node.from, options, true, raw, 'formula'), block: true }).range(node.from, node.to))
           return false
         }
         // Math is source-backed: rendering never serializes MathJax's DOM back to Markdown.
@@ -680,7 +738,7 @@ export function liveMarkdown(options: LiveOptions) {
             if (!ancestor.parent) break
             ancestor = ancestor.parent
           }
-          if (!excluded && !touches(from, to)) ranges.push(Decoration.replace({ widget: new PreviewWidget(match[0], from, options) }).range(from, to))
+          if (!excluded && !touchesInline(from, to)) ranges.push(Decoration.replace({ widget: new PreviewWidget(match[0], from, options) }).range(from, to))
         }
         for (const match of raw.matchAll(/(?<![\\=])==(?=\S)[^=\n]+?(?<=\S)==(?![=])/g)) {
           const from = node.from + match.index!, to = from + match[0].length
@@ -693,7 +751,7 @@ export function liveMarkdown(options: LiveOptions) {
           }
           if (!excluded && !ranges.some(range => range.value.spec.widget && range.from < to && range.to > from)) {
             ranges.push(Decoration.mark({ class: 'live-highlight' }).range(from, to))
-            if (!touches(from, to)) { replace(from, from + 2); replace(to - 2, to) }
+            if (!touchesInline(from, to)) { replace(from, from + 2); replace(to - 2, to) }
           }
         }
       }
@@ -705,7 +763,7 @@ export function liveMarkdown(options: LiveOptions) {
             const contentStart = from + span.contentFrom, contentEnd = from + span.contentTo
             if (ranges.some(range => range.value.spec.widget && (range.from < contentStart && range.to > start || range.from < end && range.to > contentEnd))) continue
             ranges.push(Decoration.mark({ class: 'live-strong' }).range(contentStart, contentEnd))
-            if (!touches(start, end)) {
+            if (!touchesInline(start, end)) {
               replace(start, contentStart)
               replace(contentEnd, end)
             }
@@ -724,7 +782,7 @@ export function liveMarkdown(options: LiveOptions) {
   const decorations = StateField.define({
     create: state => build(state, state.selection),
     update(value, transaction) {
-      if (transaction.docChanged) return build(transaction.state, transaction.state.selection)
+      if (transaction.docChanged) return build(transaction.state, transaction.state.selection, false, transaction.isUserEvent('input.type.compose'))
       // Keep the text the user clicked in place, including on a collapsed mouse selection.
       if (transaction.isUserEvent('select.pointer')) {
         const before = transaction.startState.selection.main
@@ -743,7 +801,13 @@ export function liveMarkdown(options: LiveOptions) {
     },
     provide: field => EditorView.decorations.from(field, value => value.ranges),
   })
-  return [decorations, Prec.high(keymap.of([
+  return [decorations, Prec.highest(EditorView.domEventHandlers({
+    keydown(event, view) {
+      if (event.key !== 'Enter' || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || event.isComposing || event.keyCode === 229 || !completePipeTable(view)) return false
+      event.preventDefault()
+      return true
+    },
+  })), Prec.high(keymap.of([
     { key: 'Mod-a', run: selectCodeBody },
     { key: 'Backspace', run: deleteEmptyCodeBlock },
     { key: 'Delete', run: deleteEmptyCodeBlock },

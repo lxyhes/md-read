@@ -63,6 +63,18 @@ it('replays an outline click once the editor has loaded', async () => {
     await vi.waitFor(() => {
       expect(host.querySelector<HTMLTextAreaElement>('[data-test="editor"]')?.selectionStart).toBe(source.indexOf('## Target'))
     })
+    const editor = host.querySelector('[data-test="editor"]')
+    const focus = host.querySelector<HTMLButtonElement>('[aria-label="专注写作"]')!
+    focus.click()
+    await nextTick()
+    expect(focus.getAttribute('aria-pressed')).toBe('true')
+    expect(host.querySelector<HTMLElement>('.editor-menu-bar')?.style.display).toBe('none')
+    expect(host.querySelector<HTMLElement>('#editor-draft-outline')?.style.display).toBe('none')
+    expect(host.querySelector('[data-test="editor"]')).toBe(editor)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F8', cancelable: true }))
+    await nextTick()
+    expect(focus.getAttribute('aria-pressed')).toBe('false')
+    expect(host.querySelector<HTMLElement>('#editor-draft-outline')?.style.display).toBe('')
   } finally {
     finishLoading()
     editorModuleReady = undefined

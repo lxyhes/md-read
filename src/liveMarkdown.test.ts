@@ -11,6 +11,84 @@ import { markdownProcessor } from './markdown/processor'
 import { parseEditableTable } from './tableEditing'
 import { activeAppDialog, resolveAppDialog } from './appDialog'
 
+it('formats completed inline syntax at the caret without changing the source', () => {
+  const host = document.createElement('div')
+  const view = new EditorView({ state: EditorState.create({
+    doc: '**文字*', selection: { anchor: 5 },
+    extensions: [markdown({ base: markdownLanguage }), liveMarkdown({ resolveUrl: url => url, openLink() {}, message() {} })],
+  }), parent: host })
+  try {
+    view.dispatch({ changes: { from: 5, insert: '*' }, selection: { anchor: 6 }, userEvent: 'input.type' })
+    expect(host.querySelector('.cm-content')?.textContent).toBe('文字')
+    expect(view.state.doc.toString()).toBe('**文字**')
+    view.dispatch({ selection: { anchor: 3 }, userEvent: 'select.keyboard' })
+    expect(host.querySelector('.cm-content')?.textContent).toBe('**文字**')
+  } finally { view.destroy() }
+})
+
+it('turns a completed pipe header into a table and focuses the first data cell', async () => {
+  const source = '| 名称 | 值 |'
+  const host = document.body.appendChild(document.createElement('div'))
+  const view = new EditorView({ state: EditorState.create({
+    doc: source, selection: { anchor: source.length },
+    extensions: [markdown({ base: markdownLanguage }), history(), liveMarkdown({ resolveUrl: url => url, openLink() {}, message() {} })],
+  }), parent: host })
+  try {
+    view.focus()
+    view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    expect(parseEditableTable(view.state.doc.toString())?.rows).toEqual([['名称', '值'], ['', '']])
+    await vi.waitFor(() => expect(document.activeElement).toBe(host.querySelector('textarea[data-row="1"][data-col="0"]')))
+    expect(undo(view)).toBe(true)
+    expect(view.state.doc.toString()).toBe(source)
+  } finally { view.destroy(); host.remove() }
+})
+
+it('retains the focused task checkbox and synchronizes its state on undo', () => {
+  const host = document.body.appendChild(document.createElement('div'))
+  const source = '清单\n\n- [ ] 待办'
+  const view = new EditorView({ state: EditorState.create({
+    doc: source, extensions: [markdown({ base: markdownLanguage }), history(), liveMarkdown({ resolveUrl: url => url, openLink() {}, message() {} })],
+  }), parent: host })
+  try {
+    const checkbox = host.querySelector<HTMLInputElement>('.live-task-checkbox')!
+    checkbox.focus()
+    checkbox.click()
+    expect(view.state.doc.toString()).toBe('清单\n\n- [x] 待办')
+    expect(document.activeElement).toBe(checkbox)
+    expect(checkbox.getAttribute('aria-label')).toBe('取消完成待办')
+    expect(undo(view)).toBe(true)
+    expect(host.querySelector('.live-task-checkbox')).toBe(checkbox)
+    expect(checkbox.checked).toBe(false)
+  } finally { view.destroy(); host.remove() }
+})
+
+it.each(['Enter', 'double-click'])('opens display formula source with %s without changing Markdown', (action) => {
+  const source = '开头\n\n$$\nx^2 + 1\n$$\n\n结尾'
+  const host = document.body.appendChild(document.createElement('div'))
+  const view = new EditorView({
+    state: EditorState.create({
+      doc: source,
+      extensions: [markdown({ base: markdownLanguage }), liveMarkdown({ resolveUrl: url => url, openLink() {}, message() {} })],
+    }),
+    parent: host,
+  })
+  try {
+    const formula = host.querySelector<HTMLElement>('.live-display-formula')!
+    expect(formula.tabIndex).toBe(0)
+    formula.click()
+    expect(document.activeElement).toBe(formula)
+    expect(view.state.selection.main.head).toBe(0)
+    if (action === 'Enter') formula.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    else formula.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
+    expect(view.state.selection.main.head).toBe(source.indexOf('$$') + 2)
+    expect(host.querySelector('.live-display-formula')).toBeNull()
+    expect(view.state.doc.toString()).toBe(source)
+  } finally {
+    view.destroy()
+    host.remove()
+  }
+})
+
 it('reuses the full footnote parse when the selection changes and refreshes it on edits', () => {
   const source = '正文[^note]\n\n另一段\n\n[^note]: 原脚注'
   const host = document.createElement('div')

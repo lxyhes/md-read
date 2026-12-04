@@ -103,10 +103,10 @@ defineExpose({ get input() { return input.value }, get preview() { return previe
 </script>
 
 <template>
-  <div class="editor-surface document-editor-surface" :class="{ 'editor-typewriter-mode': typewriter, 'is-course-outline': courseOutline }">
+  <div class="editor-surface document-editor-surface" :class="{ 'editor-typewriter-mode': typewriter, 'is-course-outline': courseOutline, 'is-writing-focused': focusMode }">
     <slot name="before-workspace" />
     <div class="editor-draft-layout">
-      <EditorOutline v-if="document?.headings.length" :id="outlineId" :document="document" :cursor="cursor.offset" :open="outlineOpen"
+      <EditorOutline v-if="document?.headings.length" v-show="!focusMode" :id="outlineId" :document="document" :cursor="cursor.offset" :open="outlineOpen"
         @jump="emit('jump', $event)" @toggle="emit('toggle-outline', $event)" />
       <div class="editor-workspace" :class="[`editor-mode-${mode}`, { 'is-resizing-split': resizing }]"
         :style="mode === 'split' ? { '--editor-split-ratio': `${splitRatio}%` } : undefined">

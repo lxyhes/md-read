@@ -23,6 +23,50 @@ afterEach(() => {
   vi.resetAllMocks()
 })
 
+it('drops a browser image after the hit Markdown block and undoes the insertion in one step', async () => {
+  document.addEventListener('selectionchange', ignoreSynchronousSelectionChange, true)
+  const pinia = createPinia()
+  const store = useReaderStore(pinia)
+  vi.spyOn(store, 'bootstrap').mockResolvedValue()
+  const fence = ['~~~sh', 'echo before', '~~~'].join('\n')
+  const source = '开头\n\n' + fence + '\n\n照片之后'
+  await store.addOpenedFiles([{ path: 'drop-photo.md', source }], { persist: false })
+  const host = document.body.appendChild(document.createElement('div'))
+  const app = createApp(App).use(pinia)
+  app.mount(host)
+  unmount = () => app.unmount()
+  const edit = await vi.waitFor(() => {
+    const button = [...host.querySelectorAll('button')].find(item => item.textContent?.trim() === '编辑')
+    expect(button).toBeDefined()
+    return button!
+  })
+  edit.click()
+  const editor = await vi.waitFor(() => {
+    const element = host.querySelector<HTMLElement>('.reader-column .cm-editor')
+    expect(element).not.toBeNull()
+    return EditorView.findFromDOM(element!)!
+  })
+  const hit = vi.spyOn(editor, 'posAtCoords').mockReturnValue(source.indexOf('echo before') + 2)
+  const transfer = new DataTransfer()
+  transfer.items.add(new File([new Uint8Array([1, 2, 3])], 'photo.png', { type: 'image/png' }))
+  try {
+    editor.dispatch({ selection: { anchor: 1 }, userEvent: 'select.keyboard' })
+    expect(editor.dom.classList.contains('has-caret-glide')).toBe(true)
+    editor.dispatch({ selection: { anchor: 2 }, userEvent: 'select.pointer' })
+    expect(editor.dom.classList.contains('has-caret-glide')).toBe(false)
+    const drop = new MouseEvent('drop', { bubbles: true, cancelable: true, clientX: 90, clientY: 130 })
+    Object.defineProperty(drop, 'dataTransfer', { value: transfer })
+    editor.contentDOM.dispatchEvent(drop)
+    expect(hit).toHaveBeenCalled()
+    await vi.waitFor(() => expect(editor.state.doc.toString()).toBe(
+      '开头\n\n' + fence + '\n\n![photo.png](data:image/png;base64,AQID)\n\n照片之后',
+    ))
+    await vi.waitFor(() => expect(host.querySelector('.is-dropped-photo img')?.getAttribute('alt')).toBe('photo.png'))
+    editor.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }))
+    await vi.waitFor(() => expect(editor.state.doc.toString()).toBe(source))
+  } finally { hit.mockRestore() }
+})
+
 it('saves a selected SQL language on the opening fence of a CRLF document', async () => {
   document.addEventListener('selectionchange', ignoreSynchronousSelectionChange, true)
   const pinia = createPinia()

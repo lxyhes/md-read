@@ -46,6 +46,7 @@ import { insertSyntaxExample, type SyntaxExample } from './markdown/syntaxGuide'
 import EditorContextActions, { type ContextAction } from './components/EditorContextActions.vue'
 import AppDropdown from './components/AppDropdown.vue'
 import AiWebMenu from './components/AiWebMenu.vue'
+import WebResourcesMenu from './components/WebResourcesMenu.vue'
 import StorageSettings from './components/StorageSettings.vue'
 import { interfaceFont } from './fonts'
 import { defaultTokens } from './themes'
@@ -88,7 +89,6 @@ import { knowledgeOverviewMatches, type KnowledgeSearchMatch } from './knowledge
 import { aiEndpoint, aiPayload, aiRequestErrorMessage, aiResponseText, aiTemperature, DEFAULT_OLLAMA_CHAT_MODEL, defaultAiSettings, ollamaModelNames, ollamaReasoningLevels, ollamaShowEndpoint, ollamaTagsEndpoint, openAiModelNames, openAiModelsEndpoint, openAiReasoningLevels, type AiMessage, type AiReasoning, type AiSettings } from './aiProvider'
 import type { AiWebModel } from './aiWebModels'
 import { parseWebPreviewAddress } from './webPreviewAddress'
-import { webResourceGroups } from './webResourceSites'
 import { availableKnowledgeSourceIds, citationRegionId, citationState, citationsForMatches, createKnowledgeId, createKnowledgeMessage, filterKnowledgeConversations, isKnowledgeCapabilityQuestion, knowledgeAnswerLines, knowledgeArticleReview, knowledgeCitationContext, knowledgeDocumentOverview, knowledgeRetrievalQuery, localDayKey, messagesForKnowledgeQuestion, migrateKnowledgeCitation, migrateKnowledgeDocument, recentKnowledgeContext, summarizeKnowledgeActivity, titleForKnowledgeQuestion, validatedKnowledgeAnswer, type KnowledgeActivity, type KnowledgeCitation, type KnowledgeConversation, type KnowledgeMessage } from './knowledgeConversations'
 import { deleteKnowledgeConversation, loadAppSetting, loadDurableData, loadKnowledgeActivity, loadKnowledgeConversations, recordKnowledgeAnswer, saveAppSetting, saveDurableData, saveKnowledgeConversation } from './persistence'
 import { defaultToolSettings, enabledKnowledgeTools, knowledgeTools, knowledgeToolsSchema, type KnowledgeToolId, type ToolSettings } from './tools'
@@ -784,6 +784,7 @@ function toggleLibraryFolderList(key: string) {
   if (!expandedLibraryLists.value.delete(key)) expandedLibraryLists.value.add(key)
 }
 const continueReadingDocument = computed(() => store.recentDocuments.find((document) => document.id === store.currentDocumentId))
+const continueReadingPercent = computed(() => Math.round((currentProgress.value?.scrollPercent ?? 0) * 100))
 const favoriteDocuments = computed(() => store.documents.filter((document) => favoriteDocumentIds.value.includes(document.id)))
 const knowledgeDocuments = computed(() => store.documents.filter((document) => knowledgeDocumentIds.value.includes(document.id)))
 const selectedKnowledgeSourceCount = computed(() => knowledgeDocuments.value.filter((document) => selectedKnowledgeSourceIds.value.includes(document.id)).length)
@@ -1013,10 +1014,13 @@ function openMindmapPath(path: string, expanded: Set<string>, openTarget = false
 }
 function centerSplitMindmapNode(element: HTMLElement) {
   const viewport = splitMindmapViewport.value
-  if (!viewport || getComputedStyle(viewport).overflowY !== 'auto') return false
+  if (!viewport) return false
   const node = element.getBoundingClientRect()
   const bounds = viewport.getBoundingClientRect()
-  viewport.scrollTop += node.top - bounds.top + (node.height - viewport.clientHeight) / 2
+  viewport.scrollLeft += node.left - bounds.left + (node.width - viewport.clientWidth) / 2
+  if (getComputedStyle(viewport).overflowY === 'auto') {
+    viewport.scrollTop += node.top - bounds.top + (node.height - viewport.clientHeight) / 2
+  }
   return true
 }
 function revealMindmapNode(path: string, focus = false, openTarget = false) {
@@ -1033,6 +1037,8 @@ function revealMindmapNode(path: string, focus = false, openTarget = false) {
 }
 function selectMindmapNode(path: string) {
   mindmapSelectedPath.value = path
+  const regionId = mindmapNodes.value.get(path)?.regionId
+  if (readerDisplayMode.value === 'split' && regionId) scrollToHeading(regionId)
 }
 function mindmapResultLabel(path: string) {
   const labels = [mindmapNodes.value.get(path)?.label]
@@ -1080,14 +1086,8 @@ function centerMindmap() {
 function jumpFromMindmapToSource() {
   const regionId = mindmapSelectedNode.value?.regionId
   if (!regionId) return
-  const enteringSplit = readerDisplayMode.value === 'mindmap'
   mindmapReturnPath.value = mindmapSelectedPath.value
-  if (enteringSplit) openMindmapPath(mindmapSelectedPath.value, mindmapBranches.value.split)
   scrollToHeading(regionId)
-  if (enteringSplit) void nextTick(() => {
-    const selected = splitMindmapViewport.value?.querySelector<HTMLElement>('.is-mindmap-selected')
-    if (selected) centerSplitMindmapNode(selected)
-  })
 }
 function returnToMindmapNode() {
   const path = mindmapReturnPath.value
@@ -2029,9 +2029,9 @@ function editorInputTarget(comparisonInput?: EditorInput) {
     unchanged: () => draft
       ? comparisonDraft.value === draft && comparisonSurface.value?.input === input && draft.document.id === id && draft.source === source
       : editorOpen.value && editorMode.value !== 'preview' && editorDocumentId.value === id && editorSource.value === source,
-    apply(value: string, start: number, end = start) {
-      if (!draft) { applyEditorChange(value, start, end); return }
-      input.replaceSource(value, start, end)
+    apply(value: string, start: number, end = start, isolated = false) {
+      if (!draft) { applyEditorChange(value, start, end, isolated); return }
+      input.replaceSource(value, start, end, isolated)
       draft.source = value
       input.focus()
     },
@@ -2046,8 +2046,8 @@ function updateEditor(transform: (value: string, start: number, end: number) => 
   target.apply(result.value, result.start, result.end)
 }
 
-function applyEditorChange(value: string, start: number, end = start) {
-  editorTextarea.value?.replaceSource(value, start, end)
+function applyEditorChange(value: string, start: number, end = start, isolated = false) {
+  editorTextarea.value?.replaceSource(value, start, end, isolated)
   editorSource.value = value
   editorTextarea.value?.focus()
 }
@@ -3506,6 +3506,14 @@ function setReaderDisplayMode(mode: 'markdown' | 'mindmap' | 'split') {
   }
   readerDisplayMode.value = mode
   if (readingPath) revealMindmapNode(readingPath)
+  if (mode === 'split') {
+    openMindmapPath(mindmapSelectedPath.value, mindmapBranches.value.split)
+    void nextTick(() => {
+      const canvas = splitMindmapViewport.value
+      const node = canvas?.querySelector<HTMLElement>('.is-mindmap-selected') ?? canvas?.querySelector<HTMLElement>('.tree-root')
+      if (node) centerSplitMindmapNode(node)
+    })
+  }
   if (previousMode === 'mindmap') {
     const position = mindmapSourcePosition
     mindmapSourcePosition = undefined
@@ -6007,6 +6015,12 @@ function onKeydown(event: KeyboardEvent) {
     mindmapFocusedPath.value = ''
     return
   }
+  if (view.value === 'reader' && !editorOpen.value && store.currentDocument && !isTypingTarget(event.target)
+    && (event.ctrlKey || event.metaKey) && event.altKey && !event.shiftKey && event.code === 'KeyM') {
+    event.preventDefault()
+    setReaderDisplayMode(readerDisplayMode.value === 'split' ? 'markdown' : 'split')
+    return
+  }
   if (view.value === 'reader' && !isTypingTarget(event.target) && (event.ctrlKey || event.metaKey)) {
     const isZoomIn = event.key === '+' || event.key === '=' || event.key === 'Add' || event.code === 'Equal' || event.code === 'NumpadAdd'
     const isZoomOut = event.key === '-' || event.key === '_' || event.key === 'Subtract' || event.code === 'Minus' || event.code === 'NumpadSubtract'
@@ -6144,29 +6158,61 @@ async function openSavedRecentFolder(folder: RecentFolder) {
     notify(error instanceof Error ? error.message : '无法重新打开该文件夹')
   } finally { busyAction.value = null }
 }
-function onDragEnter(event: DragEvent) { if (event.dataTransfer?.types.includes('Files')) draggingFiles.value = true }
+const nativeDroppedImage = /\.(?:avif|bmp|gif|jiff?|jfif|jpe?g|png|svg|webp)$/i
+const browserDroppedImage = /^image\/(?:avif|bmp|gif|jpe?g|png|webp)$/i
+const draggingMedia = ref(false)
+function onDragEnter(event: DragEvent) {
+  if (!event.dataTransfer?.types.includes('Files')) return
+  draggingFiles.value = true
+  if (isTauriRuntime()) return
+  draggingMedia.value = advancedSettings.value.dropBehavior === 'insert' && (editorOpen.value || !!comparisonDraft.value)
+    && event.target instanceof Element && !!event.target.closest('.markdown-editor')
+    && Array.from(event.dataTransfer.items ?? []).some(item => item.kind === 'file' && browserDroppedImage.test(item.type))
+}
 function onDragLeave(event: DragEvent) {
   const current = event.currentTarget as HTMLElement
   const next = event.relatedTarget as Node | null
   if (!next || !current.contains(next)) draggingFiles.value = false
 }
-async function importNativeDroppedPaths(paths: string[], inComparison: boolean) {
+function editorDropPosition(target: NonNullable<EditorInputTarget>, x: number, y: number) {
+  const offset = target.input.mediaDropOffset(x, y) ?? target.source.length
+  return target.source.slice(offset - 1, offset + 1) === '\r\n' ? offset - 1 : offset
+}
+function insertDroppedMedia(target: NonNullable<EditorInputTarget>, markup: string[], at: number) {
+  const before = target.source.slice(0, at)
+  const after = target.source.slice(at)
+  const newline = target.source.includes('\r\n') ? '\r\n' : '\n'
+  const preceding = before.match(/(?:\r?\n)*$/)![0].split('\n').length - 1
+  const following = after.match(/^(?:\r?\n)*/)![0].split('\n').length - 1
+  const prefix = before.trim() ? newline.repeat(Math.max(0, 2 - preceding)) : ''
+  const content = prefix + markup.join(newline.repeat(2))
+  const suffix = newline.repeat(Math.max(0, 2 - following))
+  const cursor = at + content.length + (suffix || newline).length
+  target.apply(before + content + suffix + after, cursor, cursor, true)
+  target.input.animateDroppedImages(at + prefix.length, at + content.length)
+}
+async function importNativeDroppedPaths(paths: string[], inComparison: boolean, x: number, y: number) {
+  if (busyAction.value) return
   const draft = inComparison ? comparisonDraft.value : undefined
   const comparisonInput = inComparison ? comparisonSurface.value?.input : undefined
   const document = inComparison ? draft?.document : store.currentDocument
   const mediaPaths = paths.filter((path) => /\.(?:avif|bmp|gif|jiff?|jfif|jpe?g|png|svg|webp|mp4|webm|mov|m4v|ogv|ogg)$/i.test(path))
-  if ((inComparison ? comparisonInput : editorOpen.value) && advancedSettings.value.dropBehavior === 'insert' && document && isRealDocumentPath(document.path) && mediaPaths.length) {
+  const target = (!inComparison || comparisonInput) ? editorInputTarget(comparisonInput) : undefined
+  if (target?.unchanged() && (inComparison ? comparisonInput : editorOpen.value) && advancedSettings.value.dropBehavior === 'insert' && document && isRealDocumentPath(document.path) && mediaPaths.length) {
+    const at = editorDropPosition(target, x, y)
     busyAction.value = 'drop'
     try {
+      const markup: string[] = []
       for (const path of mediaPaths) {
         const kind = /\.(?:mp4|webm|mov|m4v|ogv|ogg)$/i.test(path) ? 'video' : 'image'
         const url = await importMarkdownAssetFromPath(document.path, kind, path, kind === 'image' && advancedSettings.value.relativeImagePathPrefix)
-        if (inComparison ? comparisonDraft.value !== draft || draft?.document.id !== document.id : !editorOpen.value || editorDocumentId.value !== document.id) {
+        if (!target.unchanged()) {
           notify('编辑文档已变化，未插入拖放媒体')
           return
         }
-        insertEditorMedia(kind, url, '', comparisonInput)
+        markup.push(kind === 'image' ? formatClipboardImage(url, '图片') : '[视频](' + url + ')')
       }
+      insertDroppedMedia(target, markup, at)
       notify(`已插入 ${mediaPaths.length} 个媒体文件`)
     } catch (error) { notify(error instanceof Error ? error.message : '插入拖放媒体失败') }
     finally { busyAction.value = null }
@@ -6185,10 +6231,32 @@ async function importNativeDroppedPaths(paths: string[], inComparison: boolean) 
   } finally { busyAction.value = null }
 }
 async function onDrop(event: DragEvent) {
-  if (busyAction.value) return
+  if (!event.dataTransfer?.files.length) return
+  event.preventDefault()
+  event.stopPropagation()
   draggingFiles.value = false
+  if (busyAction.value) return
   const droppedFiles = Array.from(event.dataTransfer?.files ?? [])
   const files = droppedFiles.filter((file) => /\.(md|markdown|qmd)$/i.test(file.name))
+  const images = droppedFiles.filter(file => browserDroppedImage.test(file.type))
+  if (!isTauriRuntime() && !files.length && images.length && advancedSettings.value.dropBehavior === 'insert'
+    && event.target instanceof Element && event.target.closest('.markdown-editor')) {
+    const inComparison = Boolean(event.target.closest('.second-document-editor'))
+    const input = inComparison ? comparisonSurface.value?.input : editorTextarea.value
+    const target = input && editorInputTarget(inComparison ? input : undefined)
+    if (target) {
+      const at = editorDropPosition(target, event.clientX, event.clientY)
+      busyAction.value = 'drop'
+      try {
+        const markup = await Promise.all(images.map(async file =>
+          formatClipboardImage(await blobToDataUrl(file), file.name.replace(/[\[\]\\\r\n]/g, ''))))
+        if (target.unchanged()) insertDroppedMedia(target, markup, at)
+        else notify('编辑文档已变化，未插入拖放图片')
+      } catch (error) { notify(error instanceof Error ? error.message : '插入拖放图片失败') }
+      finally { busyAction.value = null }
+      return
+    }
+  }
   if (!files.length) { notify('请拖入 .md、.markdown 或 .qmd 文件'); return }
   busyAction.value = 'drop'
   try {
@@ -6215,13 +6283,15 @@ async function bindNativeFileDrop() {
   try {
     const { getCurrentWebview } = await import('@tauri-apps/api/webview')
     stopNativeFileDrop = await getCurrentWebview().onDragDropEvent(({ payload }) => {
+      if (payload.type === 'enter') draggingMedia.value = advancedSettings.value.dropBehavior === 'insert'
+        && (editorOpen.value || !!comparisonDraft.value) && payload.paths.some(path => nativeDroppedImage.test(path))
       if (payload.type === 'enter' || payload.type === 'over') draggingFiles.value = true
       if (payload.type === 'leave') draggingFiles.value = false
       if (payload.type === 'drop') {
         draggingFiles.value = false
         const { x, y } = payload.position
         const target = document.elementFromPoint(x / window.devicePixelRatio, y / window.devicePixelRatio)
-        void importNativeDroppedPaths(payload.paths, Boolean(target?.closest('.second-document-editor')))
+        void importNativeDroppedPaths(payload.paths, Boolean(target?.closest('.second-document-editor')), x / window.devicePixelRatio, y / window.devicePixelRatio)
       }
     })
   } catch (error) {
@@ -7495,7 +7565,7 @@ async function requestFullscreen() {
 
 <template>
   <ConfigProvider :theme="componentTheme" :locale="zhCN" :get-popup-container="getControlPopupContainer" :auto-insert-space-in-button="false">
-  <div class="app-shell" :aria-busy="booting || busyAction !== null" :class="{ 'is-focus': store.mode === 'focus', 'is-clean': store.mode === 'clean', 'is-editor-studio': editorOpen, 'is-region-focus': store.mode === 'region-focus', 'has-focus-region': Boolean(store.focusedRegionId), 'is-dragging': draggingFiles, 'nav-collapsed': navCollapsed, [`theme-${store.activeThemeId}`]: true }" :style="store.mode === 'focus' ? focusThemeStyles : undefined" @dragover.prevent @dragenter.prevent="onDragEnter" @dragleave.prevent="onDragLeave" @drop.prevent="onDrop">
+  <div class="app-shell" :aria-busy="booting || busyAction !== null" :class="{ 'is-focus': store.mode === 'focus', 'is-clean': store.mode === 'clean', 'is-editor-studio': editorOpen, 'is-region-focus': store.mode === 'region-focus', 'has-focus-region': Boolean(store.focusedRegionId), 'is-dragging': draggingFiles, 'nav-collapsed': navCollapsed, [`theme-${store.activeThemeId}`]: true }" :style="store.mode === 'focus' ? focusThemeStyles : undefined" @dragover.prevent @dragenter.prevent="onDragEnter" @dragleave.prevent="onDragLeave" @drop.capture="onDrop">
     <datalist id="editor-code-languages"><option v-for="language in ['text', 'typescript', 'javascript', 'python', 'rust', 'go', 'java', 'sql', 'bash', 'json', 'yaml', 'mermaid', 'gas', 'url']" :key="language" :value="language" /></datalist>
     <AppDialog />
     <aside class="global-nav" :inert="store.mode === 'focus' || editorOpen">
@@ -7532,9 +7602,29 @@ async function requestFullscreen() {
 
       <section v-if="view === 'library'" class="page library-page">
         <div class="library-hero reveal-1">
-          <div><p class="section-kicker">本地阅读</p><h1>让想法停留得更久。</h1><p class="hero-copy">离线打开、安静阅读，所有内容都留在你的设备上。</p></div>
-          <button v-if="continueReadingDocument" class="hero-continue" type="button" @click="chooseDocument(continueReadingDocument.id)"><span>继续阅读</span><strong>{{ displayTitle(continueReadingDocument.title) }}</strong><small>{{ Math.round((currentProgress?.scrollPercent ?? 0) * 100) }}% 已读 · 约 {{ continueReadingDocument.estimatedReadMinutes }} 分钟</small><AppIcon name="chevron-right" :size="16" /></button>
+          <div><h1>阅读空间</h1><p class="hero-copy">打开本地文档，或从上次读到的位置接着读。</p></div>
+          <button v-if="continueReadingDocument" class="hero-continue" type="button" :title="continueReadingDocument.path" @click="chooseDocument(continueReadingDocument.id)">
+            <span>继续阅读</span>
+            <strong>{{ displayTitle(continueReadingDocument.title) }}</strong>
+            <small>{{ continueReadingPercent }}% 已读 · 约 {{ continueReadingDocument.estimatedReadMinutes }} 分钟</small>
+            <span class="hero-continue-progress" aria-hidden="true"><i :style="{ width: `${continueReadingPercent}%` }" /></span>
+            <AppIcon name="chevron-right" :size="16" />
+          </button>
         </div>
+        <nav class="library-shortcuts reveal-2" aria-label="阅读空间快捷入口">
+          <button type="button" @click="openFavorites"><AppIcon name="star" :size="18" /><span><strong>收藏夹</strong><small>{{ favoriteDocuments.length }} 篇收藏</small></span></button>
+          <button type="button" @click="openKnowledge"><AppIcon name="library" :size="18" /><span><strong>AI 知识库</strong><small>{{ knowledgeDocuments.length }} 篇资料</small></span></button>
+          <button type="button" @click="view = 'themes'"><AppIcon name="palette" :size="18" /><span><strong>阅读主题</strong><small>浏览和切换主题</small></span></button>
+        </nav>
+        <section v-if="isTauriRuntime() && orderedRecentFolders.length" class="library-folder-shelf" aria-labelledby="library-folder-shelf-title">
+          <h2 id="library-folder-shelf-title">最近打开的文件夹</h2>
+          <div class="library-folder-cards">
+            <button v-for="folder in orderedRecentFolders.slice(0, 3)" :key="folder.path" type="button" :title="folder.path" :disabled="busyAction !== null" @click="openSavedRecentFolder(folder)">
+              <AppIcon name="folder" :size="18" />
+              <span><strong>{{ folderNameOf(folder.path) }}<small v-if="folder.pinned">已置顶</small></strong><small>{{ folder.path }}</small></span>
+            </button>
+          </div>
+        </section>
         <div class="page-toolbar reveal-2"><div class="library-toolbar-heading"><div><h2>最近阅读 <span>{{ filteredLibraryDocuments.length }}<i v-if="librarySearchTerm"> / {{ store.recentDocuments.length }}</i></span></h2></div><Input v-model="librarySearchQuery" class="library-search" allow-clear placeholder="搜索文档名称或路径…" :input-attrs="{ 'aria-label': '搜索最近阅读的文档名称或路径' }"><template #prefix><AppIcon name="search" :size="14" /></template></Input></div><div class="toolbar-actions">
           <Button v-if="store.recentDocuments.length" class="ghost-button" type="secondary" :disabled="busyAction !== null" @click="clearRecentReading">清空最近阅读</Button>
           <AppDropdown panel-class="library-more-popover">
@@ -8073,15 +8163,17 @@ async function requestFullscreen() {
             </template>
           </aside>
           <div class="reader-main-column" :class="{ 'has-document-editor': editorOpen || comparisonDraft }">
-          <EditorMenuBar v-if="editorOpen || comparisonDraft" :groups="editorMenuGroups">
+          <EditorMenuBar v-if="editorOpen || comparisonDraft" v-show="!editorFocusMode" :groups="editorMenuGroups">
             <button class="editor-menu-trigger editor-syntax-guide-trigger" type="button" aria-haspopup="dialog" aria-keyshortcuts="F1" title="Markdown 语法帮助（F1）" @click="editorSyntaxGuideOpen = true"><AppIcon name="info" :size="14" />语法帮助</button>
           </EditorMenuBar>
           <MarkdownSyntaxGuide v-if="(editorOpen || comparisonDraft) && editorSyntaxGuideOpen" :can-insert="menuEditorMode !== 'preview' && !!(comparisonMenuActive ? comparisonSurface?.input : editorTextarea)" :copy="writeTextToClipboard" @close="editorSyntaxGuideOpen = false" @insert="insertFromSyntaxGuide" />
-          <div v-if="(editorOpen || comparisonDraft) && editorToolbarVisible" class="editor-document-actions" role="group" aria-label="编辑文档操作">
+          <div v-if="(editorOpen || comparisonDraft) && (editorToolbarVisible || editorFocusMode)" class="editor-document-actions" role="group" aria-label="编辑文档操作">
             <span v-if="showSecondDocument" class="editor-save-state">{{ comparisonMenuActive ? '对照文档' : '主文档' }}</span>
             <Button type="outline" @click="closeMenuEditor"><template #icon><AppIcon name="chevron-left" :size="16" /></template>返回阅读</Button>
-            <Button v-if="store.openDocuments.length > 1 && (!editorOpen || !comparisonDraft)" type="secondary" @click="openDualEditor">双编辑</Button>
-            <Button v-if="menuHasOutline" type="secondary" :aria-expanded="menuOutlineOpen" :aria-controls="comparisonMenuActive ? undefined : 'editor-draft-outline'" @click="toggleMenuOutline"><template #icon><AppIcon name="reader" :size="16" /></template>{{ menuOutlineOpen ? '隐藏大纲' : '显示大纲' }}</Button>
+            <Button v-if="!editorFocusMode && store.openDocuments.length > 1 && (!editorOpen || !comparisonDraft)" type="secondary" @click="openDualEditor">双编辑</Button>
+            <Button v-if="!editorFocusMode && menuHasOutline" type="secondary" :aria-expanded="menuOutlineOpen" :aria-controls="comparisonMenuActive ? undefined : 'editor-draft-outline'" @click="toggleMenuOutline"><template #icon><AppIcon name="reader" :size="16" /></template>{{ menuOutlineOpen ? '隐藏大纲' : '显示大纲' }}</Button>
+            <Button type="secondary" aria-label="专注写作" aria-keyshortcuts="F8" title="专注写作（F8）" :aria-pressed="editorFocusMode" @click="editorFocusMode = !editorFocusMode">{{ editorFocusMode ? '退出专注' : '专注写作' }}</Button>
+            <Button v-if="editorFocusMode" type="primary" :disabled="comparisonMenuActive ? !comparisonDirty || !!comparisonDraft?.saving : !editorDirty || editorSaving" @click="comparisonMenuActive ? saveComparisonEditor() : saveEditor()">保存</Button>
             <span class="editor-save-state" role="status">
               <AppIcon :name="(comparisonMenuActive ? !!comparisonDraft?.saving : editorSaving) ? 'sync' : (comparisonMenuActive ? comparisonDirty : editorDirty) ? 'edit' : 'check'" :size="14" />
               {{ comparisonMenuActive ? comparisonStatus : editorSaving ? '保存中…' : editorDirty ? '未保存' : '已保存' }}
@@ -8161,21 +8253,7 @@ async function requestFullscreen() {
                     </AppDropdown>
                     <FontPicker class="reader-toolbar-font-picker" compact label="正文字体" :model-value="store.readerSettings.fontFamily" :fallback-family="defaultTokens.reader.fontFamily" @update:model-value="store.updateSettings({ fontFamily: $event })" />
                     <AiWebMenu :previews="aiWebPreviews" @select="openAiWebModel" />
-                    <AppDropdown panel-class="reader-more-popover web-resources-menu" position="br" focus-on-open initial-focus="button">
-                      <template #default="{ open }">
-                        <button type="button" :aria-expanded="open" @keydown.enter.stop>AI 工具与资讯</button>
-                      </template>
-                      <template #menu>
-                        <template v-for="group in webResourceGroups" :key="group.name">
-                          <div class="web-site-group">{{ group.name }}</div>
-                          <button v-for="site in group.sites" :key="site.url" type="button" class="web-site-option"
-                            @keydown.enter.stop @click="openWebTab(site.url, site.name)">
-                            <img :src="site.logo" alt="" width="18" height="18" />
-                            {{ site.name }}
-                          </button>
-                        </template>
-                      </template>
-                    </AppDropdown>
+                    <WebResourcesMenu @select="site => openWebTab(site.url, site.name)" />
                     <button type="button" @keydown.enter.stop @click="openWebAddress">打开网页</button>
                     <button v-if="(hasWebPreviews || readerDisplayMode === 'html') && readerSidebarAvailable" type="button" aria-controls="reader-sidebar"
                       :aria-expanded="!outlinePanelCollapsed && leftPanelTab === 'outline'"
@@ -8187,7 +8265,7 @@ async function requestFullscreen() {
                     <div class="reader-display-switch" role="tablist" aria-label="阅读视图">
                       <button type="button" role="tab" :aria-selected="readerDisplayMode === 'markdown'" :class="{ active: readerDisplayMode === 'markdown' }" @click="setReaderDisplayMode('markdown')">Markdown</button>
                       <button type="button" role="tab" :aria-selected="readerDisplayMode === 'mindmap'" :class="{ active: readerDisplayMode === 'mindmap' }" @click="setReaderDisplayMode('mindmap')">思维导图</button>
-                      <button type="button" role="tab" :aria-selected="readerDisplayMode === 'split'" :class="{ active: readerDisplayMode === 'split' }" @click="setReaderDisplayMode('split'); leftPanelTab = 'outline'">并排</button>
+                      <button type="button" role="tab" title="正文并排导图（Ctrl/Cmd + Alt + M）" aria-keyshortcuts="Control+Alt+M Meta+Alt+M" :aria-selected="readerDisplayMode === 'split'" :class="{ active: readerDisplayMode === 'split' }" @click="setReaderDisplayMode('split'); leftPanelTab = 'outline'">并排</button>
                       <button type="button" role="tab" :aria-selected="readerDisplayMode === 'html'" :class="{ active: readerDisplayMode === 'html' }" :disabled="readerHtmlPreviewLoading" @click="showReaderHtmlPreview">HTML</button>
                     </div>
                     <div v-if="readerDisplayMode !== 'html'" class="reader-navigation" aria-label="阅读位置与跳转">
@@ -8234,7 +8312,7 @@ async function requestFullscreen() {
               <DocumentEditorSurface v-if="editorOpen" ref="primaryEditorSurface" v-model="editorSource" v-model:split-ratio="editorSplitRatio"
                 :mode="editorMode" :document="editorPreviewDocument" :preview-source="editorPreviewSource" :preview-failed="editorPreviewResult.failed"
                 :cursor="{ ...editorCursor, offset: editorCursorOffset }" :outline-open="editorOutlineOpen" outline-id="editor-draft-outline"
-                :status="editorStatusbarVisible ? (editorBackupError ? '备份失败' : editorDirty ? '草稿已备份 · 未写入文件' : '已保存') : undefined"
+                :status="editorStatusbarVisible && !editorFocusMode ? (editorBackupError ? '备份失败' : editorDirty ? '草稿已备份 · 未写入文件' : '已保存') : undefined"
                 :dirty="editorDirty" :read-only="filesystemMovingSource === filePathKey(editorDocumentPath)" :course-outline="editorCourseOutline"
                 :spellcheck="advancedSettings.spellcheck" :typewriter="advancedSettings.typewriterMode" :focus-mode="editorFocusMode"
                 :theme-mode="store.activeTheme?.manifest.mode" :resolve-url="url => resolveEditorAssetUrl(editorDocumentPath, url)"
@@ -8308,9 +8386,9 @@ async function requestFullscreen() {
                     </ul>
                   </div>
                   </Teleport>
-                  <TreeDiagram v-if="currentMindmap && readerDisplayMode === 'mindmap'" :node="currentMindmap" root horizontal node-path="0" :navigation="mindmapNavigation" :resolve-url="resolveMindmapUrl" @select-node="selectMindmapNode" @open-link="openExternalLink" @open-image="openDocumentImage" />
+                  <TreeDiagram v-if="currentMindmap && readerDisplayMode === 'mindmap'" :node="currentMindmap" root horizontal node-path="0" :navigation="mindmapNavigation" :resolve-url="resolveMindmapUrl" @select-node="selectMindmapNode" @open-link="openExternalLink" @open-image="openDocumentImage" @jump-to-source="scrollToHeading" />
                   <div v-else-if="currentMindmap" ref="splitMindmapViewport" class="reader-split-mindmap-scroll" role="region" aria-label="并排思维导图" tabindex="0">
-                    <TreeDiagram :node="currentMindmap" root compact node-path="0" :navigation="mindmapNavigation" :resolve-url="resolveMindmapUrl" @select-node="selectMindmapNode" @open-link="openExternalLink" @open-image="openDocumentImage" />
+                    <TreeDiagram :node="currentMindmap" root horizontal balanced node-path="0" :navigation="mindmapNavigation" :resolve-url="resolveMindmapUrl" @select-node="selectMindmapNode" @open-link="openExternalLink" @open-image="openDocumentImage" @jump-to-source="scrollToHeading" />
                   </div>
                   <p v-else class="reader-mindmap-empty">请使用 Markdown 标题或独立加粗小标题来生成思维导图。</p>
                 </div>
@@ -8331,7 +8409,7 @@ async function requestFullscreen() {
                 <template v-if="comparisonDraft?.document.id === document.id">
                   <ComparisonDocumentEditor :key="document.id" ref="comparisonSurface" v-model="comparisonDraft.source" :path="document.path" :autofocusing="comparisonAutofocus"
                     :initial-mode="editorMode" :spellcheck="advancedSettings.spellcheck" :typewriter="advancedSettings.typewriterMode" :focus-mode="editorFocusMode"
-                    :status="editorStatusbarVisible ? comparisonStatus : undefined" :dirty="comparisonDirty" :read-only="filesystemMovingSource === filePathKey(document.path)"
+                    :status="editorStatusbarVisible && !editorFocusMode ? comparisonStatus : undefined" :dirty="comparisonDirty" :read-only="filesystemMovingSource === filePathKey(document.path)"
                     :theme-mode="store.activeTheme?.manifest.mode" :outline-open="comparisonEditorOutlineOpen" :resolve-url="url => resolveMarkdownAssetUrl(document.path, url, store.getDocumentAssets(document.id))"
                     @save="saveComparisonEditor" @keydown="onEditorKeydown" @paste="onEditorPaste" @line-clipboard="onEditorLineClipboard" @editor-context="openEditorContextMenu"
                     @message="notify" @link="openExternalLink($event, document)" @open-image="openDocumentImage($event, document.id)" @toggle-outline="comparisonEditorOutlineOpen = $event"
@@ -8685,7 +8763,7 @@ async function requestFullscreen() {
         <div class="startup-progress" aria-hidden="true"><i></i></div>
       </div>
     </div>
-    <div v-if="draggingFiles" class="drop-overlay" aria-live="polite"><span><AppIcon name="plus" :size="26" /></span><strong>释放以导入 Markdown</strong><small>支持 .md / .markdown 文件</small></div>
+    <div v-if="draggingFiles" class="drop-overlay" :class="{ 'is-media-drop': draggingMedia }" aria-live="polite"><span><AppIcon name="plus" :size="26" /></span><strong>{{ draggingMedia ? '释放以插入图片' : '释放以导入 Markdown' }}</strong><small>{{ draggingMedia ? '图片插入落点所在块之后' : '支持 .md / .markdown 文件' }}</small></div>
     <div v-if="toast" class="toast" role="status" aria-live="polite">{{ toast }}</div>
   </div>
   </ConfigProvider>
@@ -8707,10 +8785,6 @@ async function requestFullscreen() {
 .ai-web-switcher button:disabled { opacity: .45; }
 .ai-web-tab-name { display: flex; align-items: center; gap: 5px; }
 .ai-web-tab-name img { border-radius: 3px; object-fit: contain; }
-:global(.reader-more-popover.web-resources-menu) { max-height: min(70vh, 410px); overflow-y: auto; }
-.web-site-group { padding: 5px 9px 2px; color: var(--muted); font: 500 11px/1.4 var(--ui-font); }
-.web-site-option { display: flex; align-items: center; gap: 7px; }
-.web-site-option img { flex: none; border-radius: 4px; background: #fff; object-fit: contain; }
 .web-tab-title { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
 .ai-web-switcher .ai-web-tab-close { display: grid; place-items: center; padding-inline: 5px; color: var(--muted); }
 </style>

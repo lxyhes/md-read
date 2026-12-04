@@ -156,6 +156,82 @@ it.each(['思维导图', '并排'])('opens the shared image viewer from %s', asy
   }
 })
 
+it('shows a lead image in the split map before opening any node and can jump to its source', async () => {
+  const pinia = createPinia()
+  const store = useReaderStore(pinia)
+  vi.spyOn(store, 'bootstrap').mockResolvedValue()
+  const leadUrl = 'blob:https://moyue.example/lead'
+  await store.addOpenedFiles([{
+    path: 'notes/process.md',
+    source: '# 流程说明\n\n从导入到导出。\n\n![流程概览](images/lead.png)\n\n## 第一步\n\n![章节配图](images/detail.png)',
+    assets: { 'notes/images/lead.png': leadUrl, 'notes/images/detail.png': 'blob:https://moyue.example/detail' },
+  }], { persist: false })
+  const imageRegion = store.currentDocument!.regions.find(region => region.type === 'image')!
+  const host = document.body.appendChild(document.createElement('div'))
+  const app = createApp(App).use(pinia)
+  app.mount(host)
+  try {
+    const split = await vi.waitFor(() => {
+      const button = host.querySelector<HTMLButtonElement>('[aria-keyshortcuts="Control+Alt+M Meta+Alt+M"]')
+      expect(button).not.toBeNull()
+      return button!
+    })
+    split.click()
+    await nextTick()
+    const intro = host.querySelector('.reader-split-mindmap-scroll .tree-root-intro')!
+    expect(intro.querySelector('img[alt="流程概览"]')?.getAttribute('src')).toBe(leadUrl)
+    expect(intro.querySelector('img[alt="章节配图"]')).toBeNull()
+    const original = host.querySelector<HTMLElement>(`[data-region-id="${imageRegion.id}"]`)!
+    const scroll = vi.spyOn(original, 'scrollIntoView')
+    intro.querySelector<HTMLButtonElement>('button[aria-label="定位原图"]')!.click()
+    expect(scroll).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' })
+    intro.querySelector<HTMLButtonElement>('button[aria-label="放大查看 流程概览"]')!.click()
+    await nextTick()
+    expect(document.querySelector('.viewer-overlay .image-viewer img')?.getAttribute('src')).toBe(leadUrl)
+  } finally {
+    app.unmount()
+    host.remove()
+    localStorage.clear()
+  }
+})
+
+it('shows representative chapter blocks while chapters are collapsed and jumps to the original code', async () => {
+  const pinia = createPinia()
+  const store = useReaderStore(pinia)
+  vi.spyOn(store, 'bootstrap').mockResolvedValue()
+  const source = [
+    '# 工作笔记', '## 脚本', '```sh\n# 初始化脚本\nprintf "one"\nprintf "two"\nprintf "three"\n```',
+    '## 公式章节', '$$\nx^2 + 1\n$$', '## 表格章节', '| Name | Value |\n| --- | --- |\n| Example | 42 |',
+    '## 图片章节', '![参考图](example.png)',
+  ].join('\n\n')
+  await store.addOpenedFiles([{ path: 'notes/examples.md', source, assets: { 'notes/example.png': 'blob:https://moyue.example/example' } }], { persist: false })
+  const codeRegion = store.currentDocument!.regions.find(region => region.type === 'code')!
+  const host = document.body.appendChild(document.createElement('div'))
+  const app = createApp(App).use(pinia)
+  app.mount(host)
+  try {
+    await vi.waitFor(() => expect(host.querySelector('.reader-display-switch')).not.toBeNull())
+    host.querySelector<HTMLButtonElement>('[aria-keyshortcuts="Control+Alt+M Meta+Alt+M"]')!.click()
+    await nextTick()
+    const map = host.querySelector('.reader-split-mindmap-scroll')!
+    expect(map.querySelectorAll('.tree-branch-label')).toHaveLength(4)
+    const code = map.querySelector('[data-preview-type="code"]')!
+    expect(code.querySelector('code')?.textContent).toBe('# 初始化脚本\nprintf "one"\nprintf "two"\n…')
+    expect(map.querySelector('[data-preview-type="math"] .math-block')).not.toBeNull()
+    expect(map.querySelector('[data-preview-type="table"] table')?.textContent).toContain('Example')
+    expect(map.querySelector('[data-preview-type="image"] img')?.getAttribute('alt')).toBe('参考图')
+    expect(map.querySelector('.tree-summary-popover')).toBeNull()
+    const original = host.querySelector<HTMLElement>(`[data-region-id="${codeRegion.id}"]`)!
+    const scroll = vi.spyOn(original, 'scrollIntoView')
+    code.querySelector<HTMLButtonElement>('[aria-label="定位代码"]')!.click()
+    expect(scroll).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' })
+  } finally {
+    app.unmount()
+    host.remove()
+    localStorage.clear()
+  }
+})
+
 it('opens flowchart playback from the mind map and lets the reader stop it', async () => {
   const pinia = createPinia()
   const store = useReaderStore(pinia)
@@ -259,6 +335,18 @@ it('opens the mind map at the exact reading heading and restores the Markdown sc
       mode('Markdown').click()
       await nextTick()
       expect(restore).toHaveBeenCalledWith({ top: 360, left: 0, behavior: 'instant' })
+
+      const toggle = () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'm', code: 'KeyM', ctrlKey: true, altKey: true, cancelable: true }))
+      toggle()
+      await nextTick()
+      const map = host.querySelector('.reader-split-mindmap-scroll .is-balanced')!
+      expect(map.querySelector('.tree-root-children:not(.tree-branches-left) [data-mindmap-node="0.0"]')).not.toBeNull()
+      const leftChapter = map.querySelector<HTMLButtonElement>('.tree-branches-left [data-mindmap-node="0.1"]')!
+      leftChapter.click()
+      expect(store.activeHeadingId).toBe(store.currentDocument!.headings.find(item => item.text === '第二章')?.id)
+      toggle()
+      await nextTick()
+      expect(mode('Markdown').getAttribute('aria-selected')).toBe('true')
     } finally {
       center.mockRestore()
     }

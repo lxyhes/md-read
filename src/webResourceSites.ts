@@ -11,6 +11,12 @@ import qbitaiLogo from './assets/web-sites/qbitai.png'
 import webDevLogo from './assets/web-sites/web-dev.png'
 import iconifyLogo from './assets/web-sites/iconify.png'
 import aihotLogo from './assets/web-sites/aihot.png'
+import bilibiliLogo from './assets/web-sites/bilibili.png'
+import googleTrendsLogo from './assets/web-sites/google-trends.png'
+import douyinLogo from './assets/web-sites/douyin.png'
+import tiktokLogo from './assets/web-sites/tiktok.png'
+import awwwardsLogo from './assets/web-sites/awwwards.png'
+import behanceLogo from './assets/web-sites/behance.png'
 
 export const webResourceGroups = [
   {
@@ -35,6 +41,22 @@ export const webResourceGroups = [
       { name: 'PageSpeed Insights', url: 'https://pagespeed.web.dev/', logo: pagespeedLogo },
       { name: 'web.dev', url: 'https://web.dev/', logo: webDevLogo },
       { name: 'Iconify 图标库', url: 'https://icon-sets.iconify.design/', logo: iconifyLogo },
+    ],
+  },
+  {
+    name: '内容趋势',
+    sites: [
+      { name: 'B 站排行榜', url: 'https://www.bilibili.com/v/popular/rank', logo: bilibiliLogo },
+      { name: 'Google Trends', url: 'https://trends.google.com/trending', logo: googleTrendsLogo },
+      { name: '抖音热点榜', url: 'https://www.douyin.com/share/billboard', logo: douyinLogo },
+      { name: 'TikTok Top Ads', url: 'https://ads.tiktok.com/business/creativecenter/inspiration/topads/pc/en', logo: tiktokLogo },
+    ],
+  },
+  {
+    name: '设计灵感',
+    sites: [
+      { name: 'Awwwards', url: 'https://www.awwwards.com/websites/', logo: awwwardsLogo },
+      { name: 'Behance 平面设计精选', url: 'https://www.behance.net/galleries/Graphic-Design', logo: behanceLogo },
     ],
   },
 ]

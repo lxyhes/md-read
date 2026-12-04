@@ -137,10 +137,30 @@ it('keeps resource tabs open when switching tabs and opening an AI session', asy
     ['PageSpeed Insights', 'https://pagespeed.web.dev/', 'pagespeed'],
     ['web.dev', 'https://web.dev/', 'web-dev'],
     ['Iconify 图标库', 'https://icon-sets.iconify.design/', 'iconify'],
+    ['B 站排行榜', 'https://www.bilibili.com/v/popular/rank', 'bilibili'],
+    ['Google Trends', 'https://trends.google.com/trending', 'google-trends'],
+    ['抖音热点榜', 'https://www.douyin.com/share/billboard', 'douyin'],
+    ['TikTok Top Ads', 'https://ads.tiktok.com/business/creativecenter/inspiration/topads/pc/en', 'tiktok'],
+    ['Awwwards', 'https://www.awwwards.com/websites/', 'awwwards'],
+    ['Behance 平面设计精选', 'https://www.behance.net/galleries/Graphic-Design', 'behance'],
   ]
+  const categoryStarts: Record<string, string> = {
+    'AI 工具集': 'AI 资源',
+    'GitHub 热门项目': '网站开发',
+    'B 站排行榜': '内容趋势',
+    Awwwards: '设计灵感',
+  }
   for (const [index, [name, url, logo]] of resources.entries()) {
     resourcesMenu.click()
-    const resource = await findButton('.web-resources-menu button', name)
+    const categoryName = categoryStarts[name]
+    if (categoryName) {
+      const category = await findButton('.web-resource-category', categoryName)
+      category.click()
+      await vi.waitFor(() => expect(category.getAttribute('aria-pressed')).toBe('true'))
+      expect(resourcesMenu.getAttribute('aria-expanded')).toBe('true')
+    }
+    const resource = await findButton('.web-site-option', name)
+    expect(resource.closest('.reader-main-column')).toBe(resourcesMenu.closest('.reader-main-column'))
     expect(resource.querySelector('img')?.getAttribute('src')).toContain(`/web-sites/${logo}.png`)
     resource.click()
     await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith('web_preview', expect.objectContaining({
@@ -165,9 +185,17 @@ it('keeps resource tabs open when switching tabs and opening an AI session', asy
   expect(nextTab.getAttribute('aria-pressed')).toBe('true')
 
   aiMenu.click()
-  await findButton('.ai-web-menu button', 'DeepSeek')
+  const domestic = await findButton('.web-resource-category', '国内 AI')
+  expect(domestic.getAttribute('aria-pressed')).toBe('true')
+  const deepseek = await findButton('.web-site-option', 'DeepSeek')
+  expect(deepseek.closest('.reader-main-column')).toBe(aiMenu.closest('.reader-main-column'))
+  expect(document.querySelector('.web-resource-grid')?.textContent).not.toContain('ChatGPT')
+  const international = await findButton('.web-resource-category', '国外 AI')
+  international.click()
+  await vi.waitFor(() => expect(international.getAttribute('aria-pressed')).toBe('true'))
+  expect(aiMenu.getAttribute('aria-expanded')).toBe('true')
   const foreignModels = ['ChatGPT', 'Claude', 'Gemini', 'Perplexity']
-  const buttons = await Promise.all(foreignModels.map(name => findButton('.ai-web-menu button', name)))
+  const buttons = await Promise.all(foreignModels.map(name => findButton('.web-site-option', name)))
   for (const [index, button] of buttons.entries()) {
     expect(button.querySelector('img')?.getAttribute('src')).toContain(`${foreignModels[index].toLowerCase()}.png`)
   }
@@ -177,6 +205,8 @@ it('keeps resource tabs open when switching tabs and opening an AI session', asy
     action: 'resume', session: 'chatgpt', url: 'https://chatgpt.com/',
   })))
   expect(host.querySelectorAll(`${browserTabs} button[aria-pressed]`)).toHaveLength(resources.length - 1)
+  aiMenu.click()
+  await vi.waitFor(() => expect(document.querySelector('.web-site-option[title="ChatGPT"] .web-site-status')?.textContent).toBe('已打开'))
 })
 
 it('accepts Enter as the default for a regular confirmation and preserves focused button behavior', async () => {

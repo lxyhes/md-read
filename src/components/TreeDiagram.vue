@@ -15,8 +15,8 @@ type MindmapNavigation = {
   expanded: ReadonlySet<string>
   setExpanded: (path: string, open: boolean, all: boolean) => void
 }
-const props = defineProps<{ node: AsciiTreeNode; root?: boolean; depth?: number; compact?: boolean; directory?: boolean; horizontal?: boolean; resolveUrl?: MarkdownUrlResolver; expandRequest?: BranchExpansion; nodePath?: string; navigation?: MindmapNavigation; copyText?: string }>()
-const emit = defineEmits<{ 'open-link': [url: string]; 'open-image': [image: HTMLImageElement]; 'select-node': [path: string] }>()
+const props = defineProps<{ node: AsciiTreeNode; root?: boolean; depth?: number; compact?: boolean; directory?: boolean; horizontal?: boolean; balanced?: boolean; resolveUrl?: MarkdownUrlResolver; expandRequest?: BranchExpansion; nodePath?: string; navigation?: MindmapNavigation; copyText?: string }>()
+const emit = defineEmits<{ 'open-link': [url: string]; 'open-image': [image: HTMLImageElement]; 'select-node': [path: string]; 'jump-to-source': [regionId: string] }>()
 const branchDepth = props.depth ?? 0
 const localExpanded = ref(props.expandRequest?.open ?? Boolean(props.root || (!props.horizontal && !props.compact && branchDepth <= 1)))
 const expanded = computed(() => props.nodePath && props.navigation
@@ -46,7 +46,17 @@ const selectedChild = computed(() => {
   const target = props.navigation?.selected
   if (path && target?.startsWith(path + '.')) return Number(target.slice(path.length + 1).split('.')[0])
 })
-const selectedRootBranch = computed(() => selectedChild.value === undefined ? undefined : selectedChild.value - firstBranch.value)
+const rootBranchGroups = computed(() => {
+  const right: { node: AsciiTreeNode; index: number }[] = []
+  const left: typeof right = []
+  rootBranches.value.forEach((node, position) => {
+    const side = props.balanced && position % 2 ? left : right
+    side.push({ node, index: position + firstBranch.value })
+  })
+  return [{ side: 'right', branches: right }, { side: 'left', branches: left }]
+    .filter(group => group.branches.length)
+    .map(group => ({ ...group, nodes: group.branches.map(branch => branch.node) }))
+})
 const selectNode = () => { if (props.nodePath) emit('select-node', props.nodePath) }
 const canExpandAll = computed(() => !props.directory && (props.horizontal || props.compact)
   && props.node.children.some(child => child.children.length > 0))
@@ -73,6 +83,14 @@ const summaryTarget = ref<HTMLButtonElement | null>(null)
 const summaryPopover = ref<HTMLElement | null>(null)
 const summaryPopoverStyle = ref<Record<string, string>>({})
 const isSummaryLeaf = computed(() => !props.directory && /^(?:内容|导读)：/.test(props.node.label))
+const blockPreviewLabels: Partial<Record<NonNullable<AsciiTreeNode['blockPreview']>['type'], string>> = { code: '代码', math: '公式', table: '表格', image: '图片' }
+const blockPreviewLabel = computed(() => props.node.blockPreview && blockPreviewLabels[props.node.blockPreview.type])
+const codeExcerpt = computed(() => {
+  const block = props.node.blockPreview
+  if (block?.type !== 'code') return ''
+  const excerpt = block.textContent.slice(0, 480).split('\n', 4).slice(0, 3).join('\n')
+  return excerpt.length < block.textContent.length ? `${excerpt}\n…` : excerpt
+})
 const summaryText = (label: string) => label.replace(/^(?:内容|导读)：/, '')
 const nodeLinkLabel = (label: string) => `打开章节链接：${label}`
 const linkText = computed(() => props.node.href ? props.node.linkText || '↗' : '')
@@ -121,12 +139,13 @@ const resetBulkOnNativeClose = () => {
 const captureNodePosition = (event: MouseEvent) => {
   const button = event.currentTarget
   if (!props.horizontal || !(button instanceof HTMLElement)) return
-  const canvas = button.closest<HTMLElement>('.reader-mindmap-scroll')
+  const canvas = button.closest<HTMLElement>('.reader-mindmap-scroll, .reader-split-mindmap-scroll')
   if (!canvas) return
   const top = button.getBoundingClientRect().top
   return () => nextTick(() => {
     const shift = button.getBoundingClientRect().top - top
     if (Math.abs(shift) >= 1) canvas.scrollBy({ top: shift, behavior: 'instant' })
+    if (canvas.classList.contains('reader-split-mindmap-scroll')) return
 
     const firstNode = horizontalChildren.value?.querySelector(':scope > li > :is(.tree-node-row, .tree-leaf-row)')
     if (!firstNode) return
@@ -217,7 +236,7 @@ watch(summaryOpen, (open, _, onCleanup) => {
 </script>
 
 <template>
-  <div v-if="root" class="tree-diagram" :class="{ 'is-compact': compact, 'is-directory': directory, 'is-horizontal': horizontal }">
+  <div v-if="root" class="tree-diagram" :class="{ 'is-compact': compact, 'is-directory': directory, 'is-horizontal': horizontal, 'is-balanced': balanced }">
     <div class="tree-root-column" :class="{ 'has-intro': rootIntro && expanded }">
       <div class="tree-root-row" :class="{ 'has-branch-toggle': navigation, 'has-expand-all': canExpandAll, 'has-copy': copyText }">
         <button class="tree-root" :class="{ collapsed: !expanded, 'is-mindmap-selected': selected }" type="button" :data-mindmap-node="nodePath" :title="node.label" :aria-label="node.label" :aria-expanded="navigation ? undefined : expanded" @click="navigation ? selectNode() : toggleBranch($event)">
@@ -233,16 +252,18 @@ watch(summaryOpen, (open, _, onCleanup) => {
         </button>
       </div>
       <ul v-if="rootIntro && expanded" class="tree-root-intro" :class="{ 'is-intro-selected': selectedChild === 0 }" role="list" aria-label="导读">
-        <TreeDiagram :node="rootIntro" :depth="branchDepth + 1" horizontal :resolve-url="resolveUrl" :node-path="childPath(0)" :navigation="navigation" @select-node="emit('select-node', $event)" @open-link="emit('open-link', $event)" @open-image="emit('open-image', $event)" />
+        <TreeDiagram :node="rootIntro" :depth="branchDepth + 1" horizontal :resolve-url="resolveUrl" :node-path="childPath(0)" :navigation="navigation" @select-node="emit('select-node', $event)" @open-link="emit('open-link', $event)" @open-image="emit('open-image', $event)" @jump-to-source="emit('jump-to-source', $event)" />
       </ul>
     </div>
-    <ul v-if="rootBranches.length && (directory || expanded)" v-show="expanded" class="tree-children tree-root-children" role="list">
-      <TreeDiagram v-for="(child, index) in rootBranches" :key="`${child.label}-${index}`" :node="child" :depth="branchDepth + 1" :compact="compact" :directory="directory" :horizontal="horizontal" :resolve-url="resolveUrl" :expand-request="expandRequest" :node-path="childPath(index + firstBranch)" :navigation="navigation" @select-node="emit('select-node', $event)" @open-link="emit('open-link', $event)" @open-image="emit('open-image', $event)" />
-      <MindmapConnections v-if="horizontal" :children="rootBranches" :selected-child="selectedRootBranch" />
-    </ul>
+    <template v-if="directory || expanded">
+      <ul v-for="group in rootBranchGroups" v-show="expanded" :key="group.side" class="tree-children tree-root-children" :class="{ 'tree-branches-left': group.side === 'left' }" role="list">
+        <TreeDiagram v-for="{ node: child, index } in group.branches" :key="`${child.label}-${index}`" :node="child" :depth="branchDepth + 1" :compact="compact" :directory="directory" :horizontal="horizontal" :resolve-url="resolveUrl" :expand-request="expandRequest" :node-path="childPath(index)" :navigation="navigation" @select-node="emit('select-node', $event)" @open-link="emit('open-link', $event)" @open-image="emit('open-image', $event)" @jump-to-source="emit('jump-to-source', $event)" />
+        <MindmapConnections v-if="horizontal" :children="group.nodes" :selected-child="group.branches.findIndex(branch => branch.index === selectedChild)" />
+      </ul>
+    </template>
   </div>
   <li v-else class="tree-item" :class="{ 'is-mindmap-dimmed': outsideFocus }">
-    <div v-if="node.children.length" class="tree-node-row">
+    <div v-if="node.children.length || node.blockPreview" class="tree-node-row" :class="{ 'has-block-preview': node.blockPreview }">
       <button v-if="navigation" class="tree-branch-label" :class="{ 'is-mindmap-selected': selected }" type="button" :data-mindmap-node="nodePath" :title="nodeLabel" @click="selectNode">
         <span class="tree-node-label">{{ nodeLabel }}</span>
       </button>
@@ -260,9 +281,17 @@ watch(summaryOpen, (open, _, onCleanup) => {
           <TreeDiagram v-for="(child, index) in node.children" :key="`${child.label}-${index}`" :node="child" :depth="branchDepth + 1" :compact="compact" :directory="directory" :resolve-url="resolveUrl" :expand-request="expandRequest" :node-path="childPath(index)" :navigation="navigation" @select-node="emit('select-node', $event)" @open-link="emit('open-link', $event)" @open-image="emit('open-image', $event)" />
         </ul>
       </details>
-      <button v-if="navigation" class="tree-expand-step" type="button" :title="stepAction" :aria-label="`${stepAction}：${nodeLabel}`" :aria-expanded="expanded" @click="toggleBranch">{{ expanded ? '−' : '+' }}</button>
+      <button v-if="navigation && node.children.length" class="tree-expand-step" type="button" :title="stepAction" :aria-label="`${stepAction}：${nodeLabel}`" :aria-expanded="expanded" @click="toggleBranch">{{ expanded ? '−' : '+' }}</button>
       <button v-if="canExpandAll" class="tree-expand-all" :class="{ 'is-expanded': bulkOpen }" type="button" :title="bulkAction" :aria-label="`${bulkAction}：${nodeLabel}`" @click="toggleAll"><AppIcon name="chevrons-right" :size="16" /></button>
       <a v-if="node.href" class="tree-timestamp-link" :href="node.href" target="_blank" rel="noreferrer" :aria-label="nodeLinkLabel(node.label)" :title="node.href" @click="openNodeLink">{{ linkText }}</a>
+      <div v-if="node.blockPreview" class="tree-block-preview" :data-preview-type="node.blockPreview.type">
+        <div class="tree-block-preview-bar">
+          <span>{{ node.blockPreview.type === 'code' ? node.blockPreview.metadata?.language || blockPreviewLabel : blockPreviewLabel }}</span>
+          <button type="button" class="text-button" :aria-label="`定位${blockPreviewLabel}`" @click="emit('jump-to-source', node.blockPreview!.id)">定位原文</button>
+        </div>
+        <pre v-if="node.blockPreview.type === 'code'"><code>{{ codeExcerpt }}</code></pre>
+        <MarkdownContent v-else :html="node.blockPreview.html" :preview-images="node.blockPreview.type === 'image'" @open-image="emit('open-image', $event)" />
+      </div>
     </div>
     <div v-else class="tree-leaf-row">
       <button v-if="isSummaryLeaf" ref="summaryTarget" type="button" class="tree-leaf tree-summary-leaf" :class="{ 'is-summary-open': summaryOpen, 'is-mindmap-selected': selected }" :data-mindmap-node="nodePath" :aria-expanded="summaryOpen" :aria-controls="summaryOpen ? summaryId : undefined" @click="toggleSummary" @keydown.esc="onSummaryKeydown">
@@ -279,8 +308,12 @@ watch(summaryOpen, (open, _, onCleanup) => {
       </span>
       <a v-if="node.href" class="tree-timestamp-link" :href="node.href" target="_blank" rel="noreferrer" :aria-label="nodeLinkLabel(node.label)" :title="node.href" @click="openNodeLink">{{ linkText }}</a>
     </div>
+    <div v-if="node.introImage" class="tree-intro-image">
+      <MarkdownContent :html="node.introImage.html" preview-images @open-image="emit('open-image', $event)" />
+      <button type="button" class="text-button" aria-label="定位原图" @click="emit('jump-to-source', node.introImage!.id)">定位原图</button>
+    </div>
     <ul v-if="(horizontal || navigation) && expanded && node.children.length" ref="horizontalChildren" class="tree-children" :class="{ 'tree-horizontal-children': horizontal, 'tree-compact-children': compact }" role="list">
-      <TreeDiagram v-for="(child, index) in node.children" :key="`${child.label}-${index}`" :node="child" :depth="branchDepth + 1" :horizontal="horizontal" :compact="compact" :resolve-url="resolveUrl" :expand-request="expandRequest" :node-path="childPath(index)" :navigation="navigation" @select-node="emit('select-node', $event)" @open-link="emit('open-link', $event)" @open-image="emit('open-image', $event)" />
+      <TreeDiagram v-for="(child, index) in node.children" :key="`${child.label}-${index}`" :node="child" :depth="branchDepth + 1" :horizontal="horizontal" :compact="compact" :resolve-url="resolveUrl" :expand-request="expandRequest" :node-path="childPath(index)" :navigation="navigation" @select-node="emit('select-node', $event)" @open-link="emit('open-link', $event)" @open-image="emit('open-image', $event)" @jump-to-source="emit('jump-to-source', $event)" />
       <MindmapConnections v-if="horizontal" :children="node.children" :selected-child="selectedChild" />
     </ul>
     <Teleport to="body">
