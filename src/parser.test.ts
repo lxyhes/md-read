@@ -16,6 +16,11 @@ describe('Moyue markdown region parser', () => {
     expect(first.regions.map((region) => region.type)).toEqual(['heading', 'paragraph', 'mermaid'])
   })
 
+  it('identifies standalone bold note labels without marking ordinary prose', () => {
+    const document = parseMarkdown('course.md', '**目标：**\n\n**知识点**：\n\n**提示**和正文：\n\n正文中的**重点：**')
+    expect(document.regions.map(({ metadata }) => metadata?.noteLabel)).toEqual([true, true, undefined, undefined])
+  })
+
   it('preserves literal Obsidian embeds and standard images with bracketed alt text', () => {
     const html = renderMarkdownFragment('`![[code.png]]` \\![[escaped.png]] ![[note.md]] ![[alt.png]](standard.png)')
     expect(html).toContain('<code>![[code.png]]</code>')

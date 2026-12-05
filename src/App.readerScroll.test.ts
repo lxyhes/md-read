@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { expect, it, vi } from 'vitest'
 import { createPinia } from 'pinia'
-import { createApp } from 'vue'
+import { createApp, nextTick } from 'vue'
 import App from './App.vue'
 import { useReaderStore } from './stores/reader'
 
@@ -56,6 +56,40 @@ it('keeps normal reading on native continuous scrolling', async () => {
 
     viewport.dispatchEvent(new WheelEvent('wheel', { deltaY: 900, bubbles: true, cancelable: true }))
     expect(store.activeRegionId).toBe(regions[1].dataset.regionId)
+  } finally {
+    app.unmount()
+    host.remove()
+    localStorage.clear()
+  }
+})
+
+it('updates the mounted regions after a large scroll jump before the next animation frame', async () => {
+  const pinia = createPinia()
+  const store = useReaderStore(pinia)
+  vi.spyOn(store, 'bootstrap').mockResolvedValue()
+  const source = Array.from({ length: 300 }, (_, index) => `## Section ${index}`).join('\n\n')
+  await store.addOpenedFiles([{ path: 'long.md', source }], { persist: false })
+
+  const host = document.body.appendChild(document.createElement('div'))
+  const app = createApp(App).use(pinia)
+  app.mount(host)
+  try {
+    const viewport = await vi.waitFor(() => {
+      const element = host.querySelector<HTMLElement>('.reader-viewport')
+      expect(element?.querySelector('.regions-stack.virtualized')).not.toBeNull()
+      expect(element).toBeTruthy()
+      return element!
+    })
+    const regions = store.currentDocument!.regions
+    const mounted = (index: number) => viewport.querySelector(`[data-region-id="${regions[index].id}"]`)
+    expect(mounted(0)).not.toBeNull()
+    expect(mounted(180)).toBeNull()
+
+    viewport.scrollTop = 12_000
+    viewport.dispatchEvent(new Event('scroll'))
+    await nextTick()
+    expect(mounted(180)).not.toBeNull()
+    expect(mounted(0)).toBeNull()
   } finally {
     app.unmount()
     host.remove()

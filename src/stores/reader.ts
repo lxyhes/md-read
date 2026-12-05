@@ -96,7 +96,8 @@ export const useReaderStore = defineStore('reader', () => {
     variables['--reader-size'] = `${readerSettings.value.fontSize}px`
     variables['--reader-leading'] = String(readerSettings.value.lineHeight)
     variables['--reader-gap'] = `${defaultTokens.reader.paragraphGap}px`
-    variables['--reader-font'] = readerSettings.value.fontFamily || defaultTokens.reader.fontFamily
+    const themeBodyFont = theme.manifest.id === 'sketch-notebook' ? theme.tokens.reader.fontFamily : defaultTokens.reader.fontFamily
+    variables['--reader-font'] = readerSettings.value.fontFamily || themeBodyFont
     variables['--ui-font'] = readerSettings.value.interfaceFontFamily || interfaceFont
     variables['--shell-font'] = readerSettings.value.interfaceFontFamily || interfaceFont
     const themeRoots = [document.documentElement, document.body].filter((element): element is HTMLElement => Boolean(element))

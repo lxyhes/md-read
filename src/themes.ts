@@ -29,6 +29,14 @@ export const builtInThemes: MoyueTheme[] = [
     manifest: { schemaVersion: 1, id: 'clear-margin', name: '清白留界', version: '1.0.0', author: 'Moyue', mode: 'light', description: '冷白页面、浅灰侧栏与细分隔线，适合专注写作与校对', entry: { tokens: 'tokens.json', reader: 'reader.css', markdown: 'markdown.css', components: 'components.css' } },
     tokens: { color: { appBackground: '#fafafa', surface: '#fafafa', surfaceRaised: '#ffffff', text: '#333333', textMuted: '#767676', accent: '#333333', accentSoft: '#eeeeee', border: '#e8e8e8', codeBackground: '#f6f6f6' }, reader: { width: 820, fontSize: 17, lineHeight: 1.76, paragraphGap: 18, fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif' } }
   },
+  {
+    builtIn: true,
+    manifest: { schemaVersion: 1, id: 'sketch-notebook', name: '手绘手账', version: '1.0.0', author: 'Moyue', mode: 'light', description: '手账方格纸与荧光笔标记，搭配漫画气泡和分镜边框', entry: { tokens: 'tokens.json', reader: 'reader.css', markdown: 'markdown.css', components: 'components.css' } },
+    tokens: {
+      color: { appBackground: '#f1f3ee', surface: '#f7f8f0', surfaceRaised: '#fffdf4', text: '#223f69', textMuted: '#54687e', accent: '#315f94', accentSoft: '#dcebf7', border: '#c6d6e2', codeBackground: '#edf4fa' },
+      reader: { ...defaultTokens.reader, fontFamily: '"Kaiti SC", STKaiti, KaiTi, "楷体", ' + defaultTokens.reader.fontFamily },
+    },
+  },
 ]
 
 const blocked = /(<script|<iframe|javascript:|@import|url\s*\(\s*['"]?https?:|expression\s*\(|\.\.|\bwasm\b)/i

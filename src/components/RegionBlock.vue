@@ -189,7 +189,7 @@ function openInlineImage(image: HTMLImageElement) {
 </script>
 
 <template>
-  <article ref="regionRoot" :data-region-id="region.id" class="region-block" :class="[`region-${region.type}`, focusDistanceClass, { focused, active, 'long-heading': longHeading }]" tabindex="0" @click="emit('focus')" @keydown.enter.self.prevent="emit('focus')" @keydown.space.self.prevent="emit('focus')">
+  <article ref="regionRoot" :data-region-id="region.id" class="region-block" :class="[`region-${region.type}`, focusDistanceClass, { focused, active, 'long-heading': longHeading, 'region-note-label': region.metadata?.noteLabel }]" tabindex="0" @click="emit('focus')" @keydown.enter.self.prevent="emit('focus')" @keydown.space.self.prevent="emit('focus')">
       <div v-if="region.type === 'mermaid'" class="region-content" @click.stop="emit('openViewer')">
       <MermaidBlock :code="String(region.metadata?.code ?? region.textContent)" :theme-key="themeKey" />
       <button class="inline-view-action region-copy-image" type="button" @click.stop="emit('copy-image')">复制为图片</button>

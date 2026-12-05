@@ -1309,6 +1309,9 @@
 .reader-content .regions-stack.virtualized {
   gap: 0;
 }
+.reader-viewport.has-virtual-markdown {
+  overflow-anchor: none;
+}
 .reader-content .virtual-regions {
   display: flex;
   flex-direction: column;

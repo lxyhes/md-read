@@ -634,7 +634,6 @@ const virtualMeasuredHeights = shallowRef(new Map<string, number>())
 const virtualScrollTop = ref(0)
 const virtualViewportHeight = ref(0)
 const virtualRegionThreshold = 240
-const virtualGap = 8
 let readerScrollTargetId: string | null = null
 let readerStepWheelAt = -Infinity
 let readerZoomWheelAt = -Infinity
@@ -951,6 +950,9 @@ const mindmapReturnPath = ref('')
 const mindmapBranches = ref({ mindmap: new Set(['0']), split: new Set(['0']) })
 const mindmapPanel = ref<HTMLElement | null>(null)
 const splitMindmapViewport = ref<HTMLElement | null>(null)
+type MindmapPan = { pointerId: number; x: number; y: number }
+const mindmapPan = new WeakMap<HTMLElement, MindmapPan>()
+let mindmapClickGuard: AbortController | undefined
 let mindmapSourcePosition: { documentId: string; top: number; left: number } | undefined
 const readerSidebarAvailable = computed(() => store.mode !== 'focus' && store.mode !== 'clean')
 const readerContextVisible = computed(() => contextPanelOpen.value && readerSidebarAvailable.value && readerDisplayMode.value !== 'html' && !hasWebPreviews.value)
@@ -997,6 +999,76 @@ const mindmapNavigation = computed(() => ({
   expanded: mindmapExpanded.value,
   setExpanded: setMindmapExpanded,
 }))
+const mindmapPanEvents = {
+  pointerdown(event: PointerEvent) {
+    const viewport = event.currentTarget as HTMLElement
+    const target = event.target
+    if (event.button !== 0) return
+    // Every new press ends the previous gesture, including presses on branch controls.
+    clearMindmapPan(viewport)
+    if (!viewport.matches('.reader-mindmap-scroll, .reader-split-mindmap-scroll')
+      || event.pointerType !== 'mouse' || event.ctrlKey || !(target instanceof Element)
+      || target.closest('a, button:not([data-mindmap-node]), [role="button"]:not([data-mindmap-node]), .tree-block-preview, .tree-intro-image, .tree-summary-popover')) return
+    if (!event.shiftKey && target.closest('[data-mindmap-node]')) return
+
+    event.preventDefault()
+    viewport.focus({ preventScroll: true })
+    viewport.setPointerCapture(event.pointerId)
+    viewport.setAttribute('data-mindmap-panning', '')
+    const pan = { pointerId: event.pointerId, x: event.clientX, y: event.clientY }
+    mindmapPan.set(viewport, pan)
+    suppressMindmapReleaseClick(viewport, pan)
+  },
+  pointermove(event: PointerEvent) {
+    const viewport = event.currentTarget as HTMLElement
+    const pan = mindmapPan.get(viewport)
+    if (pan?.pointerId !== event.pointerId) return
+    if (!(event.buttons & 1) || !viewport.matches('.reader-mindmap-scroll, .reader-split-mindmap-scroll')) {
+      stopMindmapPan(event)
+      if (viewport.hasPointerCapture(event.pointerId)) viewport.releasePointerCapture(event.pointerId)
+      return
+    }
+
+    viewport.scrollBy({ left: pan.x - event.clientX, top: pan.y - event.clientY, behavior: 'instant' })
+    pan.x = event.clientX
+    pan.y = event.clientY
+  },
+  pointercancel: stopMindmapPan,
+  lostpointercapture: stopMindmapPan,
+}
+function stopMindmapPan(event: PointerEvent) {
+  const viewport = event.currentTarget as HTMLElement
+  if (mindmapPan.get(viewport)?.pointerId === event.pointerId) clearMindmapPan(viewport)
+}
+function clearMindmapPan(viewport: HTMLElement) {
+  mindmapPan.delete(viewport)
+  viewport.removeAttribute('data-mindmap-panning')
+}
+function suppressMindmapReleaseClick(viewport: HTMLElement, pan: MindmapPan) {
+  mindmapClickGuard?.abort()
+  const guard = new AbortController()
+  mindmapClickGuard = guard
+  const options = { capture: true, signal: guard.signal }
+  window.addEventListener('pointerdown', () => guard.abort(), options)
+  window.addEventListener('keydown', (event) => {
+    if (!mindmapPan.has(viewport) && (event.key === 'Enter' || event.key === ' ')) guard.abort()
+  }, options)
+  window.addEventListener('pointerup', (event) => {
+    if (event.pointerId !== pan.pointerId) return
+    pan.x = event.clientX
+    pan.y = event.clientY
+    clearMindmapPan(viewport)
+  }, options)
+  window.addEventListener('click', (event) => {
+    if (event.button !== 0 || !(event.target instanceof Node) || !viewport.contains(event.target)) return
+    if (event instanceof PointerEvent && event.pointerType && event.pointerId !== pan.pointerId) return
+    // A release can produce a zero-detail mouse click; keyboard activation has no release coordinates.
+    if (event.detail === 0 && (Math.abs(event.clientX - pan.x) > 1 || Math.abs(event.clientY - pan.y) > 1)) return
+    event.preventDefault()
+    event.stopPropagation()
+    guard.abort()
+  }, options)
+}
 function setMindmapExpanded(path: string, open: boolean, all: boolean) {
   const paths = all
     ? [...mindmapNodes.value].filter(([key, node]) => node.children.length && (key === path || key.startsWith(path + '.'))).map(([key]) => key)
@@ -1155,6 +1227,7 @@ const readerTreeExpansionRequest = ref<{ open: boolean }>()
 const virtualizedReader = computed(() => readerRegions.value.length > virtualRegionThreshold)
 const virtualLayout = computed(() => {
   const regions = readerRegions.value
+  const gap = compactCourseOutline.value && store.mode !== 'focus' ? 4 : 8
   const offsets: number[] = []
   const heights: number[] = []
   let cursor = 0
@@ -1163,21 +1236,26 @@ const virtualLayout = computed(() => {
     const height = virtualMeasuredHeights.value.get(region.id) ?? estimatedRegionHeight(region)
     heights.push(height)
     cursor += height
-    if (index < regions.length - 1) cursor += virtualGap
+    if (index < regions.length - 1) cursor += gap
   }
   return { regions, offsets, heights, total: cursor }
 })
-const virtualRange = computed(() => {
+const virtualRange = computed<{ start: number; end: number; before: number; after: number; regions: readonly ReaderRegion[] }>((previous) => {
   const layout = virtualLayout.value
   if (!virtualizedReader.value || !layout.regions.length) return { start: 0, end: layout.regions.length, before: 0, after: 0, regions: layout.regions }
   const viewportHeight = virtualViewportHeight.value || readerViewport.value?.clientHeight || 720
-  const overscan = Math.max(720, viewportHeight * 1.5)
+  // Estimated blocks can shrink when they are measured, so render extra runway on both sides.
+  const overscan = Math.max(1800, viewportHeight * 4)
   const top = Math.max(0, virtualScrollTop.value - overscan)
   const bottom = virtualScrollTop.value + viewportHeight + overscan
   const start = Math.max(0, findVirtualIndex(layout, top) - 1)
   const end = Math.min(layout.regions.length, findVirtualIndex(layout, bottom) + 2)
   const renderedBottom = end > 0 ? layout.offsets[end - 1] + layout.heights[end - 1] : 0
-  return { start, end: Math.max(start, end), before: layout.offsets[start] ?? 0, after: Math.max(0, layout.total - renderedBottom), regions: layout.regions.slice(start, end) }
+  const before = layout.offsets[start] ?? 0
+  const after = Math.max(0, layout.total - renderedBottom)
+  if (previous && previous.start === start && previous.end === end && previous.before === before && previous.after === after
+    && previous.regions.every((region, index) => region === layout.regions[start + index])) return previous
+  return { start, end, before, after, regions: layout.regions.slice(start, end) }
 })
 const focusDistanceByRegion = computed(() => {
   const focusedIndex = readerRegions.value.findIndex((region) => region.id === store.focusedRegionId)
@@ -1363,17 +1441,17 @@ const focusProgress = computed(() => 1 - focusRemaining.value / (25 * 60))
 
 function estimatedRegionHeight(region: ReaderRegion) {
   switch (region.type) {
-    case 'heading': return 92
+    case 'heading': return 58
     case 'code': return Math.min(560, 92 + region.textContent.split(/\r?\n/).length * 22)
     case 'image': return 320
     case 'mermaid': return 260
     case 'table': return 250
     case 'math': return 140
-    case 'list': return 190
+    case 'list': return 120 + Math.floor(region.textContent.length / 65) * 32
     case 'blockquote': return 150
     case 'footnotes': return 260
     case 'thematic-break': return 70
-    default: return 118
+    default: return 60 + Math.floor(region.textContent.length / 100) * 24
   }
 }
 
@@ -5747,6 +5825,7 @@ onMounted(() => {
   document.addEventListener('pointerdown', onSelectionOutsidePointerDown, true)
 })
 onUnmounted(() => {
+  mindmapClickGuard?.abort()
   void persistEditorDraft()
   void comparisonEditor.backup()
   if (!isTauriRuntime()) window.removeEventListener('beforeunload', protectUnsavedEditor)
@@ -6713,6 +6792,10 @@ function syncVirtualViewport() {
 }
 function observeRenderedRegionSizes() {
   if (!regionMeasurementObserver) return
+  if (!virtualizedReader.value) {
+    regionMeasurementObserver.disconnect()
+    return
+  }
   const content = readerViewport.value?.querySelector<HTMLElement>('.reader-content')
   if (!content) return
   content.querySelectorAll<HTMLElement>('[data-region-id]').forEach((region) => regionMeasurementObserver?.observe(region))
@@ -6730,9 +6813,12 @@ function observeReaderLayout() {
     let changed = false
     for (const entry of entries) {
       const region = entry.target as HTMLElement
-      const height = region.getBoundingClientRect().height
       const id = region.dataset.regionId
-      if (!id || !height || Math.abs((next.get(id) ?? 0) - height) < 0.5) continue
+      if (!id || !region.isConnected) continue
+      const style = getComputedStyle(region)
+      const blockSize = entry.borderBoxSize?.[0]?.blockSize ?? region.offsetHeight
+      const height = blockSize + (parseFloat(style.marginTop) || 0) + (parseFloat(style.marginBottom) || 0)
+      if (height <= 0 || Math.abs((next.get(id) ?? 0) - height) < 0.5) continue
       next.set(id, height)
       changed = true
     }
@@ -6864,6 +6950,8 @@ function onReaderPointerDown() {
 function onReaderScroll() {
   if (readerDisplayMode.value === 'mindmap') return
   cancelReaderHighlight()
+  // Fill the viewport before paint, independently of the throttled progress updates.
+  if (virtualizedReader.value && readerViewport.value) virtualScrollTop.value = readerViewport.value.scrollTop
   if (scrollFrame !== null) return
   scrollFrame = window.requestAnimationFrame(() => {
     scrollFrame = null
@@ -6871,7 +6959,6 @@ function onReaderScroll() {
     const element = readerViewport.value
     const document = store.currentDocument
     if (!element || !document) return
-    virtualScrollTop.value = element.scrollTop
     virtualViewportHeight.value = element.clientHeight
     const percent = element.scrollHeight <= element.clientHeight ? 0 : element.scrollTop / (element.scrollHeight - element.clientHeight)
     readerScrollPercent.value = percent
@@ -8322,9 +8409,9 @@ async function requestFullscreen() {
           <div class="reader-column" :class="{ 'is-file-open-target': showSecondDocument && fileOpenTarget === 'primary' }"
             @pointerdown="showSecondDocument && (fileOpenTarget = 'primary')">
             <div id="reader-mindmap-toolbar"></div>
-            <div ref="readerViewport" class="reader-viewport" tabindex="-1"
+            <div ref="readerViewport" class="reader-viewport" :class="{ 'has-virtual-markdown': !editorOpen && virtualizedReader && (readerDisplayMode === 'markdown' || readerDisplayMode === 'split') }" tabindex="-1"
               v-bind="!editorOpen && readerDisplayMode === 'mindmap' ? { class: ['reader-mindmap-scroll', { 'has-mindmap-path-motion': mindmapMotion }], role: 'region', 'aria-label': '思维导图画布', tabindex: 0 } : {}"
-              @scroll="onReaderScroll" @wheel="onReaderWheel" @pointerdown="onReaderPointerDown" @mouseup="captureSelection">
+              v-on="mindmapPanEvents" @scroll="onReaderScroll" @wheel="onReaderWheel" @pointerdown="onReaderPointerDown" @mouseup="captureSelection">
               <div v-if="exporting" class="editor-safety-notice" role="status">正在生成完整导出文件…</div>
               <DocumentEditorSurface v-if="editorOpen" ref="primaryEditorSurface" v-model="editorSource" v-model:split-ratio="editorSplitRatio"
                 :mode="editorMode" :document="editorPreviewDocument" :preview-source="editorPreviewSource" :preview-failed="editorPreviewResult.failed"
@@ -8390,9 +8477,9 @@ async function requestFullscreen() {
                         {{ mindmapFlowcharts.length === 1 ? '播放数据流' : `播放数据流 ${index + 1}${chart.heading ? ` · ${chart.heading}` : ''}` }}
                       </Button>
                     </div>
-                    <div v-if="readerDisplayMode === 'mindmap' && currentMindmap?.children.length" class="reader-mindmap-options">
-                      <Button type="text" size="small" :aria-pressed="mindmapMotion" @click="mindmapMotion = !mindmapMotion">路径淡入</Button>
-                      <Popover trigger="click" placement="bottomRight" content="点击标题选中节点，点击加减号展开或收起一层，点击双箭头操作整个分支。">
+                    <div v-if="currentMindmap?.children.length" class="reader-mindmap-options">
+                      <Button v-if="readerDisplayMode === 'mindmap'" type="text" size="small" :aria-pressed="mindmapMotion" @click="mindmapMotion = !mindmapMotion">路径淡入</Button>
+                      <Popover trigger="click" placement="bottomRight" content="在空白处按住左键拖动画布，也可以按住 Shift 从节点标题上拖动。单击标题选中节点，点击加减号展开或收起一层，点击双箭头操作整个分支。">
                         <Button type="text" size="small" aria-label="导图操作说明"><AppIcon name="info" :size="16" /></Button>
                       </Popover>
                     </div>
@@ -8404,7 +8491,7 @@ async function requestFullscreen() {
                   </div>
                   </Teleport>
                   <TreeDiagram v-if="currentMindmap && readerDisplayMode === 'mindmap'" :node="currentMindmap" root horizontal balanced node-path="0" :navigation="mindmapNavigation" :resolve-url="resolveMindmapUrl" @select-node="selectMindmapNode" @open-link="openExternalLink" @open-image="openDocumentImage" @jump-to-source="scrollToHeading" />
-                  <div v-else-if="currentMindmap" ref="splitMindmapViewport" class="reader-split-mindmap-scroll" role="region" aria-label="并排思维导图" tabindex="0">
+                  <div v-else-if="currentMindmap" ref="splitMindmapViewport" class="reader-split-mindmap-scroll" role="region" aria-label="并排思维导图" tabindex="0" v-on="mindmapPanEvents">
                     <TreeDiagram :node="currentMindmap" root horizontal balanced node-path="0" :navigation="mindmapNavigation" :resolve-url="resolveMindmapUrl" @select-node="selectMindmapNode" @open-link="openExternalLink" @open-image="openDocumentImage" @jump-to-source="scrollToHeading" />
                   </div>
                   <p v-else class="reader-mindmap-empty">请使用 Markdown 标题或独立加粗小标题来生成思维导图。</p>

@@ -269,6 +269,13 @@ export function parseMarkdown(path: string, source: string, resolveUrl: Markdown
     if (type === 'table') metadata.tableRows = (node.children ?? []).map(row => (row.children ?? []).map(nodeText).join(' | '))
     if (type === 'image') metadata.url = resolveUrl(imageNode(node)?.url ?? '')
     if (type === 'video') metadata.url = resolveUrl(videoNode(node)?.url ?? '')
+    if (type === 'paragraph' && textContent.length <= 32 && /^[^\r\n]+[:：]$/.test(textContent)) {
+      const [label, punctuation, ...rest] = node.children ?? []
+      if (label?.type === 'strong' && !rest.length
+        && (!punctuation || (punctuation.type === 'text' && /^\s*[:：]$/.test(punctuation.value ?? '')))) {
+        metadata.noteLabel = true
+      }
+    }
     const html = type === 'video'
       ? renderVideoNode(videoNode(node) ?? { type: 'link', url: String(metadata.url ?? ''), title: null, children: [] }, resolveUrl, textContent || '视频')
       : mathCode !== null ? `<div class="math-block">${renderMath(mathCode, true)}</div>`

@@ -67,16 +67,28 @@ function apply() { emit('apply', clone(draft.value)) }
         <label>代码背景<input v-model="draft.tokens.color.codeBackground" type="color" /></label>
       </template>
       <template v-else>
-        <div class="editor-note"><strong>统一阅读排版</strong><span>切换主题只改变颜色；阅读宽度、字号、行距和字体由阅读偏好统一控制。</span></div>
+        <div class="editor-note"><strong>统一阅读排版</strong><span>主题提供配色和装饰。阅读宽度、正文字体、字号和行距由阅读偏好控制。</span></div>
       </template>
     </div>
 
-    <div class="theme-preview" :style="{ fontFamily: 'var(--reader-font)', background: draft.tokens.color.surfaceRaised, color: draft.tokens.color.text, '--preview-accent': draft.tokens.color.accent, '--preview-border': draft.tokens.color.border, '--preview-code': draft.tokens.color.codeBackground }">
+    <div class="theme-preview" :class="`theme-preview-${draft.manifest.id}`" :style="{ fontFamily: 'var(--reader-font)', backgroundColor: draft.tokens.color.surfaceRaised, color: draft.tokens.color.text, '--preview-accent': draft.tokens.color.accent, '--preview-border': draft.tokens.color.border, '--preview-code': draft.tokens.color.codeBackground }">
       <span class="section-kicker">预览</span>
-      <h3>正文预览</h3>
-      <p>文字应该先被读见，主题才在纸面与行间慢慢显现。</p>
-      <blockquote>留白不是空缺，而是让一句话停下来的地方。</blockquote>
-      <code>const focus = region =&gt; reader.enter(focus)</code>
+      <template v-if="draft.manifest.id === 'sketch-notebook'">
+        <h4>一页学完一个概念</h4>
+        <p class="notebook-preview-label"><strong>目标：</strong></p>
+        <ul class="notebook-preview-list">
+          <li>用自己的话写下<mark>最重要的结论</mark>。</li>
+          <li>记下一个可以动手验证的例子。</li>
+        </ul>
+        <h5>回顾时再问自己</h5>
+        <blockquote>换个场景，这条结论还成立吗？</blockquote>
+      </template>
+      <template v-else>
+        <h3>正文预览</h3>
+        <p>文字应该先被读见，主题才在纸面与行间慢慢显现。</p>
+        <blockquote>留白不是空缺，而是让一句话停下来的地方。</blockquote>
+        <code>const focus = region =&gt; reader.enter(focus)</code>
+      </template>
     </div>
   </div>
 </template>

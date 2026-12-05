@@ -1,0 +1,305 @@
+.theme-sketch-notebook,
+.theme-card-sketch-notebook,
+.theme-preview-sketch-notebook,
+.ambience-option-sketch-notebook {
+  --notebook-yellow: #ffe49b;
+  --notebook-ray: #b98235;
+  --notebook-blue: #d7ebfa;
+  --notebook-violet: #e9e1f6;
+  --notebook-paper-blue: #eff7fb;
+  --notebook-panel-line: color-mix(in srgb, var(--preview-accent, var(--accent)) 70%, var(--surface-raised));
+  --notebook-panel-shadow: color-mix(in srgb, var(--preview-accent, var(--accent)) 18%, transparent);
+  --notebook-pen: "Kaiti SC", STKaiti, KaiTi, "Comic Sans MS", var(--reader-font);
+  --notebook-grid-line: rgb(55 100 149 / 5%);
+  --notebook-grid: linear-gradient(90deg, var(--notebook-grid-line) 1px, transparent 1px),
+    linear-gradient(var(--notebook-grid-line) 1px, transparent 1px);
+  --notebook-paper: var(--notebook-grid), radial-gradient(ellipse at 0% 0%, rgb(232 196 108 / 12%), transparent 58%);
+  --notebook-paper-size: 20px 20px, 20px 20px, auto;
+}
+
+.app-shell.theme-sketch-notebook:not(.is-editor-studio) .reader-viewport:not(.reader-mindmap-scroll) {
+  background: var(--notebook-paper), var(--surface-raised) !important;
+  background-size: var(--notebook-paper-size) !important;
+}
+
+.theme-sketch-notebook .reader-markdown,
+.app-shell .theme-preview-sketch-notebook {
+  --notebook-margin-rule: color-mix(in srgb, var(--preview-accent, var(--accent)) 18%, transparent);
+  padding: clamp(20px, 3.5%, 40px) clamp(21px, 4%, 42px);
+}
+
+.app-shell .theme-preview-sketch-notebook {
+  border: 0;
+  border-radius: 0;
+  background-image: var(--notebook-paper);
+  background-size: var(--notebook-paper-size);
+}
+
+.app-shell.theme-sketch-notebook .reader-content .region-block.region-heading .region-content :is(h1, h2, h3, h4, h5, h6),
+.theme-preview-sketch-notebook :is(h4, h5) {
+  width: fit-content;
+  max-width: 100%;
+  position: relative;
+  isolation: isolate;
+  padding: .16em .42em .13em;
+  border-block-end: 0;
+  font-family: var(--notebook-pen);
+  overflow-wrap: anywhere;
+}
+
+.app-shell.theme-sketch-notebook .reader-content .region-block.region-heading .region-content h1 {
+  padding-inline-end: 1.06em;
+  text-wrap: balance;
+}
+
+.app-shell.theme-sketch-notebook .reader-content .region-heading .region-content :is(h1, h2, h3, h4, h5, h6)::after,
+.theme-preview-sketch-notebook :is(h4, h5)::after {
+  position: absolute;
+  z-index: -1;
+  inset: .05em 0;
+  border-radius: .45em .27em .4em .25em / .29em .38em .22em .34em;
+  background: linear-gradient(174deg, transparent 9%, var(--notebook-yellow) 12% 86%, transparent 92%),
+    linear-gradient(184deg, transparent 8%, color-mix(in srgb, var(--notebook-yellow) 52%, transparent) 12% 91%, transparent 95%);
+  pointer-events: none;
+  content: "";
+}
+
+.app-shell.theme-sketch-notebook .reader-content .region-heading .region-content h1::before {
+  position: absolute;
+  inset: .22em .21em auto auto;
+  width: .72em;
+  height: .74em;
+  background: var(--notebook-ray);
+  clip-path: polygon(32% 43%, 55% 3%, 62% 7%, 38% 46%, 32% 43%,
+    44% 64%, 89% 35%, 93% 43%, 47% 70%, 44% 64%,
+    51% 86%, 96% 82%, 96% 90%, 51% 93%, 51% 86%);
+  pointer-events: none;
+  content: "";
+}
+
+.app-shell.theme-sketch-notebook .reader-content .region-heading .region-content h1::after {
+  inset-inline-end: .09em;
+  border: 1px solid color-mix(in srgb, var(--notebook-ray) 52%, var(--notebook-yellow));
+  box-shadow: 2px 2px var(--notebook-panel-shadow);
+}
+
+.app-shell.theme-sketch-notebook .reader-content .region-heading .region-content :is(h2, h3)::after,
+.theme-preview-sketch-notebook h4::after {
+  inset: .07em .07em .03em 0;
+  border: 1px solid var(--notebook-panel-line);
+  background: linear-gradient(173deg, var(--notebook-paper-blue) 4%, var(--notebook-blue) 15% 74%, var(--notebook-paper-blue) 96%);
+  box-shadow: 2px 2px var(--notebook-panel-shadow);
+}
+
+.app-shell.theme-sketch-notebook .reader-content .region-block.region-heading .region-content h3 {
+  padding-inline: .55em;
+  font-size: 1.46em;
+  line-height: 1.33;
+}
+
+.app-shell.theme-sketch-notebook .reader-content .region-heading .region-content h3::after,
+.theme-preview-sketch-notebook h4::after {
+  background: linear-gradient(174deg, #f0edf8 4%, var(--notebook-violet) 17% 78%, #f0edf8 96%);
+}
+
+.app-shell.theme-sketch-notebook .reader-content .region-heading .region-content :is(h4, h5, h6)::after,
+.theme-preview-sketch-notebook h5::after {
+  inset-block: 50% .07em;
+  background: linear-gradient(179deg, var(--notebook-blue) 20%, var(--notebook-blue) 88%, transparent);
+}
+
+.app-shell.theme-sketch-notebook .reader-content .region-block.region-heading .region-content h4 {
+  font-size: 1.25em;
+}
+
+.app-shell.theme-sketch-notebook .reader-content .region-block.region-note-label .region-content p,
+.theme-preview-sketch-notebook .notebook-preview-label {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin-block: 0 !important;
+  padding: .15em .65em;
+  border-radius: .65em .44em .57em .45em;
+  background: var(--notebook-yellow);
+  color: inherit;
+  font: 600 1em/1.4 var(--notebook-pen);
+}
+
+.app-shell.theme-sketch-notebook .reader-content .region-note-label .region-content p::before,
+.theme-preview-sketch-notebook .notebook-preview-label::before {
+  display: inline-block;
+  width: .42em;
+  height: .42em;
+  margin-inline-end: .5em;
+  border: 1px solid var(--notebook-ray);
+  border-radius: 35%;
+  transform: rotate(-12deg);
+  vertical-align: .12em;
+  content: "";
+}
+
+.app-shell.theme-sketch-notebook .reader-content .region-list .region-content > div > :is(ul, ol),
+.theme-preview-sketch-notebook .notebook-preview-list {
+  margin-block: 0 !important;
+  padding: .59em .9em .6em 2.15em !important;
+  border: 1px dashed var(--notebook-panel-line);
+  border-radius: 11px 16px 12px 14px / 15px 10px 14px 9px;
+  background: var(--notebook-paper-blue);
+}
+
+.app-shell.theme-sketch-notebook .reader-content .region-note-label + .region-list .region-content > div > :is(ul, ol),
+.theme-preview-sketch-notebook .notebook-preview-label + .notebook-preview-list {
+  border-color: color-mix(in srgb, var(--notebook-ray) 67%, var(--surface-raised));
+  background: color-mix(in srgb, var(--notebook-yellow) 26%, var(--surface-raised));
+}
+
+.app-shell.theme-sketch-notebook .reader-content .region-list .region-content li :is(ul, ol) {
+  margin-block: .28em .4em;
+  margin-inline-start: .14em;
+  padding-inline-start: 1.45em;
+  border-inline-start: 1px solid var(--notebook-margin-rule, var(--border));
+}
+
+.app-shell.theme-sketch-notebook:not(.is-focus) .reader-content .region-block:is(.region-paragraph, .region-heading) {
+  padding-block: 5px !important;
+}
+
+.app-shell.theme-sketch-notebook:not(.is-focus) .reader-content .region-block.region-heading:not(:first-child) {
+  padding-block-start: 12px !important;
+}
+
+.app-shell.theme-sketch-notebook:not(.is-focus) .reader-content .region-block.region-list {
+  padding-block: 1px;
+}
+
+.app-shell.theme-sketch-notebook .reader-content .region-block:is(.region-paragraph, .region-list, .region-blockquote) .region-content {
+  font-weight: 400;
+}
+
+.app-shell.theme-sketch-notebook .reader-content .region-content > div > blockquote,
+.app-shell .theme-preview-sketch-notebook blockquote {
+  --notebook-bubble-fill: color-mix(in srgb, var(--notebook-blue) 46%, var(--surface-raised));
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+  margin-block-end: 15px !important;
+  padding: .58em .94em !important;
+  border: 1px solid var(--notebook-panel-line) !important;
+  border-radius: 14px 19px 13px 11px / 13px 14px 10px 15px !important;
+  background: var(--notebook-bubble-fill) !important;
+  box-shadow: 2px 2px var(--notebook-panel-shadow) !important;
+  color: inherit !important;
+}
+
+.app-shell.theme-sketch-notebook .reader-content .region-content > div > blockquote::after,
+.app-shell .theme-preview-sketch-notebook blockquote::after {
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline-start: 1.1em;
+  width: .68em;
+  height: .68em;
+  border-inline-end: 1px solid var(--notebook-panel-line);
+  border-block-end: 1px solid var(--notebook-panel-line);
+  border-end-end-radius: 2px;
+  background: var(--notebook-bubble-fill);
+  transform: translateY(50%) rotate(39deg);
+  pointer-events: none;
+  content: "";
+}
+
+.app-shell.theme-sketch-notebook .reader-content :is(.mermaid-block, .image-region .markdown-image-preview) {
+  box-sizing: border-box;
+  border: 1px solid var(--notebook-panel-line);
+  border-radius: 11px 7px 12px 8px / 8px 10px 7px 11px;
+  background: var(--surface-raised);
+  box-shadow: 3px 3px var(--notebook-panel-shadow);
+}
+
+.app-shell.theme-sketch-notebook .reader-content .image-region .markdown-image-preview {
+  padding: 5px;
+}
+
+.app-shell.theme-sketch-notebook .reader-content .image-region .markdown-image-preview img {
+  margin-block: 0;
+  max-width: 100%;
+  border-radius: 5px;
+  box-shadow: none;
+}
+
+.app-shell.theme-sketch-notebook .reader-content .region-content mark:not(.reader-highlight),
+.theme-preview-sketch-notebook mark {
+  padding-inline: .07em;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  border-radius: .15em .3em;
+  background: linear-gradient(177deg, transparent 23%, var(--notebook-yellow) 26% 89%, transparent 94%);
+  color: inherit;
+}
+
+.app-shell.theme-sketch-notebook .reader-content .region-content :is(ul, ol) > li::marker {
+  color: color-mix(in srgb, var(--accent) 89%, var(--ink));
+}
+
+.theme-preview-sketch-notebook h4 {
+  margin: 9px 0 12px;
+  font-size: 22px;
+}
+
+.theme-preview-sketch-notebook h5 {
+  margin: 12px 0 4px;
+  font-size: 16px;
+}
+
+.theme-preview-sketch-notebook .notebook-preview-list {
+  margin-block-start: 6px !important;
+}
+
+.theme-preview-sketch-notebook p {
+  color: inherit;
+}
+
+.app-shell:not(.is-focus) .themes-page .theme-card-sketch-notebook .theme-swatch,
+.ambience-option-sketch-notebook .ambience-preview {
+  background: var(--notebook-grid), var(--theme-surface-raised, var(--ambience-surface));
+  background-size: 9px 9px;
+}
+
+.app-shell:not(.is-focus) .themes-page .theme-card-sketch-notebook .theme-swatch::before,
+.app-shell:not(.is-focus) .themes-page .theme-card-sketch-notebook .theme-swatch::after {
+  content: none;
+}
+
+.app-shell:not(.is-focus) .themes-page .theme-card-sketch-notebook .theme-card-mark,
+.ambience-option-sketch-notebook .ambience-preview::before {
+  border-radius: 8px 5px 7px 4px / 5px 8px 4px 7px;
+  background: var(--notebook-yellow);
+}
+
+.app-shell:not(.is-focus) .themes-page .theme-card-sketch-notebook .theme-card-mark {
+  width: 36px;
+  height: 25px;
+  font-family: var(--notebook-pen);
+  opacity: 1;
+  box-shadow: 0 11px 0 -8px var(--theme-accent), 0 17px 0 -9px var(--notebook-blue);
+}
+
+.ambience-option-sketch-notebook .ambience-preview::before {
+  inset: 14px auto auto 18%;
+  width: 55%;
+  height: 11px;
+  border: 0;
+  transform: rotate(-3deg);
+}
+
+.ambience-option-sketch-notebook .ambience-preview::after {
+  inset: 33px auto auto 20%;
+  width: 52%;
+  height: 3px;
+  border-radius: 3px;
+  background: var(--ambience-accent);
+  box-shadow: 0 8px var(--notebook-blue), 0 16px var(--notebook-blue);
+}
+
+.ambience-option-sketch-notebook .ambience-preview i {
+  display: none;
+}

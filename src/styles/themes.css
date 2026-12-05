@@ -3163,6 +3163,23 @@ body.is-resizing-outline * {
   border: 1px solid var(--border);
   border-radius: 12px;
 }
+:is(.reader-mindmap-scroll, .reader-split-mindmap-scroll) {
+  cursor: grab;
+}
+.reader-mindmap :is(.tree-block-preview, .tree-intro-image) {
+  cursor: auto;
+}
+.reader-mindmap .tree-leaf[role="button"] {
+  cursor: pointer;
+}
+.reader-mindmap [data-mindmap-node] {
+  user-select: none;
+}
+:is(.reader-mindmap-scroll, .reader-split-mindmap-scroll)[data-mindmap-panning],
+:is(.reader-mindmap-scroll, .reader-split-mindmap-scroll)[data-mindmap-panning] :is(button, a, [data-mindmap-node], .tree-block-preview, .tree-intro-image) {
+  cursor: grabbing;
+  user-select: none;
+}
 .reader-mindmap .tree-diagram.is-horizontal {
   --map-padding: clamp(12px, 2cqi, 28px);
   --branch-gap: clamp(26px, 3cqi, 40px);

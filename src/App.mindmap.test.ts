@@ -14,6 +14,133 @@ vi.mock(import('./components/WebPreviewPanel.vue'), async importOriginal => ({
   }),
 }))
 
+it.each([
+  ['思维导图', '.reader-mindmap-scroll', '.tree-root', 'pointerup'],
+  ['并排', '.reader-split-mindmap-scroll', '.tree-root', 'pointercancel'],
+  ['并排', '.reader-split-mindmap-scroll', '.tree-diagram', 'lostpointercapture'],
+])('pans the %s canvas from %s %s until %s', async (mode, selector, originSelector, endEvent) => {
+  const pinia = createPinia()
+  const store = useReaderStore(pinia)
+  vi.spyOn(store, 'bootstrap').mockResolvedValue()
+  await store.addOpenedFiles([{ path: 'map.md', source: '# 文档\n\n## 知识点\n\n### 模型\n\n#### 细节' }], { persist: false })
+  const host = document.body.appendChild(document.createElement('div'))
+  const app = createApp(App).use(pinia)
+  app.mount(host)
+
+  try {
+    const tab = await vi.waitFor(() => {
+      const button = [...host.querySelectorAll<HTMLButtonElement>('.reader-display-switch button')]
+        .find(item => item.textContent?.trim() === mode)
+      expect(button).toBeDefined()
+      return button!
+    })
+    tab.click()
+    await nextTick()
+    const viewport = host.querySelector<HTMLElement>(selector)!
+    const capture = vi.fn()
+    viewport.setPointerCapture = capture
+    const scroll = vi.spyOn(viewport, 'scrollBy')
+    viewport.hasPointerCapture = vi.fn(() => false)
+    const pointer = (target: Element, type: string, clientX: number, clientY: number, options: PointerEventInit = {}) =>
+      target.dispatchEvent(new PointerEvent(type, {
+        bubbles: true, cancelable: true, pointerType: 'mouse', pointerId: 1, buttons: 1, clientX, clientY, ...options,
+      }))
+    const click = (target: Element, options: MouseEventInit = {}) =>
+      target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, ...options }))
+
+    const node = viewport.querySelector<HTMLButtonElement>('.tree-root')!
+    const expand = viewport.querySelector<HTMLButtonElement>('.tree-expand-step')!
+    pointer(expand, 'pointerdown', 100, 100)
+    pointer(viewport, 'pointerdown', 100, 100, { pointerId: 2, pointerType: 'touch' })
+    expect(capture).not.toHaveBeenCalled()
+
+    expect(pointer(node, 'pointerdown', 100, 100)).toBe(true)
+    pointer(node, 'pointermove', 113, 108)
+    expect(capture).not.toHaveBeenCalled()
+    expect(scroll).not.toHaveBeenCalled()
+    expect(viewport.hasAttribute('data-mindmap-panning')).toBe(false)
+    pointer(node, 'pointerup', 113, 108)
+    expect(click(node)).toBe(true)
+    await nextTick()
+    expect(node.classList.contains('is-mindmap-selected')).toBe(true)
+
+    const nextNode = viewport.querySelector<HTMLElement>('[data-mindmap-node="0.0"]')!
+    pointer(nextNode, 'pointerdown', 85, 75)
+    pointer(nextNode, 'pointerup', 85, 75)
+    expect(click(nextNode)).toBe(true)
+    await nextTick()
+    expect(viewport.querySelector('.is-mindmap-selected')).toBe(nextNode)
+
+    const branch = nextNode.parentElement!
+    const branchStep = branch.querySelector<HTMLButtonElement>('.tree-expand-step')!
+    const branchAll = branch.querySelector<HTMLButtonElement>('.tree-expand-all')!
+    // The previous press can be interrupted before its release reaches the canvas.
+    pointer(node, 'pointerdown', 100, 100, { shiftKey: true })
+    pointer(branchStep, 'pointerdown', 140, 140)
+    pointer(branchStep, 'pointerup', 140, 140)
+    expect(click(branchStep)).toBe(true)
+    await nextTick()
+    expect(branchStep.getAttribute('aria-expanded')).toBe('true')
+    expect(viewport.querySelector('[data-mindmap-node="0.0.0"]')).not.toBeNull()
+    expect(viewport.querySelector('[data-mindmap-node="0.0.0.0"]')).toBeNull()
+
+    const icon = branchAll.querySelector('svg')!
+    pointer(node, 'pointerdown', 100, 100, { shiftKey: true })
+    pointer(icon, 'pointerdown', 160, 140)
+    pointer(icon, 'pointerup', 160, 140)
+    expect(click(icon)).toBe(true)
+    await nextTick()
+    expect(branchAll.classList.contains('is-expanded')).toBe(true)
+    expect(viewport.querySelector('[data-mindmap-node="0.0.0.0"]')).not.toBeNull()
+    scroll.mockClear()
+    capture.mockClear()
+
+    const origin = viewport.querySelector(originSelector)!
+    expect(pointer(origin, 'pointerdown', 100, 100, { shiftKey: origin === node })).toBe(false)
+    expect(capture).toHaveBeenCalledWith(1)
+    expect(viewport.hasAttribute('data-mindmap-panning')).toBe(true)
+    pointer(viewport, 'pointermove', 15, 25, { pointerId: 2 })
+    expect(scroll).not.toHaveBeenCalled()
+    pointer(viewport, 'pointermove', 70, 55)
+    expect(scroll).toHaveBeenLastCalledWith({ left: 30, top: 45, behavior: 'instant' })
+    pointer(viewport, 'pointermove', 80, 70)
+    expect(scroll).toHaveBeenLastCalledWith({ left: -10, top: -15, behavior: 'instant' })
+    pointer(viewport, endEvent, 80, 70)
+    expect(viewport.hasAttribute('data-mindmap-panning')).toBe(false)
+    pointer(viewport, 'pointermove', 15, 25)
+    expect(scroll).toHaveBeenCalledTimes(2)
+
+    const expanded = expand.getAttribute('aria-expanded')
+    expect(click(expand, { detail: 0, clientX: 80, clientY: 70 })).toBe(false)
+    await nextTick()
+    expect(expand.getAttribute('aria-expanded')).toBe(expanded)
+    pointer(expand, 'pointerdown', 80, 70)
+    pointer(expand, 'pointerup', 80, 70)
+    expect(click(expand)).toBe(true)
+    await nextTick()
+    expect(expand.getAttribute('aria-expanded')).not.toBe(expanded)
+
+    pointer(node, 'pointerdown', 100, 100, { shiftKey: true })
+    pointer(viewport, 'pointermove', 15, 25, { buttons: 0 })
+    expect(viewport.hasAttribute('data-mindmap-panning')).toBe(false)
+    expect(scroll).toHaveBeenCalledTimes(2)
+
+    pointer(node, 'pointerdown', 100, 100, { shiftKey: true })
+    pointer(document.body, 'pointerup', 150, 120)
+    expect(viewport.hasAttribute('data-mindmap-panning')).toBe(false)
+    expect(click(expand, { detail: 0 })).toBe(true)
+    await nextTick()
+    const keyboardExpansion = expand.getAttribute('aria-expanded')
+    expect(click(expand, { detail: 0, clientX: 150, clientY: 120 })).toBe(false)
+    await nextTick()
+    expect(expand.getAttribute('aria-expanded')).toBe(keyboardExpansion)
+  } finally {
+    app.unmount()
+    host.remove()
+    localStorage.clear()
+  }
+})
+
 it('keeps document tabs and view controls usable when switching documents in the mind map', async () => {
   const pinia = createPinia()
   const store = useReaderStore(pinia)
