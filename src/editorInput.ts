@@ -36,6 +36,50 @@ export function selectedLineRange(value: string, start: number, end: number) {
   return { start: lineStart, end: nextBreak < 0 ? value.length : nextBreak }
 }
 
+export type EditorLineFormat = 'unordered' | 'ordered' | 'task' | 'quote'
+
+function readLineFormat(line: string, quote = false) {
+  const indent = line.match(quote ? /^ {0,3}/ : /^[ \t]*/)?.[0] ?? ''
+  const body = line.slice(indent.length)
+  const marker = body.match(quote ? /^(>)[ \t]?/ : /^((?:[-+*][ \t]+)?\d+[.)]|[-+*])(?:[ \t]+|(?=\r?$))/)
+  const rest = marker ? body.slice(marker[0].length) : body
+  const task = !quote && marker ? rest.match(/^\[[ xX]\](?:[ \t]+|(?=\r?$))/) : null
+  let format: EditorLineFormat | undefined
+  if (marker) {
+    if (quote) format = 'quote'
+    else if (task) format = 'task'
+    else if (/^[-+*]$/.test(marker[1])) format = 'unordered'
+    else if (/^\d/.test(marker[1])) format = 'ordered'
+  }
+  return { line, indent, marker: marker?.[1], format, text: task ? rest.slice(task[0].length) : rest }
+}
+
+export function toggleLineFormat(value: string, start: number, end: number, format: EditorLineFormat) {
+  const range = selectedLineRange(value, start, end)
+  const original = value.slice(range.start, range.end)
+  const lines = original.split('\n').map(line => readLineFormat(line, format === 'quote'))
+  const content = lines.filter(item => item.text.trim())
+  const items = content.length ? content : lines.filter(item => item.marker)
+  if (!items.length && start !== end) return { value, start, end }
+  const remove = items.length > 0 && items.every(item => item.format === format)
+  if (!remove && format === 'ordered') return setOrderedListLines(value, start, end)
+
+  const replacement = lines.map(({ line, indent, marker, text, format: currentFormat }) => {
+    if (remove || (start !== end && !text.trim())) return marker ? indent + text : line
+    if (format === 'quote') return currentFormat === 'quote' ? line : `> ${line}`
+    if (format === 'task') return currentFormat === 'task' ? line : `${indent}- [ ] ${text}`
+    return `${indent}- ${text}`
+  }).join('\n')
+  if (replacement === original) return { value, start, end }
+  const nextValue = value.slice(0, range.start) + replacement + value.slice(range.end)
+  if (start === end) {
+    const prefixEnd = range.start + replacement.length - lines[0].text.length
+    const caret = Math.max(prefixEnd, start + replacement.length - original.length)
+    return { value: nextValue, start: caret, end: caret }
+  }
+  return { value: nextValue, start: range.start, end: range.start + replacement.length }
+}
+
 export function setOrderedListLines(value: string, start: number, end: number) {
   const range = selectedLineRange(value, start, end)
   const original = value.slice(range.start, range.end)
@@ -43,16 +87,14 @@ export function setOrderedListLines(value: string, start: number, end: number) {
   const levels = new Map<string, { next: number; indent: string; markerWidth: number }>()
   const replacement = lines.map(line => {
     if (!line.trim() && (start !== end || lines.length > 1)) return line
-    const indent = line.match(/^[ \t]*/)?.[0] ?? ''
-    const text = line.slice(indent.length)
-    const existing = text.match(/^(?:[-+*][ \t]+)?(\d+)[.)][ \t]+/)
-    const content = text.replace(/^(?:(?:[-+*][ \t]+)?\d+[.)](?:[ \t]+|$)|[-+*](?:[ \t]+|$))(?:\[[ xX]\][ \t]*)?/, '')
-    if (!content.trim() && (start !== end || lines.length > 1)) return indent
+    const { indent, marker, text: content } = readLineFormat(line)
+    const existing = marker?.match(/\d+/)?.[0]
+    if (!content.trim() && (start !== end || lines.length > 1)) return indent + content
     for (const key of levels.keys()) if (key.length > indent.length) levels.delete(key)
     let level = levels.get(indent)
     if (!level) {
       const parent = [...levels.entries()].filter(([key]) => key.length < indent.length).at(-1)?.[1]
-      level = { next: Number(existing?.[1] ?? 1), indent: parent ? parent.indent + ' '.repeat(parent.markerWidth) : indent, markerWidth: 0 }
+      level = { next: Number(existing ?? 1), indent: parent ? parent.indent + ' '.repeat(parent.markerWidth) : indent, markerWidth: 0 }
       levels.set(indent, level)
     }
     const number = level.next++
@@ -68,10 +110,15 @@ export function setOrderedListLines(value: string, start: number, end: number) {
   return { value: nextValue, start: range.start, end: range.start + replacement.length }
 }
 
+function stripHeadingMarkers(line: string) {
+  const prefix = line.match(/^ {0,3}#{1,6}(?:[ \t]+|(?=\r?$))/)
+  return prefix ? line.slice(prefix[0].length).replace(/(?:^|[ \t]+)#+[ \t]*(?=\r?$)/, '') : line
+}
+
 export function setHeadingLines(value: string, start: number, end: number, level: number) {
   const range = selectedLineRange(value, start, end)
   const prefix = `${'#'.repeat(level)} `
-  const replacement = value.slice(range.start, range.end).split('\n').map(line => line.trim() ? prefix + line.replace(/^ {0,3}#{1,6}(?:[ \t]+|$)/, '') : line).join('\n')
+  const replacement = value.slice(range.start, range.end).split('\n').map(line => line.trim() ? prefix + stripHeadingMarkers(line) : line).join('\n')
   return { value: value.slice(0, range.start) + replacement + value.slice(range.end), start: range.start, end: range.start + replacement.length }
 }
 
@@ -79,9 +126,9 @@ export function toggleHeadingLines(value: string, start: number, end: number, le
   const range = selectedLineRange(value, start, end)
   const lines = value.slice(range.start, range.end).split('\n')
   const content = lines.filter(line => line.trim())
-  const isCurrentLevel = new RegExp(`^ {0,3}#{${level}}(?:[ \\t]+|$)`)
+  const isCurrentLevel = new RegExp(`^ {0,3}#{${level}}(?:[ \\t]+|(?=\\r?$))`)
   if (!content.length || content.some(line => !isCurrentLevel.test(line))) return setHeadingLines(value, start, end, level)
-  const replacement = lines.map(line => line.trim() ? line.replace(/^ {0,3}#{1,6}(?:[ \t]+|$)/, '') : line).join('\n')
+  const replacement = lines.map(stripHeadingMarkers).join('\n')
   return { value: value.slice(0, range.start) + replacement + value.slice(range.end), start: range.start, end: range.start + replacement.length }
 }
 

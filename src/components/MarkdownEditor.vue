@@ -37,6 +37,7 @@ let publishing = false
 let lastCell: HTMLTextAreaElement | null = null
 let selectionPointerDown = false
 let selectionDragFrozen = false
+let selectionScrollTop: number | null = null
 let typewriterFrame: number | null = null
 const cursorLine = ref(1)
 const treeAnchorTop = ref<number | null>(null)
@@ -71,6 +72,18 @@ function onSelectionMouseDown(event: MouseEvent) {
   if (target.closest('input, textarea, button, a, .live-preview-widget, .live-table-widget, .live-diagram-widget')) return
   selectionPointerDown = true
   selectionDragFrozen = false
+  selectionScrollTop = null
+  trackSelectionScroll(event.clientY)
+  const scroller = view?.scrollDOM
+  scroller?.scrollTo({ top: scroller.scrollTop, behavior: 'instant' })
+}
+function trackSelectionScroll(clientY: number) {
+  const scroller = view?.scrollDOM
+  if (!scroller) return
+  const { top, bottom } = scroller.getBoundingClientRect()
+  // Keep native drag-to-scroll available at the editor's top and bottom edges.
+  if (clientY <= top + 8 || clientY >= bottom - 8) selectionScrollTop = null
+  else selectionScrollTop ??= scroller.scrollTop
 }
 function onSelectionMouseMove(event: MouseEvent) {
   if (!(event.buttons & 1)) {
@@ -79,11 +92,15 @@ function onSelectionMouseMove(event: MouseEvent) {
   } else if (selectionDragFrozen) {
     event.preventDefault()
     event.stopImmediatePropagation()
+  } else if (selectionPointerDown) {
+    trackSelectionScroll(event.clientY)
+    restoreSelectionScroll()
   }
 }
 function resetSelectionDrag() {
   selectionPointerDown = false
   selectionDragFrozen = false
+  selectionScrollTop = null
 }
 function onSelectionMouseUp(event: MouseEvent) {
   if (event.isTrusted && event.button === 0) resetSelectionDrag()
@@ -92,6 +109,7 @@ function finishSelectionDrag(event: MouseEvent | FocusEvent) {
   cancelTypewriterCenter()
   if (!selectionPointerDown || selectionDragFrozen) return
   selectionDragFrozen = true
+  selectionScrollTop = null
   const currentView = view
   const state = currentView?.state
   document.dispatchEvent(new MouseEvent('mouseup', {
@@ -168,6 +186,8 @@ onMounted(() => {
     EditorView.cspNonce.of(document.querySelector<HTMLStyleElement>('style[nonce]')?.nonce ?? ''),
     EditorState.lineSeparator.of('\n'), ...(fallback.value ? [] : [markdown({ base: markdownLanguage, extensions: [Subscript, Superscript] }), editorCodeHighlight]), history(), drawSelection(), dropCursor(), highlightActiveLine(), EditorView.lineWrapping,
     keymap.of([...historyKeymap, ...defaultKeymap]), appearance.of(extensions()),
+    // Ignore pending caret reveals while the mouse is selecting. Edge scrolling uses the scroller directly.
+    EditorView.scrollHandler.of(() => selectionPointerDown && !selectionDragFrozen),
     Prec.high(EditorView.domEventHandlers({
       keydown(event) { emit('keydown', event); return event.defaultPrevented },
     })),
@@ -193,7 +213,7 @@ onMounted(() => {
         cursorLine.value = line.number
         emit('caret', { offset, line: line.number, column: offset - line.from + 1 })
         emit('history', { undo: undoDepth(update.state) > 0, redo: redoDepth(update.state) > 0 })
-        if (props.typewriter && !update.transactions.some(transaction => transaction.isUserEvent('select.pointer') || transaction.isUserEvent('select.outline') || transaction.isUserEvent('select.table') || transaction.isUserEvent('input.table'))) {
+        if (props.typewriter && !selectionPointerDown && !update.transactions.some(transaction => transaction.isUserEvent('select.pointer') || transaction.isUserEvent('select.outline') || transaction.isUserEvent('select.table') || transaction.isUserEvent('input.table'))) {
           typewriterFrame = requestAnimationFrame(() => {
             typewriterFrame = null
             centerCaret()
@@ -222,9 +242,16 @@ onMounted(() => {
   }
   if (props.autofocusing) view?.focus()
   view?.requestMeasure(treeAnchorMeasure)
-  view?.scrollDOM.addEventListener('scroll', measureTreeAnchor, { passive: true })
+  view?.scrollDOM.addEventListener('scroll', onEditorScroll, { passive: true })
 })
-function measureTreeAnchor() {
+function restoreSelectionScroll() {
+  const scroller = view?.scrollDOM
+  if (!scroller || selectionScrollTop === null) return
+  const top = Math.min(selectionScrollTop, Math.max(0, scroller.scrollHeight - scroller.clientHeight))
+  if (Math.abs(scroller.scrollTop - top) > 1) scroller.scrollTo({ top, behavior: 'instant' })
+}
+function onEditorScroll() {
+  restoreSelectionScroll()
   if (activeDirectoryTree.value) view?.requestMeasure(treeAnchorMeasure)
 }
 watch(() => props.modelValue, value => { if (!publishing && view?.state.doc.toString() !== value) replaceSource(value) })
@@ -241,7 +268,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('mousemove', onSelectionMouseMove, true)
   document.removeEventListener('mouseup', onSelectionMouseUp, true)
   window.removeEventListener('blur', finishSelectionDrag)
-  view?.scrollDOM.removeEventListener('scroll', measureTreeAnchor)
+  view?.scrollDOM.removeEventListener('scroll', onEditorScroll)
   view?.destroy()
   view = null
 })

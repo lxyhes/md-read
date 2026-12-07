@@ -1,6 +1,58 @@
 import { describe, expect, it } from 'vitest'
 import { markdownLanguage } from '@codemirror/lang-markdown'
-import { codeIndentInsertion, indentSelection, isFenceBacktickInput, isTopLevelParagraph, preserveLineEndings, selectedLineRange, removeSelectedLines, setHeadingLines, setOrderedListLines, toggleHeadingLines, toggleInlineMarkup } from './editorInput'
+import { codeIndentInsertion, indentSelection, isFenceBacktickInput, isTopLevelParagraph, preserveLineEndings, selectedLineRange, removeSelectedLines, setHeadingLines, setOrderedListLines, toggleHeadingLines, toggleInlineMarkup, toggleLineFormat } from './editorInput'
+
+describe('line format actions', () => {
+  it.each([
+    ['unordered', ['- ', '- ', '- ']],
+    ['ordered', ['1. ', '2. ', '3. ']],
+    ['task', ['- [ ] ', '- [ ] ', '- [ ] ']],
+    ['quote', ['> ', '> ', '> ']],
+  ] as const)('%s keeps blank lines empty and toggles off without touching the next line', (format, [one, two, three]) => {
+    const source = '第一年\n\n第二年\n  \n第三年\n下一段'
+    const end = source.indexOf('下一段')
+    const applied = toggleLineFormat(source, 0, end, format)
+    expect(applied.value).toBe(`${one}第一年\n\n${two}第二年\n  \n${three}第三年\n下一段`)
+    expect(toggleLineFormat(applied.value, applied.start, applied.end, format).value).toBe(source)
+    expect(toggleLineFormat('  \n  ', 1, 4, format)).toEqual({ value: '  \n  ', start: 1, end: 4 })
+  })
+
+  it('removes existing empty bullet items when toggling off', () => {
+    const source = '+ 第一项\n- \n  * 子项'
+    expect(toggleLineFormat(source, 0, source.length, 'unordered').value).toBe('第一项\n\n  子项')
+  })
+
+  it('converts mixed lines without duplicating markers or dropping indentation', () => {
+    const source = '- first\n  2. nested\n- [x] task\nplain'
+    expect(toggleLineFormat(source, 0, source.length, 'unordered').value).toBe('- first\n  - nested\n- task\n- plain')
+  })
+
+  it.each([
+    ['unordered', '- '], ['ordered', '1. '], ['task', '- [ ] '], ['quote', '> '],
+  ] as const)('lets the caret start or cancel an empty %s line', (format, marker) => {
+    expect(toggleLineFormat('', 0, 0, format)).toEqual({ value: marker, start: marker.length, end: marker.length })
+    expect(toggleLineFormat(marker, marker.length, marker.length, format)).toEqual({ value: '', start: 0, end: 0 })
+  })
+
+  it('keeps checked tasks checked when converting adjacent text into tasks', () => {
+    const source = '- [x] done\nplain\n- [ ] \n  - nested'
+    const applied = toggleLineFormat(source, 0, source.length, 'task')
+    expect(applied.value).toBe('- [x] done\n- [ ] plain\n\n  - [ ] nested')
+    expect(toggleLineFormat(applied.value, applied.start, applied.end, 'task').value).toBe('done\nplain\n\n  nested')
+  })
+
+  it('removes ordered markers without losing numbered text or indentation', () => {
+    const source = '22) 第一项 22.\r\n   1. 子项\r\n- \r\n23) 第二项'
+    expect(toggleLineFormat(source, 0, source.length, 'ordered').value).toBe('第一项 22.\r\n   子项\r\n\r\n第二项')
+  })
+
+  it('does not double a quote in a mixed selection and removes one level', () => {
+    const source = '> quoted\n\nplain\n  >> nested'
+    const applied = toggleLineFormat(source, 0, source.length, 'quote')
+    expect(applied.value).toBe('> quoted\n\n> plain\n  >> nested')
+    expect(toggleLineFormat(applied.value, applied.start, applied.end, 'quote').value).toBe('quoted\n\nplain\n  > nested')
+  })
+})
 
 describe('ordered list menu action', () => {
   it('toggles inline formatting on and off while preserving the selection', () => {
@@ -67,6 +119,12 @@ it('toggles the selected heading level back to paragraphs', () => {
 
 it('changes headings to a different level instead of removing them', () => {
   expect(toggleHeadingLines('# 标题', 0, 4, 2).value).toBe('## 标题')
+})
+
+it('removes closing heading markers and preserves hashes in the title', () => {
+  const source = '## C# ##\r\n\r\n## 标题 ###'
+  expect(toggleHeadingLines(source, 0, source.length, 2).value).toBe('C#\r\n\r\n标题')
+  expect(toggleHeadingLines(source, 0, source.length, 3).value).toBe('### C#\r\n\r\n### 标题')
 })
 
 describe('paragraph editing', () => {

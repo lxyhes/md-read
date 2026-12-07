@@ -63,7 +63,7 @@ import { asciiDiagramToMermaid, asciiTreeToTree, markdownToTree } from './asciiD
 import type { AsciiTreeNode } from './asciiDiagram'
 import { formatClipboardImage, formatClipboardJson, formatClipboardToMarkdown, htmlToMarkdown, isWordClipboardHtml, normalizeMixedOrderedListSource, promoteClipboardImageLinks, suggestPastedMarkdownName, type ClipboardFormat } from './pasteMarkdown'
 import { matchQuickOpen } from './quickOpen'
-import { indentSelection, codeIndentInsertion, isFenceBacktickInput, preserveLineEndings, selectedLineRange, removeSelectedLines, setHeadingLines, setOrderedListLines, toggleHeadingLines, toggleInlineMarkup } from './editorInput'
+import { indentSelection, codeIndentInsertion, isFenceBacktickInput, preserveLineEndings, selectedLineRange, removeSelectedLines, toggleHeadingLines, toggleInlineMarkup, toggleLineFormat, type EditorLineFormat } from './editorInput'
 import { createEditorHistory, recordEditorHistory, stepEditorHistory } from './editorHistory'
 import { findEditorMatches, replaceEditorMatches } from './editorFind'
 import { parseEditableTable, serializeEditableTable, moveTableRow, moveTableColumn, deleteTableRow, deleteTableColumn, pasteTableCells, type TableAlignment } from './tableEditing'
@@ -1826,11 +1826,11 @@ const editorMenuGroups = computed<EditorMenuGroup[]>(() => {
         { label: '减少缩进', disabled, action: editorMenuInputAction(target => indentEditorSelection(true, target)) },
       ] },
       { label: '提示框', children: (['NOTE', 'TIP', 'IMPORTANT', 'WARNING', 'CAUTION'] as const).map(kind => ({ label: `插入 ${kind}`, disabled, action: editorMenuInputAction(target => insertEditorAlert(kind, target)) })) },
-      { label: '引用', disabled, action: editorMenuInputAction(target => prefixEditorLines('> ', target)) },
+      { label: '引用', disabled, action: editorMenuInputAction(target => toggleEditorLines('quote', target)) },
       { label: '列表', children: [
-        { label: '无序列表', shortcut: 'Ctrl+Shift+]', disabled, action: editorMenuInputAction(target => prefixEditorLines('- ', target)) },
-        { label: '有序列表', shortcut: 'Ctrl+Shift+[', disabled, action: editorMenuInputAction(target => prefixEditorLines('1. ', target)) },
-        { label: '任务列表', shortcut: 'Ctrl+Shift+X', disabled, action: editorMenuInputAction(target => prefixEditorLines('- [ ] ', target)) },
+        { label: '无序列表', shortcut: 'Ctrl+Shift+]', disabled, action: editorMenuInputAction(target => toggleEditorLines('unordered', target)) },
+        { label: '有序列表', shortcut: 'Ctrl+Shift+[', disabled, action: editorMenuInputAction(target => toggleEditorLines('ordered', target)) },
+        { label: '任务列表', shortcut: 'Ctrl+Shift+X', disabled, action: editorMenuInputAction(target => toggleEditorLines('task', target)) },
         { label: '标记任务为未完成', disabled, action: editorMenuInputAction(target => setEditorTaskState(false, target)) },
         { label: '标记任务为已完成', disabled, action: editorMenuInputAction(target => setEditorTaskState(true, target)) },
         { label: '增加缩进', disabled, action: editorMenuInputAction(target => indentEditorSelection(false, target)) },
@@ -2495,10 +2495,10 @@ function onEditorKeydown(event: KeyboardEvent, comparisonInput?: EditorInput, co
   if (mod && !event.shiftKey && event.key === '-' && !event.altKey) { event.preventDefault(); changeEditorHeadingLevel(1, target); return }
   if (mod && event.shiftKey && key === 'm') { event.preventDefault(); insertEditorMathBlock(target); return }
   if (mod && event.shiftKey && key === 'k') { event.preventDefault(); insertEditorCodeBlock(target); return }
-  if (mod && event.shiftKey && key === 'q') { event.preventDefault(); prefixEditorLines('> ', target); return }
-  if (mod && event.shiftKey && key === 'x') { event.preventDefault(); prefixEditorLines('- [ ] ', target); return }
-  if (mod && event.shiftKey && event.code === 'BracketLeft') { event.preventDefault(); prefixEditorLines('1. ', target); return }
-  if (mod && event.shiftKey && event.code === 'BracketRight') { event.preventDefault(); prefixEditorLines('- ', target); return }
+  if (mod && event.shiftKey && key === 'q') { event.preventDefault(); toggleEditorLines('quote', target); return }
+  if (mod && event.shiftKey && key === 'x') { event.preventDefault(); toggleEditorLines('task', target); return }
+  if (mod && event.shiftKey && event.code === 'BracketLeft') { event.preventDefault(); toggleEditorLines('ordered', target); return }
+  if (mod && event.shiftKey && event.code === 'BracketRight') { event.preventDefault(); toggleEditorLines('unordered', target); return }
   if (mod && event.shiftKey && key === 'c') { event.preventDefault(); void copyEditorAs('markdown', target); return }
   if (mod && event.shiftKey && key === 'v') { event.preventDefault(); void pasteIntoEditor(true, comparisonInput); return }
   if (mod && !event.shiftKey && !event.altKey && /^[1-6]$/.test(event.key)) {
@@ -3246,24 +3246,8 @@ function insertEditorDivider(target?: EditorInputTarget) {
   }, target)
 }
 
-function prefixEditorLines(prefix: string, target?: EditorInputTarget) {
-  if (prefix === '1. ') {
-    updateEditor(setOrderedListLines, target)
-    return
-  }
-  updateEditor((value, start, end) => {
-    const lineStart = value.lastIndexOf('\n', Math.max(0, start - 1)) + 1
-    const lineEnd = value.indexOf('\n', end)
-    const stop = lineEnd < 0 ? value.length : lineEnd
-    const lines = value.slice(lineStart, stop).split('\n').map((line) => {
-      if (prefix !== '- ' && prefix !== '- [ ] ') return `${prefix}${line}`
-      const content = line.replace(/^(\s*)(?:(?:[-+*]\s+)?\d+[.)]\s+|[-+*]\s+)(?:\[[ xX]\]\s*)?/, '$1')
-      return `${prefix}${content}`
-    })
-    const next = `${value.slice(0, lineStart)}${lines.join('\n')}${value.slice(stop)}`
-    const added = prefix.length * lines.length
-    return { value: next, start: start + prefix.length, end: end + added }
-  }, target)
+function toggleEditorLines(format: EditorLineFormat, target?: EditorInputTarget) {
+  updateEditor((value, start, end) => toggleLineFormat(value, start, end, format), target)
 }
 
 function editorBlockLineRange(lines: string[], line: number) {
@@ -3497,10 +3481,10 @@ const editorContextFormat: ContextAction[] = [
   { label: '斜体', icon: 'italic', shortcut: 'Ctrl+I', action: editorContextAction(target => wrapEditorSelection('*', '*', '斜体', target)) },
   { label: '行内代码', icon: 'code', action: editorContextAction(target => wrapEditorSelection('`', '`', '代码', target)) },
   { label: '链接', icon: 'link', shortcut: 'Ctrl+K', action: editorContextAction(insertEditorLink) },
-  { label: '引用', icon: 'quote', action: editorContextAction(target => prefixEditorLines('> ', target)) },
-  { label: '有序列表', icon: 'ordered-list', action: editorContextAction(target => prefixEditorLines('1. ', target)) },
-  { label: '无序列表', icon: 'unordered-list', action: editorContextAction(target => prefixEditorLines('- ', target)) },
-  { label: '任务列表', icon: 'task-list', action: editorContextAction(target => prefixEditorLines('- [ ] ', target)) },
+  { label: '引用', icon: 'quote', action: editorContextAction(target => toggleEditorLines('quote', target)) },
+  { label: '有序列表', icon: 'ordered-list', action: editorContextAction(target => toggleEditorLines('ordered', target)) },
+  { label: '无序列表', icon: 'unordered-list', action: editorContextAction(target => toggleEditorLines('unordered', target)) },
+  { label: '任务列表', icon: 'task-list', action: editorContextAction(target => toggleEditorLines('task', target)) },
 ]
 const editorContextGroups = [
   { label: '剪贴板', items: [

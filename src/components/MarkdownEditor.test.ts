@@ -26,16 +26,26 @@ it.each(['editor wheel', 'outside wheel', 'window blur'])('ends an interrupted p
   try {
     const content = host.querySelector('.cm-content')!
     const view = EditorView.findFromDOM(host.querySelector<HTMLElement>('.cm-editor')!)!
+    const scroller = view.scrollDOM
+    Object.defineProperties(scroller, { clientHeight: { value: 600 }, scrollHeight: { value: 1800 } })
+    scroller.getBoundingClientRect = () => new DOMRect(0, 0, 900, 600)
+    scroller.scrollTop = 600
     view.dispatch({ selection: { anchor: 1, head: 4 } })
     content.addEventListener('mousedown', event => event.stopImmediatePropagation(), { capture: true, once: true })
     const release = vi.fn(() => view.dispatch({ selection: { anchor: 2 }, userEvent: 'select.pointer' }))
     document.addEventListener('mouseup', release, { once: true })
-    content.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, buttons: 1, clientX: 50 }))
-    content.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, buttons: 1, clientX: 53 }))
+    content.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, buttons: 1, clientX: 50, clientY: 250 }))
+    content.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, buttons: 1, clientX: 53, clientY: 250 }))
+    scroller.scrollTop = 100
+    scroller.dispatchEvent(new Event('scroll'))
+    expect(scroller.scrollTop).toBe(600)
 
     const wheel = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 60 })
     if (trigger === 'window blur') window.dispatchEvent(new FocusEvent('blur'))
     else (trigger === 'editor wheel' ? content : document.body).dispatchEvent(wheel)
+    scroller.scrollTop = 650
+    scroller.dispatchEvent(new Event('scroll'))
+    expect(scroller.scrollTop).toBe(650)
     expect(release).toHaveBeenCalledOnce()
     expect(wheel.defaultPrevented).toBe(false)
     expect(view.state.selection.main.from).toBe(1)
@@ -79,7 +89,7 @@ describe('editor initialization', () => {
   })
 })
 
-it.each(['pointer selection', 'wheel'])('cancels pending typewriter centering on %s', async trigger => {
+it.each(['pointer selection', 'wheel', 'unclassified selection during a mouse drag'])('cancels pending typewriter centering on %s', async trigger => {
   const host = document.createElement('div')
   document.body.append(host)
   const app = createApp({ render: () => h(MarkdownEditor, {
@@ -94,9 +104,14 @@ it.each(['pointer selection', 'wheel'])('cancels pending typewriter centering on
     const view = EditorView.findFromDOM(host.querySelector<HTMLElement>('.cm-editor')!)!
     view.dispatch({ selection: { anchor: 1 } })
     if (trigger === 'wheel') view.scrollDOM.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 50 }))
-    else view.dispatch({ selection: { anchor: 6 }, userEvent: 'select.pointer' })
+    else if (trigger === 'unclassified selection during a mouse drag') {
+      view.contentDOM.addEventListener('mousedown', event => event.stopImmediatePropagation(), { capture: true, once: true })
+      view.contentDOM.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, buttons: 1 }))
+      view.dispatch({ selection: { anchor: 6 }, userEvent: 'select' })
+    } else view.dispatch({ selection: { anchor: 6 }, userEvent: 'select.pointer' })
     await new Promise(requestAnimationFrame)
     expect(scroll).not.toHaveBeenCalled()
+    view.contentDOM.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, buttons: 0 }))
     view.dispatch({ selection: { anchor: 8 } })
     await new Promise(requestAnimationFrame)
     expect(scroll).toHaveBeenCalledWith(8, { y: 'center' })
