@@ -1153,10 +1153,11 @@ function focusMindmapBranch() {
 }
 function centerMindmapRoot() {
   void nextTick(() => {
-    if (readerDisplayMode.value !== 'mindmap') return
+    if (readerDisplayMode.value !== 'mindmap' && readerDisplayMode.value !== 'split') return
     const root = mindmapPanel.value?.querySelector<HTMLElement>('.tree-root')
     const viewport = readerViewport.value
     if (!root || !viewport) return
+    if (centerSplitMindmapNode(root)) return
     const rootRect = root.getBoundingClientRect()
     const bounds = viewport.getBoundingClientRect()
     viewport.scrollTo({
@@ -1190,7 +1191,10 @@ watch(() => [store.currentDocumentId, store.currentDocument?.sourceHash], () => 
   mindmapFocusedPath.value = ''
   mindmapReturnPath.value = ''
   mindmapBranches.value = { mindmap: new Set(['0']), split: new Set(['0']) }
-  if (readerDisplayMode.value === 'mindmap') centerMindmapRoot()
+  centerMindmapRoot()
+})
+watch([view, editorOpen], ([currentView, isEditing]) => {
+  if (currentView === 'reader' && !isEditing) centerMindmapRoot()
 })
 const mindmapFlowcharts = computed(() => {
   let heading = ''
@@ -6872,6 +6876,7 @@ function restoreScroll() {
   syncVirtualViewport()
   const percent = currentProgress.value?.scrollPercent ?? 0
   readerScrollPercent.value = percent
+  if (readerDisplayMode.value === 'mindmap') return
   viewport.scrollTop = percent * (viewport.scrollHeight - viewport.clientHeight)
   virtualScrollTop.value = viewport.scrollTop
 }

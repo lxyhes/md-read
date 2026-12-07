@@ -591,12 +591,7 @@
   .reader-split-mindmap-scroll {
     flex: 1;
     min-height: 0;
-    overflow-y: auto;
-    overscroll-behavior-y: contain;
     scrollbar-color: var(--accent-soft) transparent;
-  }
-  .reader-mindmap .reader-split-mindmap-scroll > .tree-diagram.is-horizontal {
-    min-height: max(260px, 100%);
   }
 }
 .reader-split-mindmap-scroll:focus-visible {
@@ -604,9 +599,10 @@
   outline-offset: -2px;
 }
 .reader-split-mindmap-scroll {
-  container-type: inline-size;
-  overflow-x: auto;
-  overscroll-behavior-inline: contain;
+  container-type: size;
+  overflow: auto;
+  overflow-anchor: none;
+  overscroll-behavior: contain;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: color-mix(in srgb, var(--accent) 4%, var(--surface));
@@ -614,6 +610,9 @@
 @container reader-split (width < 640px) {
   .reader-display-split .reader-mindmap {
     margin-top: 32px;
+  }
+  .reader-split-mindmap-scroll {
+    height: min(60dvh, 420px);
   }
 }
 .mermaid-svg svg .node rect {
@@ -3158,7 +3157,7 @@ body.is-resizing-outline * {
   outline-offset: 2px;
 }
 .reader-mindmap-scroll {
-  container-type: inline-size;
+  container-type: size;
   overflow-anchor: none;
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -3190,7 +3189,8 @@ body.is-resizing-outline * {
   width: max-content;
   min-width: 100%;
   min-height: 260px;
-  padding: var(--map-padding);
+  /* Keep room to pan past every edge, even when all nodes fit on screen. */
+  padding: calc(50cqb + var(--map-padding)) calc(50cqi + var(--map-padding));
   overflow: visible;
   border: 0;
   background: transparent;
