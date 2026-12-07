@@ -2941,7 +2941,7 @@ body.is-resizing-outline * {
 }
 .tree-summary-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 @media (max-width: 640px) {
-  .tree-summary-popover {
+  .tree-summary-popover:not(.is-canvas-bounded) {
     inset: auto 8px max(8px, env(safe-area-inset-bottom));
     width: auto;
     max-height: 70vh;
@@ -3189,8 +3189,8 @@ body.is-resizing-outline * {
   width: max-content;
   min-width: 100%;
   min-height: 260px;
-  /* Keep room to pan past every edge, even when all nodes fit on screen. */
-  padding: calc(50cqb + var(--map-padding)) calc(50cqi + var(--map-padding));
+  /* Keep any visible node in place even when collapsing branches at the canvas edge. */
+  padding: calc(100cqb + var(--map-padding)) calc(100cqi + var(--map-padding));
   overflow: visible;
   border: 0;
   background: transparent;

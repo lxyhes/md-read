@@ -76,12 +76,10 @@ function applyExpandRequest(request: BranchExpansion) {
 watch(() => props.expandRequest, request => {
   if (request) applyExpandRequest(request)
 })
-const horizontalChildren = ref<HTMLElement | null>(null)
 const summaryOpen = ref(false)
 const summaryId = useId()
 const summaryTarget = ref<HTMLButtonElement | null>(null)
 const summaryPopover = ref<HTMLElement | null>(null)
-const summaryPopoverStyle = ref<Record<string, string>>({})
 const isSummaryLeaf = computed(() => !props.directory && /^(?:内容|导读)：/.test(props.node.label))
 const blockPreviewLabels: Partial<Record<NonNullable<AsciiTreeNode['blockPreview']>['type'], string>> = { code: '代码', math: '公式', table: '表格', image: '图片' }
 const blockPreviewLabel = computed(() => props.node.blockPreview && blockPreviewLabels[props.node.blockPreview.type])
@@ -141,18 +139,14 @@ const captureNodePosition = (event: MouseEvent) => {
   if (!props.horizontal || !(button instanceof HTMLElement)) return
   const canvas = button.closest<HTMLElement>('.reader-mindmap-scroll, .reader-split-mindmap-scroll')
   if (!canvas) return
-  const top = button.getBoundingClientRect().top
+  const before = button.getBoundingClientRect()
   return () => nextTick(() => {
-    const shift = button.getBoundingClientRect().top - top
-    if (Math.abs(shift) >= 1) canvas.scrollBy({ top: shift, behavior: 'instant' })
-    if (canvas.classList.contains('reader-split-mindmap-scroll')) return
-
-    const firstNode = horizontalChildren.value?.querySelector(':scope > li > :is(.tree-node-row, .tree-leaf-row)')
-    if (!firstNode) return
-    const bounds = canvas.getBoundingClientRect()
-    const nodeBounds = firstNode.getBoundingClientRect()
-    const offset = Math.min(nodeBounds.left - bounds.left, nodeBounds.right - bounds.right + 8)
-    if (offset > 8) canvas.scrollLeft += offset
+    const after = button.getBoundingClientRect()
+    const left = after.left - before.left
+    const top = after.top - before.top
+    if (Math.abs(left) >= 1 || Math.abs(top) >= 1) {
+      canvas.scrollBy({ left, top, behavior: 'instant' })
+    }
   })
 }
 const openLink = (event: MouseEvent) => {
@@ -167,50 +161,42 @@ const toggleSummary = () => {
   selectNode()
   summaryOpen.value = !summaryOpen.value
 }
-const positionSummary = (event?: Event) => {
+const positionSummary = (canvas: HTMLElement | null, event?: Event) => {
   const target = summaryTarget.value
   const panel = summaryPopover.value
   if (!target || !panel || (event?.type === 'scroll' && event.target instanceof Node && panel.contains(event.target))) return
 
+  const canvasRect = canvas?.getBoundingClientRect()
+  const readerRect = canvas?.closest('.reader-viewport')?.getBoundingClientRect()
+  const padding = canvas ? 8 : 16
+  const bounds = {
+    left: Math.max(0, canvasRect?.left ?? 0, readerRect?.left ?? 0) + padding,
+    top: Math.max(0, canvasRect?.top ?? 0, readerRect?.top ?? 0) + padding,
+    right: Math.min(window.innerWidth, canvasRect?.right ?? Infinity, readerRect?.right ?? Infinity) - padding,
+    bottom: Math.min(window.innerHeight, canvasRect?.bottom ?? Infinity, readerRect?.bottom ?? Infinity) - padding,
+  }
+  const width = Math.max(0, Math.min(560, bounds.right - bounds.left))
+  const maxHeight = Math.max(0, Math.min(640, window.innerHeight * 0.72, bounds.bottom - bounds.top))
+  panel.style.visibility = width && maxHeight ? '' : 'hidden'
+  if (!width || !maxHeight) return
+
+  panel.style.setProperty('--summary-width', `${width}px`)
+  panel.style.setProperty('--summary-max-height', `${maxHeight}px`)
+  const popoverHeight = Math.min(maxHeight, panel.getBoundingClientRect().height)
   const targetRect = target.getBoundingClientRect()
-  const viewportPadding = 16
-  const preferredHeight = Math.max(0, Math.min(640, window.innerHeight * 0.72, window.innerHeight - viewportPadding * 2))
-  const width = Math.min(560, window.innerWidth - viewportPadding * 2)
-  const popoverHeight = Math.min(preferredHeight, panel.offsetHeight)
-
-  // 节点在视口左半边就往左侧展开，右半边就往右侧展开；始终与节点保持间距，不遮挡节点。
   const gap = 10
-  const maxLeft = window.innerWidth - width - viewportPadding
-  const showOnLeft = targetRect.left + targetRect.width / 2 < window.innerWidth / 2
-  const sameSideSpace = showOnLeft
-    ? targetRect.left - gap - viewportPadding
-    : window.innerWidth - targetRect.right - gap - viewportPadding
-  const topSpace = targetRect.top - gap - viewportPadding
-  const bottomSpace = window.innerHeight - targetRect.bottom - gap - viewportPadding
-  const showBelow = bottomSpace >= topSpace
-
-  let left: number
-  let top: number
-  if (sameSideSpace >= width) {
-    // 同侧有足够空间：紧贴节点，中间只留一点间距。
-    left = showOnLeft
-      ? Math.max(viewportPadding, targetRect.left - width - gap)
-      : Math.min(maxLeft, targetRect.right + gap)
+  const preferLeft = targetRect.left + targetRect.width / 2 < (bounds.left + bounds.right) / 2
+  const fitsLeft = targetRect.left - gap - width >= bounds.left
+  const fitsRight = targetRect.right + gap + width <= bounds.right
+  let left = preferLeft ? targetRect.left : targetRect.right - width
+  const below = bounds.bottom - targetRect.bottom >= targetRect.top - bounds.top
+  let top = below ? targetRect.bottom + gap : targetRect.top - gap - popoverHeight
+  if (fitsLeft || fitsRight) {
+    left = fitsLeft && (preferLeft || !fitsRight) ? targetRect.left - gap - width : targetRect.right + gap
     top = targetRect.top
-  } else {
-    // 同侧放不下：移到节点上/下方，水平方向仍与节点同侧对齐。
-    left = showOnLeft
-      ? Math.min(maxLeft, Math.max(viewportPadding, targetRect.left))
-      : Math.min(maxLeft, Math.max(viewportPadding, targetRect.right - width))
-    top = showBelow ? targetRect.bottom + gap : targetRect.top - gap - popoverHeight
   }
-
-  summaryPopoverStyle.value = {
-    '--summary-left': `${left}px`,
-    '--summary-top': `${Math.max(viewportPadding, Math.min(top, window.innerHeight - popoverHeight - viewportPadding))}px`,
-    '--summary-width': `${width}px`,
-    '--summary-max-height': `${preferredHeight}px`,
-  }
+  panel.style.setProperty('--summary-left', `${Math.max(bounds.left, Math.min(left, bounds.right - width))}px`)
+  panel.style.setProperty('--summary-top', `${Math.max(bounds.top, Math.min(top, bounds.bottom - popoverHeight))}px`)
 }
 const closeSummary = () => {
   summaryOpen.value = false
@@ -235,18 +221,21 @@ const onSummaryKeydown = (event: KeyboardEvent) => {
 watch(summaryOpen, (open, _, onCleanup) => {
   const panel = summaryPopover.value
   if (!open || !panel) return
-  positionSummary()
+  const canvas = summaryTarget.value?.closest<HTMLElement>('.reader-mindmap-scroll, .reader-split-mindmap-scroll') ?? null
+  const reposition = (event?: Event) => positionSummary(canvas, event)
+  reposition()
   panel.focus({ preventScroll: true })
-  const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => positionSummary())
+  const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => reposition())
   observer?.observe(panel)
+  if (canvas) observer?.observe(canvas)
   document.addEventListener('pointerdown', onOutsidePointerDown, true)
-  window.addEventListener('resize', positionSummary)
-  window.addEventListener('scroll', positionSummary, true)
+  window.addEventListener('resize', reposition)
+  window.addEventListener('scroll', reposition, true)
   onCleanup(() => {
     observer?.disconnect()
     document.removeEventListener('pointerdown', onOutsidePointerDown, true)
-    window.removeEventListener('resize', positionSummary)
-    window.removeEventListener('scroll', positionSummary, true)
+    window.removeEventListener('resize', reposition)
+    window.removeEventListener('scroll', reposition, true)
   })
 }, { flush: 'post' })
 </script>
@@ -328,12 +317,12 @@ watch(summaryOpen, (open, _, onCleanup) => {
       <MarkdownContent :html="node.introImage.html" preview-images @click.capture="openLink" @open-image="emit('open-image', $event)" />
       <button type="button" class="text-button" aria-label="定位原图" @click="emit('jump-to-source', node.introImage!.id)">定位原图</button>
     </div>
-    <ul v-if="(horizontal || navigation) && expanded && node.children.length" ref="horizontalChildren" class="tree-children" :class="{ 'tree-horizontal-children': horizontal, 'tree-compact-children': compact }" role="list">
+    <ul v-if="(horizontal || navigation) && expanded && node.children.length" class="tree-children" :class="{ 'tree-horizontal-children': horizontal, 'tree-compact-children': compact }" role="list">
       <TreeDiagram v-for="(child, index) in node.children" :key="`${child.label}-${index}`" :node="child" :depth="branchDepth + 1" :horizontal="horizontal" :compact="compact" :resolve-url="resolveUrl" :expand-request="expandRequest" :node-path="childPath(index)" :navigation="navigation" @select-node="emit('select-node', $event)" @open-link="emit('open-link', $event)" @open-image="emit('open-image', $event)" @jump-to-source="emit('jump-to-source', $event)" />
       <MindmapConnections v-if="horizontal" :children="node.children" :selected-child="selectedChild" />
     </ul>
     <Teleport to="body">
-      <div v-if="isSummaryLeaf && summaryOpen" :id="summaryId" ref="summaryPopover" class="tree-summary-popover" role="dialog" aria-label="完整内容" tabindex="-1" :style="summaryPopoverStyle" @keydown.esc="onSummaryKeydown" @focusout="onSummaryFocusout">
+      <div v-if="isSummaryLeaf && summaryOpen" :id="summaryId" ref="summaryPopover" class="tree-summary-popover" :class="{ 'is-canvas-bounded': navigation }" role="dialog" aria-label="完整内容" tabindex="-1" @keydown.esc="onSummaryKeydown" @focusout="onSummaryFocusout">
         <header class="tree-summary-popover-heading">
           <span>完整内容</span>
           <button type="button" class="tree-summary-close" aria-label="关闭全文" @click="closeSummary"><AppIcon name="close" :size="15" /></button>

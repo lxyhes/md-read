@@ -141,6 +141,51 @@ it.each([
   }
 })
 
+it.each([
+  ['思维导图', '.reader-mindmap-scroll'],
+  ['并排', '.reader-split-mindmap-scroll'],
+])('keeps the branch control in place when expanding and collapsing in %s', async (mode, selector) => {
+  const pinia = createPinia()
+  const store = useReaderStore(pinia)
+  vi.spyOn(store, 'bootstrap').mockResolvedValue()
+  await store.addOpenedFiles([{ path: 'map.md', source: '# 文档\n\n## 右侧\n\n## 左侧' }], { persist: false })
+  const host = document.body.appendChild(document.createElement('div'))
+  const app = createApp(App).use(pinia)
+  app.mount(host)
+
+  try {
+    const tab = await vi.waitFor(() => {
+      const button = [...host.querySelectorAll<HTMLButtonElement>('.reader-display-switch button')]
+        .find(item => item.textContent?.trim() === mode)
+      expect(button).toBeDefined()
+      return button!
+    })
+    tab.click()
+    await nextTick()
+
+    const canvas = host.querySelector<HTMLElement>(selector)!
+    const toggle = canvas.querySelector<HTMLButtonElement>('.tree-root-row > .tree-expand-step')!
+    const scroll = vi.spyOn(canvas, 'scrollBy')
+    // Happy DOM uses fixed geometry, so supply the displacement caused by the new layout.
+    vi.spyOn(toggle, 'getBoundingClientRect').mockImplementation(() =>
+      toggle.getAttribute('aria-expanded') === 'true' ? new DOMRect(400, 270) : new DOMRect(100, 200),
+    )
+
+    toggle.click()
+    await nextTick()
+    expect(scroll).toHaveBeenLastCalledWith({ left: -300, top: -70, behavior: 'instant' })
+
+    toggle.click()
+    await nextTick()
+    expect(scroll).toHaveBeenLastCalledWith({ left: 300, top: 70, behavior: 'instant' })
+    expect(scroll).toHaveBeenCalledTimes(2)
+  } finally {
+    app.unmount()
+    host.remove()
+    localStorage.clear()
+  }
+})
+
 it('keeps document tabs and view controls usable when switching documents in the mind map', async () => {
   const pinia = createPinia()
   const store = useReaderStore(pinia)
@@ -182,29 +227,34 @@ it('keeps document tabs and view controls usable when switching documents in the
     const intro = host.querySelector<HTMLButtonElement>('.tree-root-intro .tree-summary-leaf')!
     expect(intro.dataset.mindmapNode).toBe('0.0')
     expect(host.querySelector('.tree-root-children .tree-branch-label')?.getAttribute('data-mindmap-node')).toBe('0.1')
+    const canvas = host.querySelector<HTMLElement>('.reader-mindmap-scroll')!
+    const canvasLeft = 260
+    let canvasRight = window.innerWidth - 48
+    vi.spyOn(canvas, 'getBoundingClientRect').mockImplementation(() =>
+      new DOMRect(canvasLeft, 80, canvasRight - canvasLeft, 440),
+    )
+    const introBounds = vi.spyOn(intro, 'getBoundingClientRect')
+      .mockReturnValue(new DOMRect(canvasLeft + 12, 100, 100, 40))
     intro.click()
     await nextTick()
     expect(intro.closest('.tree-root-intro')?.classList.contains('is-intro-selected')).toBe(true)
     const summaryPopover = document.querySelector<HTMLElement>('.tree-summary-popover')!
     expect(summaryPopover.textContent).toContain('这是文档的导读。')
-    expect(summaryPopover.style.getPropertyValue('--summary-left')).toBe('16px')
+    expect(summaryPopover.style.getPropertyValue('--summary-left')).toBe(`${canvasLeft + 122}px`)
 
-    // 节点位于右侧时，全文面板应从右侧展开。
     summaryPopover.querySelector<HTMLButtonElement>('[aria-label="关闭全文"]')!.click()
     await nextTick()
-    const originalRect = intro.getBoundingClientRect
-    const fakeLeft = window.innerWidth - 160
-    intro.getBoundingClientRect = () => ({
-      x: fakeLeft, y: 100, left: fakeLeft, right: fakeLeft + 100,
-      top: 100, bottom: 140, width: 100, height: 40, toJSON: () => ({}),
-    }) as DOMRect
+    introBounds.mockReturnValue(new DOMRect(canvasRight - 103, 100, 100, 40))
     intro.click()
     await nextTick()
     const rightPopover = document.querySelector<HTMLElement>('.tree-summary-popover')!
-    const panelWidth = Math.min(560, window.innerWidth - 32)
-    const expectedLeft = Math.min(window.innerWidth - panelWidth - 16, Math.max(16, fakeLeft + 100 - panelWidth))
-    expect(rightPopover.style.getPropertyValue('--summary-left')).toBe(`${expectedLeft}px`)
-    intro.getBoundingClientRect = originalRect
+    expect(rightPopover.style.getPropertyValue('--summary-left')).toBe(`${canvasRight - 103 - 10 - 560}px`)
+
+    canvasRight = canvasLeft + 420
+    introBounds.mockReturnValue(new DOMRect(canvasRight - 103, 100, 100, 40))
+    window.dispatchEvent(new Event('resize'))
+    expect(rightPopover.style.getPropertyValue('--summary-left')).toBe(`${canvasLeft + 8}px`)
+    expect(rightPopover.style.getPropertyValue('--summary-width')).toBe('404px')
 
     mode('Markdown').click()
     await nextTick()
