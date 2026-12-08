@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>手绘手账 · 清新手账风设计预览</title>
+<style>
+  :root {
+    --app-bg: #eaf1f0;
+    --surface: #f5f8f6;
+    --surface-raised: #fffefa;
+    --ink: #243c46;
+    --muted: #5c757c;
+    --accent: #2f7d74;
+    --accent-soft: #dcece7;
+    --border: #c9dbd6;
+    --code-bg: #eef4f2;
+    --reader-width: 1000px;
+    --reader-size: 18px;
+    --reader-leading: 1.86;
+    --reader-gap: 22px;
+    --reader-font: "Kaiti SC", STKaiti, KaiTi, "楷体", "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: #eef1f0;
+    color: #23343a;
+    line-height: 1.6;
+  }
+  .page { max-width: 1080px; margin: 0 auto; padding: 40px 24px 72px; }
+  .page-head { margin-bottom: 28px; }
+  .eyebrow { font-size: 12px; letter-spacing: .18em; text-transform: uppercase; color: #2f7d74; font-weight: 600; }
+  .page-head h1 { margin: 8px 0 6px; font-size: 26px; font-weight: 600; letter-spacing: .01em; }
+  .page-head p { margin: 0; color: #5b6f74; font-size: 14px; }
+  .panel {
+    background: #fff;
+    border: 1px solid #e2e8e6;
+    border-radius: 14px;
+    padding: 22px 24px;
+    margin-bottom: 20px;
+  }
+  .panel-title { font-size: 13px; font-weight: 600; color: #33474c; margin: 0 0 16px; display: flex; align-items: center; gap: 8px; }
+  .panel-title span { width: 4px; height: 14px; border-radius: 2px; background: #2f7d74; }
+  .swatches { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+  .swatch { border: 1px solid #e6ecea; border-radius: 10px; overflow: hidden; }
+  .swatch-chip { height: 62px; display: flex; align-items: flex-end; padding: 8px; }
+  .swatch-meta { padding: 8px 10px; background: #fff; }
+  .swatch-meta b { display: block; font-size: 12px; color: #33474c; }
+  .swatch-meta code { font-size: 11px; color: #7c8c90; }
+  .swatch-grid { background-image: radial-gradient(circle at 1px 1px, rgb(47 125 116 / 26%) 1.1px, transparent 1.2px); background-size: 11px 11px; background-color: #fffefa; }
+  .window {
+    height: 560px;
+    overflow: auto;
+    border: 1px solid #d8e2df;
+    border-radius: 12px;
+    box-shadow: 0 12px 30px rgb(36 60 70 / 8%);
+  }
+  .window-bar { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px; background: #f3f7f5; border-bottom: 1px solid #e0e8e5; }
+  .window-bar i { width: 9px; height: 9px; border-radius: 50%; background: #d5dedb; }
+  .window-bar i:first-child { background: #f0c9a8; }
+  .window-bar i:nth-child(2) { background: #ecd9a0; }
+  .window-bar i:nth-child(3) { background: #b8d8c8; }
+  .window-bar em { font-style: normal; font-size: 11px; color: #8a9a9e; margin-left: 8px; }
+  .reader-viewport { min-height: 520px; }
+  .reader-markdown { max-width: 100%; }
+  .reader-content { max-width: 720px; margin: 0 auto; }
+  .region-block { margin-bottom: 12px; }
+  .region-content p { margin: 0 0 10px; font-size: var(--reader-size); line-height: var(--reader-leading); color: var(--ink); }
+  .region-content h1 { font-size: 30px; line-height: 1.4; margin: 0 0 4px; color: var(--ink); font-weight: 600; }
+  .region-content h2 { font-size: 23px; line-height: 1.45; margin: 0; color: var(--ink); font-weight: 600; }
+  .region-content h3 { font-size: 19px; line-height: 1.4; margin: 0; color: var(--ink); font-weight: 600; }
+  .region-content ul, .region-content ol { margin: 0; padding-inline-start: 1.2em; color: var(--ink); font-size: var(--reader-size); line-height: var(--reader-leading); }
+  .region-content li { margin-block: 2px; }
+  .change-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+  .change { border: 1px solid #e6ecea; border-radius: 10px; padding: 12px 14px; background: #fbfdfc; }
+  .change b { display: block; font-size: 13px; color: #2f7d74; margin-bottom: 4px; }
+  .change span { font-size: 12.5px; color: #5b6f74; }
+  .footnote { font-size: 12px; color: #849497; text-align: center; margin-top: 24px; }
+
+  /* ===== 主题 token 注入（模拟 applyTheme） ===== */
+  .app-shell.theme-sketch-notebook { --accent: #2f7d74; --surface-raised: #fffefa; --ink: #243c46; --border: #c9dbd6; }
+  /* ===== sketch-notebook.css 内联 ===== */
+  .theme-sketch-notebook,
+  .theme-card-sketch-notebook,
+  .theme-preview-sketch-notebook,
+  .ambience-option-sketch-notebook {
+    --notebook-yellow: #ffecad;
+    --notebook-yellow-soft: #fff7dc;
+    --notebook-ray: #c79a4b;
+    --notebook-mint: #d9ede6;
+    --notebook-blue: #dcebe8;
+    --notebook-violet: #eae4f3;
+    --notebook-paper-tint: #f2f9f6;
+    --notebook-panel-line: color-mix(in srgb, var(--preview-accent, var(--accent)) 42%, var(--surface-raised));
+    --notebook-panel-shadow: color-mix(in srgb, var(--preview-accent, var(--accent)) 11%, transparent);
+    --notebook-pen: "Kaiti SC", STKaiti, KaiTi, "Comic Sans MS", var(--reader-font);
+    --notebook-grid-line: rgb(47 125 116 / 12%);
+    --notebook-grid: radial-gradient(circle at 1px 1px, var(--notebook-grid-line) 1.1px, transparent 1.2px);
+    --notebook-paper: var(--notebook-grid), radial-gradient(ellipse at 0% 0%, rgb(196 226 216 / 32%), transparent 62%);
+    --notebook-paper-size: 22px 22px, auto;
+  }
+  .app-shell.theme-sketch-notebook:not(.is-editor-studio) .reader-viewport:not(.reader-mindmap-scroll) {
+    background: var(--notebook-paper), var(--surface-raised) !important;
+    background-size: var(--notebook-paper-size) !important;
+  }
+  .theme-sketch-notebook .reader-markdown,
+  .app-shell .theme-preview-sketch-notebook {
+    --notebook-margin-rule: color-mix(in srgb, var(--preview-accent, var(--accent)) 20%, transparent);
+    padding: clamp(22px, 3.6%, 42px) clamp(22px, 4.2%, 44px);
+  }
+  .app-shell.theme-sketch-notebook .reader-content .region-block.region-heading .region-content :is(h1, h2, h3, h4, h5, h6) {
+    width: fit-content; max-width: 100%; position: relative; isolation: isolate;
+    padding: .18em .46em .14em; border-block-end: 0; font-family: var(--notebook-pen);
+    letter-spacing: .01em; overflow-wrap: anywhere;
+  }
+  .app-shell.theme-sketch-notebook .reader-content .region-block.region-heading .region-content h1 { padding-inline-end: 1.06em; text-wrap: balance; }
+  .app-shell.theme-sketch-notebook .reader-content .region-heading .region-content :is(h1, h2, h3, h4, h5, h6)::after {
+    position: absolute; z-index: -1; inset: .08em 0;
+    border-radius: .5em .3em .45em .28em / .32em .42em .26em .38em;
+    background: linear-gradient(174deg, transparent 10%, var(--notebook-yellow) 14% 85%, transparent 92%),
+      linear-gradient(184deg, transparent 9%, color-mix(in srgb, var(--notebook-yellow) 52%, transparent) 13% 90%, transparent 95%);
+    pointer-events: none; content: "";
+  }
+  .app-shell.theme-sketch-notebook .reader-content .region-heading .region-content h1::before {
+    position: absolute; z-index: 1; inset: -.1em auto auto .14em; width: 1.34em; height: .32em;
+    border: 1px solid color-mix(in srgb, var(--notebook-ray) 30%, transparent); border-radius: 2px 3px 2px 3px;
+    background: color-mix(in srgb, var(--notebook-yellow) 90%, transparent);
+    box-shadow: 0 1px 1px color-mix(in srgb, var(--notebook-ray) 14%, transparent);
+    transform: rotate(-7deg); pointer-events: none; content: "";
+  }
+  .app-shell.theme-sketch-notebook .reader-content .region-heading .region-content h1::after {
+    inset-inline-end: .08em; border: 1px solid color-mix(in srgb, var(--notebook-ray) 42%, var(--notebook-yellow));
+    box-shadow: 2px 2px var(--notebook-panel-shadow);
+    background: linear-gradient(174deg, transparent 9%, var(--notebook-yellow-soft) 12% 87%, transparent 93%);
+  }
+  .app-shell.theme-sketch-notebook .reader-content .region-heading .region-content :is(h2, h3)::after {
+    inset: .07em .07em .03em 0; border: 1px solid var(--notebook-panel-line);
+    background: linear-gradient(173deg, var(--notebook-paper-tint) 4%, var(--notebook-mint) 15% 76%, var(--notebook-paper-tint) 96%);
+    box-shadow: 2px 2px var(--notebook-panel-shadow);
+  }
+  .app-shell.theme-sketch-notebook .reader-content .region-heading .region-content h3::after {
+    background: linear-gradient(174deg, #f4f0fa 4%, var(--notebook-violet) 17% 78%, #f4f0fa 96%);
+  }
+  .app-shell.theme-sketch-notebook .reader-content .region-heading .region-content :is(h4, h5, h6)::after {
+    inset-block: 50% .07em; background: linear-gradient(179deg, var(--notebook-blue) 20%, var(--notebook-blue) 88%, transparent);
+  }
+  .app-shell.theme-sketch-notebook .reader-content .region-block.region-note-label .region-content p {
+    display: block; width: fit-content; max-width: 100%; margin-block: 0 !important; padding: .16em .68em;
+    border: 1px solid color-mix(in srgb, var(--notebook-ray) 34%, transparent); border-radius: .7em .46em .6em .44em;
+    background: var(--notebook-yellow); color: inherit; font: 600 1em/1.4 var(--notebook-pen);
+  }
+  .app-shell.theme-sketch-notebook .reader-content .region-note-label .region-content p::before {
+    display: inline-block; width: .42em; height: .42em; margin-inline-end: .5em;
+    border: 1px solid var(--notebook-ray); border-radius: 35%; transform: rotate(-12deg);
+    vertical-align: .12em; content: "";
+  }
+  .app-shell.theme-sketch-notebook .reader-content .region-list .region-content > div > :is(ul, ol) {
+    margin-block: 0 !important; padding: .62em .95em .63em 2.15em !important;
+    border: 1px dashed var(--notebook-panel-line); border-radius: 12px 17px 13px 15px / 16px 11px 15px 10px;
+    background: var(--notebook-paper-tint);
+  }
+  .app-shell.theme-sketch-notebook .reader-content .region-note-label + .region-list .region-content > div > :is(ul, ol) {
+    border-color: color-mix(in srgb, var(--notebook-ray) 58%, var(--surface-raised));
+    background: color-mix(in srgb, var(--notebook-yellow) 32%, var(--surface-raised));
+  }
+  .app-shell.theme-sketch-notebook .reader-content .region-content > div > blockquote {
+    --notebook-bubble-fill: color-mix(in srgb, var(--notebook-mint) 52%, var(--surface-raised));
+    position: relative; width: fit-content; max-width: 100%; margin-block-end: 15px !important; padding: .6em .98em !important;
+    border: 1px solid var(--notebook-panel-line) !important;
+    border-radius: 15px 20px 14px 12px / 14px 15px 11px 16px !important;
+    background: var(--notebook-bubble-fill) !important; box-shadow: 2px 2px var(--notebook-panel-shadow) !important;
+    color: inherit !important;
+  }
+  .app-shell.theme-sketch-notebook .reader-content .region-content > div > blockquote::after {
+    position: absolute; inset-block-end: 0; inset-inline-start: 1.1em; width: .68em; height: .68em;
+    border-inline-end: 1px solid var(--notebook-panel-line); border-block-end: 1px solid var(--notebook-panel-line);
+    border-end-end-radius: 2px; background: var(--notebook-bubble-fill);
+    transform: translateY(50%) rotate(39deg); pointer-events: none; content: "";
+  }
+  .app-shell.theme-sketch-notebook .reader-content .region-content mark:not(.reader-highlight) {
+    padding-inline: .07em; box-decoration-break: clone; -webkit-box-decoration-break: clone; border-radius: .15em .3em;
+    background: linear-gradient(177deg, transparent 23%, var(--notebook-yellow) 26% 89%, transparent 94%); color: inherit;
+  }
+  .app-shell.theme-sketch-notebook .reader-content .region-content :is(ul, ol) > li::marker { color: color-mix(in srgb, var(--accent) 89%, var(--ink)); }
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="page-head">
+    <div class="eyebrow">Moyue Reader · Theme refresh</div>
+    <h1>手绘手账 · 清新手账风</h1>
+    <p>在保留手绘手账灵魂的前提下，把配色与质感调得更轻、更透、更适合长时间阅读。</p>
+  </header>
+
+  <section class="panel">
+    <h2 class="panel-title"><span></span>设计语言 · 新色板</h2>
+    <div class="swatches">
+      <div class="swatch"><div class="swatch-chip swatch-grid"></div><div class="swatch-meta"><b>点阵纸底</b><code>#fffefa · 22px dot grid</code></div></div>
+      <div class="swatch"><div class="swatch-chip" style="background:#2f7d74"></div><div class="swatch-meta"><b>薄荷绿主色</b><code>#2f7d74 · accent</code></div></div>
+      <div class="swatch"><div class="swatch-chip" style="background:#ffecad"></div><div class="swatch-meta"><b>柔和荧光黄</b><code>#ffecad · highlighter</code></div></div>
+      <div class="swatch"><div class="swatch-chip" style="background:#d9ede6"></div><div class="swatch-meta"><b>薄荷气泡</b><code>#d9ede6 · bubble</code></div></div>
+      <div class="swatch"><div class="swatch-chip" style="background:#eae4f3"></div><div class="swatch-meta"><b>淡紫标记</b><code>#eae4f3 · note</code></div></div>
+      <div class="swatch"><div class="swatch-chip" style="background:#243c46"></div><div class="swatch-meta"><b>深青墨色</b><code>#243c46 · ink</code></div></div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2 class="panel-title"><span></span>阅读区 · 真实渲染效果</h2>
+    <div class="window">
+      <div class="window-bar"><i></i><i></i><i></i><em>Moyue Demo.md · 手绘手账主题</em></div>
+      <div class="app-shell theme-sketch-notebook">
+        <div class="reader-viewport">
+          <div class="reader-markdown">
+            <div class="reader-content">
+              <div class="region-block region-heading"><div class="region-content"><h1>在文字中，遇见更大的世界</h1></div></div>
+              <div class="region-block region-paragraph"><div class="region-content"><div><p>墨阅把 Markdown 变成安静的阅读空间：章节导航、专注阅读、图表预览，都在同一个本地窗口里完成。</p></div></div></div>
+              <div class="region-block region-heading"><div class="region-content"><h2>让复杂内容保持清晰</h2></div></div>
+              <div class="region-block region-note-label"><div class="region-content"><p>目标</p></div></div>
+              <div class="region-block region-list"><div class="region-content"><div><ul>
+                <li>用自己的话写下<mark>最重要的结论</mark>。</li>
+                <li>记下一个可以动手验证的例子。</li>
+              </ul></div></div></div>
+              <div class="region-block region-heading"><div class="region-content"><h3>回顾时再问自己</h3></div></div>
+              <div class="region-block region-blockquote"><div class="region-content"><div><blockquote>换个场景，这条结论还成立吗？</blockquote></div></div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2 class="panel-title"><span></span>这次升级改了什么</h2>
+    <div class="change-list">
+      <div class="change"><b>方格纸 → 点阵纸</b><span>22px 细点阵取代密集网格，纸面更透气，长时间阅读不干扰。</span></div>
+      <div class="change"><b>深蓝墨 → 薄荷绿</b><span>主色与折叠线改为薄荷绿，块面更轻盈清爽。</span></div>
+      <div class="change"><b>荧光笔降饱和</b><span>标题黄从高饱和改为奶油黄，标记柔和但依然醒目。</span></div>
+      <div class="change"><b>光芒 → 和纸胶带</b><span>H1 顶部厚重涂鸦换成斜贴胶带，保留手作感又更克制。</span></div>
+      <div class="change"><b>气泡与边框更轻</b><span>阴影与描边透明度下调，圆角依旧手工不规则。</span></div>
+      <div class="change"><b>对比度达标</b><span>正文与次要文字对比度满足 WCAG AA，可读性与美观兼顾。</span></div>
+    </div>
+  </section>
+
+  <p class="footnote">此页为设计预览，样式与应用内主题文件同步 · 预览生成于 2026-12-08</p>
+</div>
+</body>
+</html>

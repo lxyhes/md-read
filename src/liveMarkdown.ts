@@ -1,13 +1,14 @@
 import { EditorState, Prec, StateField, type EditorSelection, type Range, type Text } from '@codemirror/state'
 import type { SyntaxNode } from '@lezer/common'
 import { Decoration, EditorView, keymap, WidgetType } from '@codemirror/view'
-import { syntaxTree } from '@codemirror/language'
+import { foldEffect, syntaxTree, unfoldEffect } from '@codemirror/language'
 import { undo, redo, isolateHistory } from '@codemirror/commands'
 import { renderMarkdownFragment } from './parser'
 import { articleStrongSpans, markdownProcessor } from './markdown/fragment'
 import { nodeText, safeUrl, type MdastNode } from './markdown/shared'
 import { parseEditableTable, serializeEditableTable, moveTableRow, moveTableColumn, deleteTableRow, deleteTableColumn, pasteTableCells, resizeEditableTable, tableFromPipeHeader, type EditableTable } from './tableEditing'
 import { isTopLevelParagraph } from './editorInput'
+import { isCodeBodyFolded } from './editorCodeFolding'
 import { attachTableSizePicker } from './tableSizePicker'
 import { confirmAppAction } from './appDialog'
 import { isClipboardImageLink } from './pasteMarkdown'
@@ -644,6 +645,10 @@ export function liveMarkdown(options: LiveOptions) {
         }
 
         const [openingMark, closing] = node.node.getChildren('CodeMark')
+        const firstBody = opening.number + 1
+        const lastBody = last.number - Number(!!closing)
+        const hasBody = firstBody <= lastBody
+        const folded = hasBody && isCodeBodyFolded(state, state.doc.line(firstBody).to)
         const info = node.node.getChild('CodeInfo')
         const language = info && state.doc.sliceString(info.from, info.to).match(/\S+/)
         const label = language?.[0] ?? ''
@@ -653,7 +658,7 @@ export function liveMarkdown(options: LiveOptions) {
           ? (view: EditorView) => formatJsonFence(view, languageFrom, options.message)
           : undefined
         const widget = new CodeLanguageWidget(label, languageFrom, options.selectCodeLanguage, format)
-        if (!active && closing && /^(?:mermaid|mmd)$/i.test(label) && last.number > opening.number + 1) {
+        if (!folded && !active && closing && /^(?:mermaid|mmd)$/i.test(label) && last.number > opening.number + 1) {
           const code = state.sliceDoc(opening.to + 1, last.from - 1)
           ranges.push(Decoration.replace({ widget: new DiagramWidget(raw, node.from, code, options, widget), block: true }).range(node.from, node.to))
           return false
@@ -661,13 +666,10 @@ export function liveMarkdown(options: LiveOptions) {
 
         const fenceSelected = (from: number, to: number) => state.selection.ranges.some(range =>
           (range.empty || revealSource) && range.from <= to && range.to >= from)
-        const showOpening = fenceSelected(opening.from, opening.to)
-        const showClosing = closing && fenceSelected(last.from, last.to)
-        const firstBody = opening.number + 1
-        const lastBody = last.number - Number(!!closing)
-        const hasBody = firstBody <= lastBody
+        const showOpening = !folded && fenceSelected(opening.from, opening.to)
+        const showClosing = !folded && closing && fenceSelected(last.from, last.to)
         const firstVisible = showOpening || !hasBody ? opening.number : firstBody
-        const lastVisible = showClosing || !closing ? last.number : Math.max(opening.number, lastBody)
+        const lastVisible = folded ? firstBody : showClosing || !closing ? last.number : Math.max(opening.number, lastBody)
         for (let number = firstVisible; number <= lastVisible; number++) {
           const start = number === firstVisible ? ' live-code-start' : ''
           const end = number === lastVisible ? ' live-code-end' : ''
@@ -678,9 +680,9 @@ export function liveMarkdown(options: LiveOptions) {
           else replace(opening.from, opening.to)
         }
 
-        if (!showClosing) {
+        if (!showClosing && (closing || !folded)) {
           ranges.push(closing
-            ? Decoration.replace({ block: true, widget }).range(last.from, last.to)
+            ? Decoration.replace({ block: true, widget: folded ? undefined : widget }).range(last.from, last.to)
             : Decoration.widget({ block: true, side: 1, widget }).range(last.to))
         }
         return false
@@ -783,6 +785,7 @@ export function liveMarkdown(options: LiveOptions) {
     create: state => build(state, state.selection),
     update(value, transaction) {
       if (transaction.docChanged) return build(transaction.state, transaction.state.selection, false, transaction.isUserEvent('input.type.compose'))
+      if (transaction.effects.some(effect => effect.is(foldEffect) || effect.is(unfoldEffect))) return build(transaction.state, transaction.state.selection)
       // Keep the text the user clicked in place, including on a collapsed mouse selection.
       if (transaction.isUserEvent('select.pointer')) {
         const before = transaction.startState.selection.main
@@ -812,6 +815,27 @@ export function liveMarkdown(options: LiveOptions) {
     { key: 'Backspace', run: deleteEmptyCodeBlock },
     { key: 'Delete', run: deleteEmptyCodeBlock },
   ])), EditorView.domEventHandlers({
+    mousedown(event, view) {
+      if (event.target !== view.contentDOM || event.button !== 0 || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || view.composing || view.state.readOnly) return false
+      const documentBottom = view.documentTop + view.contentHeight - view.documentPadding.top - view.documentPadding.bottom
+      if (event.clientY < documentBottom) return false
+
+      const { doc } = view.state
+      const last = doc.line(doc.lines)
+      const mark = syntaxTree(view.state).resolve(last.from + last.text.trimEnd().length, -1)
+      const fence = mark.parent
+      if (mark.name !== 'CodeMark' || fence?.name !== 'FencedCode' || fence.getChildren('CodeMark')[1]?.from !== mark.from) return false
+
+      // A click in the bottom padding needs a real line after the closing fence.
+      view.dispatch({
+        changes: { from: doc.length, insert: '\n' },
+        selection: { anchor: doc.length + 1 },
+        annotations: isolateHistory.of('full'),
+        userEvent: 'select.pointer',
+      })
+      view.focus()
+      return true
+    },
     click(event) {
       if (!(event.ctrlKey || event.metaKey) || !(event.target instanceof Element)) return false
       const link = event.target.closest<HTMLElement>('[data-live-link]')

@@ -31,9 +31,9 @@ export const builtInThemes: MoyueTheme[] = [
   },
   {
     builtIn: true,
-    manifest: { schemaVersion: 1, id: 'sketch-notebook', name: '手绘手账', version: '1.0.0', author: 'Moyue', mode: 'light', description: '手账方格纸与荧光笔标记，搭配漫画气泡和分镜边框', entry: { tokens: 'tokens.json', reader: 'reader.css', markdown: 'markdown.css', components: 'components.css' } },
+    manifest: { schemaVersion: 1, id: 'sketch-notebook', name: '手绘手账', version: '1.1.0', author: 'Moyue', mode: 'light', description: '清新点阵纸、薄荷绿标记与柔和手账气泡，适合轻快的阅读与笔记', entry: { tokens: 'tokens.json', reader: 'reader.css', markdown: 'markdown.css', components: 'components.css' } },
     tokens: {
-      color: { appBackground: '#f1f3ee', surface: '#f7f8f0', surfaceRaised: '#fffdf4', text: '#223f69', textMuted: '#54687e', accent: '#315f94', accentSoft: '#dcebf7', border: '#c6d6e2', codeBackground: '#edf4fa' },
+      color: { appBackground: '#eaf1f0', surface: '#f5f8f6', surfaceRaised: '#fffefa', text: '#243c46', textMuted: '#5c757c', accent: '#2f7d74', accentSoft: '#dcece7', border: '#c9dbd6', codeBackground: '#eef4f2' },
       reader: { ...defaultTokens.reader, fontFamily: '"Kaiti SC", STKaiti, KaiTi, "楷体", ' + defaultTokens.reader.fontFamily },
     },
   },

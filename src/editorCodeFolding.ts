@@ -1,14 +1,21 @@
 import { codeFolding, foldEffect, foldedRanges, syntaxTree, unfoldEffect } from '@codemirror/language'
 import { Decoration, EditorView, ViewPlugin, WidgetType, type ViewUpdate } from '@codemirror/view'
-import type { Range } from '@codemirror/state'
+import type { EditorState, Range } from '@codemirror/state'
 
 type FoldRange = { from: number; to: number }
 
+export function isCodeBodyFolded(state: EditorState, firstLineEnd: number) {
+  let folded = false
+  foldedRanges(state).between(firstLineEnd, firstLineEnd, from => { if (from === firstLineEnd) folded = true })
+  return folded
+}
+
 class CodeFoldButton extends WidgetType {
-  constructor(readonly range: FoldRange) { super() }
+  constructor(readonly range: FoldRange, readonly fenceFrom: number, readonly fenceTo: number) { super() }
 
   eq(other: CodeFoldButton) {
     return this.range.from === other.range.from && this.range.to === other.range.to
+      && this.fenceFrom === other.fenceFrom && this.fenceTo === other.fenceTo
   }
 
   toDOM(view: EditorView) {
@@ -19,11 +26,12 @@ class CodeFoldButton extends WidgetType {
     button.setAttribute('aria-expanded', 'true')
     button.addEventListener('mousedown', event => event.preventDefault())
     button.addEventListener('click', () => {
-      const { from, to } = this.range
       const { head } = view.state.selection.main
+      const first = view.state.doc.lineAt(this.range.from)
+      const hidesCaret = head >= this.fenceFrom && head <= this.fenceTo && (head < first.from || head > first.to)
       view.dispatch({
         effects: foldEffect.of(this.range),
-        selection: head > from && head < to ? { anchor: from } : undefined,
+        selection: hidesCaret ? { anchor: first.to } : undefined,
         userEvent: 'select.fold',
       })
       view.focus()
@@ -47,10 +55,8 @@ function codeFoldControls(view: EditorView) {
       const [, closing] = node.node.getChildren('CodeMark')
       const last = closing ? state.doc.line(state.doc.lineAt(closing.from).number - 1).to : node.to
       if (last <= first.to) return false
-      let folded = false
-      foldedRanges(state).between(first.to, first.to, (from) => { if (from === first.to) folded = true })
-      if (!folded) {
-        const widget = new CodeFoldButton({ from: first.to, to: last })
+      if (!isCodeBodyFolded(state, first.to)) {
+        const widget = new CodeFoldButton({ from: first.to, to: last }, node.from, node.to)
         controls.push(Decoration.widget({ widget, side: 1 }).range(first.to))
       }
       return false

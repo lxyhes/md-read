@@ -17,7 +17,7 @@ const cardCopy: Record<string, { kicker: string; mark: string; title: string; ca
   'paper-white': { kicker: '素纸 · 清读', mark: '白', title: '白纸', caption: '留给文字的空白' },
   'bamboo-shadow': { kicker: '宿墨 · 竹青', mark: '竹', title: '竹影', caption: '雨落成痕' },
   'clear-margin': { kicker: '冷白 · 留界', mark: '简', title: '清白', caption: '只留一线分隔' },
-  'sketch-notebook': { kicker: '方格纸 · 蓝墨', mark: '记', title: '手绘手账', caption: '荧光笔与手绘批注' },
+  'sketch-notebook': { kicker: '点阵纸 · 薄荷', mark: '记', title: '手绘手账', caption: '清新手账与柔和标记' },
 }
 
 function selectTheme(theme: MoyueTheme) {

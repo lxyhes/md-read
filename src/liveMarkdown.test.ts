@@ -6,6 +6,7 @@ import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { defaultKeymap, history, undo } from '@codemirror/commands'
 import { liveMarkdown } from './liveMarkdown'
 import { editorCodeHighlight } from './editorCodeHighlight'
+import { editorCodeFolding } from './editorCodeFolding'
 import { parseMarkdown, renderMarkdownFragment } from './parser'
 import { markdownProcessor } from './markdown/processor'
 import { parseEditableTable } from './tableEditing'
@@ -234,6 +235,65 @@ it.each([
     expect(view.state.doc.toString()).toBe(source)
   } finally {
     view.destroy()
+  }
+})
+
+it('collapses a code block into a single bordered preview and restores its language picker on expand', () => {
+  const source = ['```go', 'first()', 'second()', '```', '', '正文'].join('\n')
+  const host = document.body.appendChild(document.createElement('div'))
+  const view = new EditorView({
+    doc: source,
+    selection: { anchor: 1 },
+    extensions: [markdown({ base: markdownLanguage }), liveMarkdown({ resolveUrl: url => url, openLink() {}, message() {} }), editorCodeFolding],
+    parent: host,
+  })
+  const stopNativeSelection = (event: Event) => event.stopImmediatePropagation()
+  document.addEventListener('selectionchange', stopNativeSelection, true)
+  try {
+    host.querySelector<HTMLButtonElement>('.cm-code-fold-control')!.click()
+    const preview = host.querySelector('.live-code-start.live-code-end')
+    expect(preview?.textContent).toContain('first()')
+    expect(host.querySelectorAll('.live-code-line')).toHaveLength(1)
+    expect(host.querySelector('.live-code-footer')).toBeNull()
+    expect(host.querySelector('.cm-code-fold-placeholder')?.getAttribute('aria-expanded')).toBe('false')
+
+    host.querySelector<HTMLButtonElement>('.cm-code-fold-placeholder')!.click()
+    expect(host.querySelector('.live-code-start')?.textContent).toContain('first()')
+    expect(host.querySelector('.live-code-end')?.textContent).toBe('second()')
+    expect(host.querySelector('.live-code-language-trigger')?.textContent).toBe('go')
+    expect(view.state.doc.toString()).toBe(source)
+  } finally {
+    document.removeEventListener('selectionchange', stopNativeSelection, true)
+    view.destroy()
+    host.remove()
+  }
+})
+
+it.each(['', '\n'])('places the caret outside the last code block when clicking below it (%j)', ending => {
+  const fence = ['```go', 'timestamp := gtime.Timestamp()', '```'].join('\n')
+  const source = fence + ending
+  const host = document.body.appendChild(document.createElement('div'))
+  const view = new EditorView({
+    doc: source,
+    selection: { anchor: fence.length },
+    extensions: [markdown({ base: markdownLanguage }), history(), liveMarkdown({ resolveUrl: url => url, openLink() {}, message() {} })],
+    parent: host,
+  })
+  const stopNativeSelection = (event: Event) => event.stopImmediatePropagation()
+  document.addEventListener('selectionchange', stopNativeSelection, true)
+  try {
+    const belowDocument = view.documentTop + view.contentHeight - view.documentPadding.top - view.documentPadding.bottom + 20
+    view.contentDOM.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true, clientY: belowDocument }))
+    expect(view.state.doc.toString()).toBe(fence + '\n')
+    expect(view.state.selection.main.head).toBe(fence.length + 1)
+    expect(host.querySelector('.cm-line.live-code-end')?.textContent).toBe('timestamp := gtime.Timestamp()')
+    view.dispatch(view.state.replaceSelection('正文'))
+    expect(view.state.doc.toString()).toBe(fence + '\n正文')
+    expect(host.querySelector('.cm-line:last-child')?.classList.contains('live-code-line')).toBe(false)
+  } finally {
+    document.removeEventListener('selectionchange', stopNativeSelection, true)
+    view.destroy()
+    host.remove()
   }
 })
 

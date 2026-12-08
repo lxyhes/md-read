@@ -1282,6 +1282,19 @@ a:active > .app-icon-vector { transform: scale(.92); }
 }
 .markdown-editor .live-code-start { border-top: 1px solid var(--border); border-radius: 4px 4px 0 0; }
 .markdown-editor .live-code-end { border-bottom: 1px solid var(--border); border-end-start-radius: 4px; border-end-end-radius: 4px; }
+.markdown-editor.is-live .cm-line.live-code-line:has(:is(.cm-code-fold-control, .cm-code-fold-placeholder)) {
+  position: relative;
+  min-block-size: 30px;
+  padding-inline-end: 7rem;
+}
+.markdown-editor.is-live .live-code-line :is(.cm-code-fold-control, .cm-code-fold-placeholder) {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-end: 8px;
+  min-block-size: 22px;
+  white-space: nowrap;
+}
+.markdown-editor.is-live .live-code-start :is(.cm-code-fold-control, .cm-code-fold-placeholder) { inset-block-start: 6px; }
 .markdown-editor .live-code-footer {
   display: flex;
   justify-content: flex-end;
