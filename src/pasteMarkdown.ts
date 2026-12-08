@@ -929,7 +929,9 @@ export function formatPastedText(value: string) {
 }
 
 export function normalizeMixedOrderedListSource(value: string): { source: string; converted: number } {
-  const lines = value.replace(/\r\n?/g, '\n').split('\n')
+  const source = value.replace(/\r\n?/g, '\n')
+  if (!/^[ \t]*[-+*][ \t]+\d+[.)][ \t]+/m.test(source)) return { source, converted: 0 }
+  const lines = source.split('\n')
   const result: string[] = []
   let converted = 0
   let index = 0

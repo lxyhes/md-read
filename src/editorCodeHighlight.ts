@@ -2,6 +2,7 @@ import { StateEffect, type Range } from '@codemirror/state'
 import { syntaxTree } from '@codemirror/language'
 import { Decoration, ViewPlugin, type DecorationSet, type EditorView, type ViewUpdate } from '@codemirror/view'
 import { codeLanguageLoader, normalizeCodeLanguage } from './codeLanguages'
+import { canHighlightCode, maxHighlightedCodeCharacters } from './codeDisplay'
 
 const codeColors = StateEffect.define<DecorationSet>()
 
@@ -13,6 +14,7 @@ async function highlightVisibleCode(view: EditorView) {
     to: viewport.to,
     enter(node) {
       if (node.name !== 'FencedCode') return
+      if (node.to - node.from > maxHighlightedCodeCharacters) return false
       const info = node.node.getChild('CodeInfo')
       if (!info) return false
       const lang = normalizeCodeLanguage(state.sliceDoc(info.from, info.to).trim().split(/\s+/, 1)[0])
@@ -27,7 +29,7 @@ async function highlightVisibleCode(view: EditorView) {
         previous = part.to
         return gap + state.sliceDoc(part.from, part.to)
       }).join('')
-      blocks.push({ from, code, lang })
+      if (canHighlightCode(code)) blocks.push({ from, code, lang })
       return false
     },
   })

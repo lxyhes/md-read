@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { highlightCode, normalizeCodeLanguage } from './highlight'
+import { codeTokens, highlightCode, normalizeCodeLanguage } from './highlight'
 
 describe('code highlighting aliases', () => {
   it('maps Typora language names to bundled Shiki grammars', async () => {
@@ -26,5 +26,15 @@ describe('code highlighting aliases', () => {
   it('escapes plain text and unrecognized language tags', async () => {
     expect(await highlightCode('<img>', 'text')).toBe('<pre><code>&lt;img&gt;</code></pre>')
     expect(await highlightCode('<img>', 'constructor')).toBe('<pre><code>&lt;img&gt;</code></pre>')
+  })
+
+  it('keeps very long blocks readable without allocating syntax tokens', async () => {
+    const lines = ['echo "<first>"', ...Array.from({ length: 1332 }, () => 'echo link'), 'echo "<last>"']
+    const code = lines.join('\n')
+    expect(await highlightCode(code, 'bash')).toBe(
+      `<pre><code>${code.replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</code></pre>`,
+    )
+    expect(await codeTokens(code, 'bash')).toEqual([])
+    expect(await highlightCode('echo small', 'bash')).toContain('class="shiki ')
   })
 })

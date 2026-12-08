@@ -7,6 +7,7 @@ import { clipboardCodeCardLanguage, clipboardStepsMarkdown, isClipboardImageLink
 export { markdownProcessor } from './processor'
 
 export function normalizeLatexDelimiters(source: string): string {
+  if (!source.includes('\\(') && !source.includes('\\[')) return source.replace(/\r\n/g, '\n')
   let inFence = false
   let inDisplayMath = false
   return source.split(/\r?\n/).map((line) => {

@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { defineAsyncComponent, h, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, h, onBeforeUnmount, ref, watch } from 'vue'
 import type MarkdownEditorComponent from './MarkdownEditor.vue'
 import ContentSkeleton from './ContentSkeleton.vue'
 import EditorOutline from './EditorOutline.vue'
 import MarkdownContent from './MarkdownContent.vue'
 import TreeDiagram from './TreeDiagram.vue'
+import { useEditorPreviewWindow } from '../useEditorPreviewWindow'
 import type { HeadingItem, ReaderDocument, ThemeManifest } from '../types'
 
 const MarkdownEditor = defineAsyncComponent({
@@ -50,11 +51,25 @@ const emit = defineEmits<{
 
 const input = ref<InstanceType<typeof MarkdownEditorComponent>>()
 const preview = ref<HTMLElement>()
+const previewRegions = computed(() => props.document?.regions ?? [])
+const { virtual, range, syncScroll, scrollToRegion } = useEditorPreviewWindow(preview, previewRegions)
 const splitRatio = defineModel<number>('splitRatio', { default: 58 })
 const resizing = ref(false)
 let cleanupResize: (() => void) | undefined
 
 function resizeTo(ratio: number) { splitRatio.value = Math.min(70, Math.max(36, ratio)) }
+
+function followPreviewFragment(event: MouseEvent) {
+  if (!virtual.value || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey
+    || !(event.target instanceof Element)) return
+  const link = event.target.closest<HTMLAnchorElement>('a[href^="#"]:not([target="_blank"])')
+  const fragment = link?.getAttribute('href')?.slice(1)
+  if (!fragment) return
+  const region = previewRegions.value.find(item => item.html.includes(` id="${fragment}"`))
+  if (!region) return
+  event.preventDefault()
+  void scrollToRegion(region.id, fragment)
+}
 
 function resizeWithKeyboard(event: KeyboardEvent) {
   switch (event.key) {
@@ -99,7 +114,7 @@ function startResize(event: PointerEvent) {
 
 watch(() => props.mode, mode => { if (mode !== 'split') stopResize() })
 onBeforeUnmount(stopResize)
-defineExpose({ get input() { return input.value }, get preview() { return preview.value } })
+defineExpose({ get input() { return input.value }, scrollToPreviewRegion: scrollToRegion })
 </script>
 
 <template>
@@ -132,11 +147,12 @@ defineExpose({ get input() { return input.value }, get preview() { return previe
               <button v-if="mode === 'preview'" type="button" @click="emit('show-source')">显示源码</button>
             </span>
           </div>
-          <div ref="preview" class="editor-preview-scroll">
-            <article class="editor-preview">
+          <div ref="preview" class="editor-preview-scroll" @scroll.passive="syncScroll" @click="followPreviewFragment">
+            <article class="editor-preview" :class="{ 'is-virtual': virtual }">
               <p v-if="previewFailed" class="editor-preview-error">预览暂时无法解析，请检查 Markdown 语法。</p>
               <p v-else-if="!document" class="editor-preview-empty">输入 Markdown 后即可查看预览。</p>
-              <template v-for="region in document?.regions" :key="region.id">
+              <div v-if="range.before" :style="{ height: `${range.before}px` }" aria-hidden="true" />
+              <template v-for="region in range.regions" :key="region.id">
                 <div v-if="region.asciiTree" :data-editor-region-id="region.id">
                   <TreeDiagram :node="region.asciiTree" root directory :copy-text="region.textContent" />
                 </div>
@@ -144,6 +160,7 @@ defineExpose({ get input() { return input.value }, get preview() { return previe
                   :code-region="region.type === 'code' ? region : undefined" :theme-mode="themeMode" preview-images
                   @open-image="emit('open-image', $event, region.documentId)" />
               </template>
+              <div v-if="range.after" :style="{ height: `${range.after}px` }" aria-hidden="true" />
             </article>
           </div>
         </section>
@@ -159,3 +176,7 @@ defineExpose({ get input() { return input.value }, get preview() { return previe
     </div>
   </div>
 </template>
+
+<style scoped>
+.editor-preview.is-virtual > [data-editor-region-id] { display: flow-root; }
+</style>

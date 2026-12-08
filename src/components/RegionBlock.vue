@@ -9,6 +9,7 @@ import MarkdownContent from './MarkdownContent.vue'
 import { asciiDiagramToMermaid, asciiTreeToTree } from '../asciiDiagram'
 import { parseComparisonLayout } from '../comparisonLayout'
 import { renderMathMl } from '../markdown/shared'
+import { canHighlightCode, codeLineAtPoint } from '../codeDisplay'
 
 const props = defineProps<{ region: ReaderRegion; annotations?: Annotation[]; focused: boolean; active: boolean; focusDistance?: number; themeMode?: ThemeManifest['mode']; themeKey?: string; treeExpansionRequest?: { open: boolean }; aiPreviews?: readonly { id: AiWebModel['id'] }[] }>()
 const emit = defineEmits<{ focus: []; openViewer: [region?: ReaderRegion]; 'open-link': [url: string]; 'search-term': [request: { term: string; model: AiWebModel }]; 'code-copied': []; 'math-copied': []; 'math-copy-failed': []; 'toggle-task': []; 'copy-image': [] }>()
@@ -68,6 +69,10 @@ async function updateCode() {
     return
   }
   const request = ++codeRequest
+  if (!canHighlightCode(props.region.textContent)) {
+    highlighted.value = props.region.html
+    return
+  }
   const { highlightCode } = await import('../highlight')
   const html = await highlightCode(props.region.textContent, String(props.region.metadata?.language ?? 'text'), props.themeMode)
   if (request === codeRequest) highlighted.value = html
@@ -113,8 +118,7 @@ async function copyCode() {
   }
 }
 function selectCodeLine(event: MouseEvent) {
-  const line = (event.target as HTMLElement).closest('.line')
-  if (line) activeCodeLine.value = line.textContent?.trimEnd() ?? ''
+  activeCodeLine.value = codeLineAtPoint(event)
 }
 function captureCodeSelection(event: MouseEvent) {
   const body = event.currentTarget as HTMLElement

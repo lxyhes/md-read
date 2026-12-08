@@ -74,8 +74,10 @@ export type DirectoryTreeLocation = {
   sourceLines: ReadonlyMap<AsciiTreeNode, number>
 }
 
+const directoryTreeMarker = /(?:[├└]─{2}|[+\\]--)/
+
 export function editorDirectoryTrees(source: string): DirectoryTreeLocation[] {
-  if (!/(?:[├└]─{2}|[+\\]--)/.test(source)) return []
+  if (!directoryTreeMarker.test(source)) return []
   // Reader normalization can shift lines. Locate nodes in the original draft.
   const markdown = processor.parse(source) as unknown as MdastNode
   restorePlainTrees(markdown, source)
@@ -91,6 +93,7 @@ export function editorDirectoryTrees(source: string): DirectoryTreeLocation[] {
 }
 
 function restorePlainTrees(tree: MdastNode, source: string) {
+  if (!directoryTreeMarker.test(source)) return
   const children = tree.children ?? []
   const restored: MdastNode[] = []
   const treeBody = (node: MdastNode) => {
@@ -228,7 +231,7 @@ function expandProseCodeBlock(node: MdastNode, source: string): MdastNode[] {
   return innerNodes.length ? innerNodes : [{ type: 'paragraph', children: [{ type: 'text', value }], position: node.position }]
 }
 
-export function parseMarkdown(path: string, source: string, resolveUrl: MarkdownUrlResolver = (url) => url): ReaderDocument {
+export function parseMarkdown(path: string, source: string, resolveUrl: MarkdownUrlResolver = (url) => url, { renderHtml = true } = {}): ReaderDocument {
   const normalizedSource = normalizeMixedOrderedListSource(normalizeLatexDelimiters(source)).source
   const tree = processor.parse(normalizedSource) as unknown as MdastNode
   restorePlainTrees(tree, normalizedSource)
@@ -248,10 +251,11 @@ export function parseMarkdown(path: string, source: string, resolveUrl: Markdown
   const headings: HeadingItem[] = []
   let documentTitle = ''
   const children = tree.children ?? []
-  const hasWechatMedia = children.some(node => /^https?:\/\/(?:wx\.qlogo\.cn|mmbiz[\w.-]*\.qpic\.cn)\//i.test(imageNode(node)?.url ?? ''))
-  const footnotes = new Map(children.filter((node) => node.type === 'footnoteDefinition' && (node.identifier ?? node.label)).map((node) => [node.identifier ?? node.label ?? '', node]))
-  const renderHeadings = children.filter((node) => node.type === 'heading').map((node, index) => ({ id: `moyue-heading-${index + 1}`, text: nodeText(node), depth: node.depth ?? 1 }))
-  const context = createRenderContext(footnotes, renderHeadings)
+  const hasWechatMedia = renderHtml && children.some(node => /^https?:\/\/(?:wx\.qlogo\.cn|mmbiz[\w.-]*\.qpic\.cn)\//i.test(imageNode(node)?.url ?? ''))
+  const context = renderHtml ? createRenderContext(
+    new Map(children.filter((node) => node.type === 'footnoteDefinition' && (node.identifier ?? node.label)).map((node) => [node.identifier ?? node.label ?? '', node])),
+    children.filter((node) => node.type === 'heading').map((node, index) => ({ id: `moyue-heading-${index + 1}`, text: nodeText(node), depth: node.depth ?? 1 })),
+  ) : undefined
 
   children.flatMap((node) => expandProseCodeBlock(node, source)).forEach((node) => {
     if (node.type === 'yaml' || node.type === 'toml' || node.type === 'footnoteDefinition') return
@@ -276,7 +280,7 @@ export function parseMarkdown(path: string, source: string, resolveUrl: Markdown
         metadata.noteLabel = true
       }
     }
-    const html = type === 'video'
+    const html = !context ? '' : type === 'video'
       ? renderVideoNode(videoNode(node) ?? { type: 'link', url: String(metadata.url ?? ''), title: null, children: [] }, resolveUrl, textContent || '视频')
       : mathCode !== null ? `<div class="math-block">${renderMath(mathCode, true)}</div>`
       : blockHtmlWithSourceIndent(hasWechatMedia ? withWechatSearchTerms(node, normalizedSource) : node, normalizedSource, resolveUrl, context)
@@ -293,7 +297,7 @@ export function parseMarkdown(path: string, source: string, resolveUrl: Markdown
     }
   })
 
-  const footnotesHtml = renderFootnotes(context, resolveUrl)
+  const footnotesHtml = context && renderFootnotes(context, resolveUrl)
   if (footnotesHtml) {
     const id = `reg_${hashText(`${path}:footnotes:${source.length}`)}`
     regions.push({ id, documentId, type: 'footnotes', index: regions.length, textContent: '脚注', sourceStart: source.length, sourceEnd: source.length, html: footnotesHtml, metadata: {} })

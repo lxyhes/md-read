@@ -28,3 +28,30 @@ it('switches JSON display, line count, and copying between formatted and origina
     writeText.mockRestore()
   }
 })
+
+it('copies the clicked line from a large plain code block', async () => {
+  const source = ['first', 'copy this line', ...Array.from({ length: 550 }, () => 'rest')].join('\n')
+  const region = parseMarkdown('long-code.md', '\x60\x60\x60bash\n' + source + '\n\x60\x60\x60').regions[0]
+  const host = document.createElement('div')
+  const app = createApp({ render: () => h(ViewerCode, { region }) })
+  const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
+  const previousCaret = Object.getOwnPropertyDescriptor(document, 'caretRangeFromPoint')
+  app.mount(host)
+  try {
+    const code = host.querySelector('pre code')!
+    const caret = document.createRange()
+    caret.setStart(code.firstChild!, 8)
+    caret.collapse(true)
+    Object.defineProperty(document, 'caretRangeFromPoint', { configurable: true, value: () => caret })
+    code.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    const copyLine = [...host.querySelectorAll('button')].find(button => button.textContent === '复制当前行')!
+    await vi.waitFor(() => expect(copyLine.disabled).toBe(false))
+    copyLine.click()
+    expect(writeText).toHaveBeenCalledWith('copy this line')
+  } finally {
+    app.unmount()
+    writeText.mockRestore()
+    if (previousCaret) Object.defineProperty(document, 'caretRangeFromPoint', previousCaret)
+    else Reflect.deleteProperty(document, 'caretRangeFromPoint')
+  }
+})

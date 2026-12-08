@@ -3,15 +3,13 @@ import { createJavaScriptRegexEngine } from 'shiki/engine/javascript'
 import githubDark from 'shiki/dist/themes/github-dark.mjs'
 import githubLight from 'shiki/dist/themes/github-light.mjs'
 import { codeLanguageLoader, normalizeCodeLanguage } from './codeLanguages'
+import { canHighlightCode, plainCodeHtml } from './codeDisplay'
 import type { ThemeManifest } from './types'
 
 export { normalizeCodeLanguage } from './codeLanguages'
 
 const themes = { light: 'github-light', dark: 'github-dark' } as const
-const highlighterPromise = createHighlighterCore({
-  engine: createJavaScriptRegexEngine({ forgiving: true }),
-  themes: [githubDark, githubLight],
-})
+let highlighterPromise: ReturnType<typeof createHighlighterCore> | undefined
 const languagePromises = new Map<string, Promise<void>>()
 const htmlCache = new Map<string, Promise<string>>()
 const tokenCache = new Map<string, ReturnType<typeof tokenize>>()
@@ -25,7 +23,10 @@ function remember<T>(cache: Map<string, T>, key: string, value: T) {
 async function highlighterFor(language: string) {
   const loader = codeLanguageLoader(language)
   if (!loader) return
-  const highlighter = await highlighterPromise
+  const highlighter = await (highlighterPromise ??= createHighlighterCore({
+    engine: createJavaScriptRegexEngine({ forgiving: true }),
+    themes: [githubDark, githubLight],
+  }))
   let pending = languagePromises.get(language)
   if (!pending) {
     pending = loader().then(({ default: grammar }) => highlighter.loadLanguage(grammar))
@@ -45,16 +46,14 @@ async function tokenize(code: string, lang: string) {
 }
 
 export function codeTokens(code: string, language: string) {
+  if (!canHighlightCode(code)) return Promise.resolve([])
   const lang = normalizeCodeLanguage(language)
   const key = `${lang}:${code}`
   return tokenCache.get(key) ?? remember(tokenCache, key, tokenize(code, lang))
 }
 
-function escapeCode(code: string) {
-  return `<pre><code>${code.replace(/[&<>]/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[char] ?? char)}</code></pre>`
-}
-
 export function highlightCode(code: string, language = 'text', mode: ThemeManifest['mode'] = 'dark'): Promise<string> {
+  if (!canHighlightCode(code)) return Promise.resolve(plainCodeHtml(code))
   const lang = normalizeCodeLanguage(language)
   const theme = themes[mode === 'light' ? 'light' : 'dark']
   const key = `${theme}:${lang}:${code}`
@@ -63,9 +62,9 @@ export function highlightCode(code: string, language = 'text', mode: ThemeManife
   return remember(htmlCache, key, (async () => {
     try {
       const highlighter = await highlighterFor(lang)
-      return highlighter?.codeToHtml(code, { lang, theme }) ?? escapeCode(code)
+      return highlighter?.codeToHtml(code, { lang, theme }) ?? plainCodeHtml(code)
     } catch {
-      return escapeCode(code)
+      return plainCodeHtml(code)
     }
   })())
 }

@@ -59,6 +59,7 @@ import type { Annotation, HeadingItem, ReaderDocument, ReaderRegion, ViewerType 
 import { escapeHtml, isQuarkImageUrl, renderMathMl } from './markdown/shared'
 import { makeImplicitMarkdownHeadingsExplicit, parseMarkdown } from './parser'
 import { getDocumentStatistics } from './documentStats'
+import { buildRegionLayout, findVirtualIndex, virtualRegionThreshold } from './readerRegionLayout'
 import { asciiDiagramToMermaid, asciiTreeToTree, markdownToTree } from './asciiDiagram'
 import type { AsciiTreeNode } from './asciiDiagram'
 import { formatClipboardImage, formatClipboardJson, formatClipboardToMarkdown, htmlToMarkdown, isWordClipboardHtml, normalizeMixedOrderedListSource, promoteClipboardImageLinks, suggestPastedMarkdownName, type ClipboardFormat } from './pasteMarkdown'
@@ -526,7 +527,6 @@ const editorRedoAvailable = ref(false)
 const editorFocusMode = ref(localStorage.getItem('moyue:editor-focus') === 'true')
 
 
-const editorPreview = computed(() => primaryEditorSurface.value?.preview ?? null)
 const savedEditorMode = localStorage.getItem('moyue:editor-mode')
 const editorMode = ref<'write' | 'split' | 'rich' | 'preview'>(savedEditorMode && ['write', 'split', 'rich', 'preview'].includes(savedEditorMode) ? savedEditorMode as 'write' | 'split' | 'rich' | 'preview' : 'rich')
 const editorOutlineOpen = ref(localStorage.getItem('moyue:editor-outline-open') !== 'false')
@@ -626,6 +626,7 @@ let progressTimer: number | null = null
 let searchTimer: number | null = null
 let regionLayoutObserver: ResizeObserver | null = null
 let regionMeasurementObserver: ResizeObserver | null = null
+const observedReaderRegions = new Set<HTMLElement>()
 let viewportResizeObserver: ResizeObserver | null = null
 let regionLayoutDocumentId: string | null = null
 let regionLayoutStateKey: string | null = null
@@ -633,7 +634,6 @@ let regionLayoutCache: Array<{ id: string; top: number; bottom: number }> = []
 const virtualMeasuredHeights = shallowRef(new Map<string, number>())
 const virtualScrollTop = ref(0)
 const virtualViewportHeight = ref(0)
-const virtualRegionThreshold = 240
 let readerScrollTargetId: string | null = null
 let readerStepWheelAt = -Infinity
 let readerZoomWheelAt = -Infinity
@@ -1216,7 +1216,13 @@ const editorPreviewResult = computed(() => {
   if (!source.trim()) return { document: null, failed: false }
   try {
     const path = editorDocumentPath.value
-    return { document: parseMarkdown(path, source, (url) => resolveEditorAssetUrl(path, url)), failed: false }
+    const readerDocument = store.currentDocument
+    if (readerDocument?.path === path && readerDocument.source === source && !Object.keys(editorInlineAssets.value).length) {
+      return { document: readerDocument, failed: false }
+    }
+    const renderHtml = editorMode.value === 'split' || editorMode.value === 'preview'
+    const resolveUrl = (url: string) => resolveEditorAssetUrl(path, url)
+    return { document: parseMarkdown(path, source, resolveUrl, { renderHtml }), failed: false }
   } catch (error) {
     console.error('编辑文档解析失败', error)
     return { document: null, failed: true }
@@ -1229,21 +1235,8 @@ const readerRegions = computed(() => store.currentDocument?.regions ?? [])
 const hasReaderDirectoryTrees = computed(() => readerRegions.value.some(region => region.asciiTree))
 const readerTreeExpansionRequest = ref<{ open: boolean }>()
 const virtualizedReader = computed(() => readerRegions.value.length > virtualRegionThreshold)
-const virtualLayout = computed(() => {
-  const regions = readerRegions.value
-  const gap = compactCourseOutline.value && store.mode !== 'focus' ? 4 : 8
-  const offsets: number[] = []
-  const heights: number[] = []
-  let cursor = 0
-  for (const [index, region] of regions.entries()) {
-    offsets.push(cursor)
-    const height = virtualMeasuredHeights.value.get(region.id) ?? estimatedRegionHeight(region)
-    heights.push(height)
-    cursor += height
-    if (index < regions.length - 1) cursor += gap
-  }
-  return { regions, offsets, heights, total: cursor }
-})
+const virtualLayout = computed(() => buildRegionLayout(readerRegions.value, virtualMeasuredHeights.value,
+  compactCourseOutline.value && store.mode !== 'focus' ? 4 : 8))
 const virtualRange = computed<{ start: number; end: number; before: number; after: number; regions: readonly ReaderRegion[] }>((previous) => {
   const layout = virtualLayout.value
   if (!virtualizedReader.value || !layout.regions.length) return { start: 0, end: layout.regions.length, before: 0, after: 0, regions: layout.regions }
@@ -1442,34 +1435,6 @@ const deleteConfirmationSummary = computed(() => {
 })
 const focusTimeLabel = computed(() => `${String(Math.floor(focusRemaining.value / 60)).padStart(2, '0')}:${String(focusRemaining.value % 60).padStart(2, '0')}`)
 const focusProgress = computed(() => 1 - focusRemaining.value / (25 * 60))
-
-function estimatedRegionHeight(region: ReaderRegion) {
-  switch (region.type) {
-    case 'heading': return 58
-    case 'code': return Math.min(560, 92 + region.textContent.split(/\r?\n/).length * 22)
-    case 'image': return 320
-    case 'mermaid': return 260
-    case 'table': return 250
-    case 'math': return 140
-    case 'list': return 120 + Math.floor(region.textContent.length / 65) * 32
-    case 'blockquote': return 150
-    case 'footnotes': return 260
-    case 'thematic-break': return 70
-    default: return 60 + Math.floor(region.textContent.length / 100) * 24
-  }
-}
-
-function findVirtualIndex(layout: { offsets: number[]; heights: number[] }, target: number) {
-  if (!layout.offsets.length) return 0
-  let low = 0
-  let high = layout.offsets.length - 1
-  while (low < high) {
-    const middle = Math.ceil((low + high) / 2)
-    if (layout.offsets[middle] <= target) low = middle
-    else high = middle - 1
-  }
-  return low
-}
 
 function notify(message: string) {
   toast.value = message
@@ -2056,13 +2021,7 @@ async function jumpToEditorHeading(item: HeadingItem) {
       advancedSettings.value.typewriterMode ? 'center' : 'start',
     )
   }
-  await nextTick()
-  const viewport = editorPreview.value
-  const target = viewport?.querySelector(`[data-editor-region-id="${region.id}"]`)
-  if (viewport && target) {
-    const top = viewport.scrollTop + target.getBoundingClientRect().top - viewport.getBoundingClientRect().top
-    viewport.scrollTo({ top, behavior: 'instant' })
-  }
+  await primaryEditorSurface.value?.scrollToPreviewRegion(region.id)
 }
 
 function isRealDocumentPath(path: string) {
@@ -5841,6 +5800,7 @@ onUnmounted(() => {
   if (progressTimer !== null) window.clearTimeout(progressTimer)
   regionLayoutObserver?.disconnect()
   regionMeasurementObserver?.disconnect()
+  observedReaderRegions.clear()
   viewportResizeObserver?.disconnect()
 })
 watch(editorSource, scheduleEditorDraft, { flush: 'sync' })
@@ -5954,7 +5914,8 @@ watch(() => [store.mode, store.activeThemeId, store.readerSettings.fontSize, sto
 watch(() => [store.currentDocumentId, store.currentDocument?.sourceHash, store.activeThemeId, store.readerSettings.fontSize, store.readerSettings.lineHeight, store.readerSettings.width, store.readerSettings.fontFamily], () => {
   if (readerDisplayMode.value === 'html') void showReaderHtmlPreview()
 })
-watch(() => [virtualizedReader.value, virtualRange.value.start, virtualRange.value.end], () => { void nextTick(observeRenderedRegionSizes) })
+watch(() => virtualRange.value.regions, observeRenderedRegionSizes, { flush: 'post' })
+watch([editorOpen, readerDisplayMode, readerViewport], observeReaderLayout, { flush: 'post' })
 watch(() => store.openDocuments.map((document) => document.path).join('\n'), () => { void syncDocumentWatchers() }, { immediate: true })
 watch(() => [store.activeHeadingId, leftPanelTab.value, store.mode], () => {
   if (!store.activeHeadingId) return
@@ -6779,19 +6740,26 @@ function syncVirtualViewport() {
   virtualViewportHeight.value = height
 }
 function observeRenderedRegionSizes() {
-  if (!regionMeasurementObserver) return
-  if (!virtualizedReader.value) {
-    regionMeasurementObserver.disconnect()
-    return
+  const observer = regionMeasurementObserver
+  if (!observer) return
+  const mounted = new Set(virtualizedReader.value
+    ? readerViewport.value?.querySelectorAll<HTMLElement>('.reader-markdown [data-region-id]') : undefined)
+  for (const region of observedReaderRegions) {
+    if (mounted.has(region)) continue
+    observer.unobserve(region)
+    observedReaderRegions.delete(region)
   }
-  const content = readerViewport.value?.querySelector<HTMLElement>('.reader-content')
-  if (!content) return
-  content.querySelectorAll<HTMLElement>('[data-region-id]').forEach((region) => regionMeasurementObserver?.observe(region))
+  for (const region of mounted) {
+    if (observedReaderRegions.has(region)) continue
+    observer.observe(region)
+    observedReaderRegions.add(region)
+  }
 }
 function observeReaderLayout() {
   const content = readerViewport.value?.querySelector<HTMLElement>('.reader-content')
   regionLayoutObserver?.disconnect()
   regionMeasurementObserver?.disconnect()
+  observedReaderRegions.clear()
   viewportResizeObserver?.disconnect()
   if (!content || typeof ResizeObserver === 'undefined') return
   regionLayoutObserver = new ResizeObserver(invalidateRegionLayout)
@@ -8500,7 +8468,7 @@ async function requestFullscreen() {
               @notify="notify" @open-link="openExternalLink">
               <template #editor="{ document }">
                 <template v-if="comparisonDraft?.document.id === document.id">
-                  <ComparisonDocumentEditor :key="document.id" ref="comparisonSurface" v-model="comparisonDraft.source" :path="document.path" :autofocusing="comparisonAutofocus"
+                  <ComparisonDocumentEditor :key="document.id" ref="comparisonSurface" v-model="comparisonDraft.source" :path="document.path" :reader-document="document" :autofocusing="comparisonAutofocus"
                     :initial-mode="editorMode" :spellcheck="advancedSettings.spellcheck" :typewriter="advancedSettings.typewriterMode" :focus-mode="editorFocusMode"
                     :status="editorStatusbarVisible && !editorFocusMode ? comparisonStatus : undefined" :dirty="comparisonDirty" :read-only="filesystemMovingSource === filePathKey(document.path)"
                     :theme-mode="store.activeTheme?.manifest.mode" :outline-open="comparisonEditorOutlineOpen" :resolve-url="url => resolveMarkdownAssetUrl(document.path, url, store.getDocumentAssets(document.id))"

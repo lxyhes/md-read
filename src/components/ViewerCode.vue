@@ -4,6 +4,7 @@ import type { ReaderRegion, ThemeManifest } from '../types'
 import { normalizeCodeLanguage } from '../codeLanguages'
 import { formatJson } from '../formatJson'
 import AppIcon from './AppIcon.vue'
+import { canHighlightCode, codeLineAtPoint, plainCodeHtml } from '../codeDisplay'
 
 const props = defineProps<{ region: ReaderRegion; themeMode?: ThemeManifest['mode'] }>()
 const emit = defineEmits<{ copied: [] }>()
@@ -27,6 +28,10 @@ watch([code, language, () => props.themeMode], async ([source, lang, mode], _, o
   onCleanup(() => { stale = true })
   selectedCodeText.value = ''
   activeCodeLine.value = ''
+  if (!canHighlightCode(source)) {
+    highlighted.value = plainCodeHtml(source)
+    return
+  }
   const { highlightCode } = await import('../highlight')
   const html = await highlightCode(source, lang, mode)
   if (!stale) highlighted.value = html
@@ -37,8 +42,7 @@ onUnmounted(() => {
 })
 
 function selectCodeLine(event: MouseEvent) {
-  const line = (event.target as HTMLElement).closest('.line')
-  if (line) activeCodeLine.value = line.textContent?.trimEnd() ?? ''
+  activeCodeLine.value = codeLineAtPoint(event)
 }
 function captureCodeSelection(event: MouseEvent) {
   const body = event.currentTarget as HTMLElement

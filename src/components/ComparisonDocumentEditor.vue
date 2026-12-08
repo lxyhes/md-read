@@ -5,10 +5,11 @@ import DocumentEditorSurface from './DocumentEditorSurface.vue'
 import EditorFindPanel from './EditorFindPanel.vue'
 import { findEditorMatches, replaceEditorMatches } from '../editorFind'
 import { parseMarkdown } from '../parser'
-import type { HeadingItem, ThemeManifest } from '../types'
+import type { HeadingItem, ReaderDocument, ThemeManifest } from '../types'
 
 const props = defineProps<{
   path: string
+  readerDocument?: ReaderDocument
   spellcheck: boolean
   typewriter: boolean
   focusMode: boolean
@@ -51,7 +52,11 @@ const options = ref({ caseSensitive: false, regex: false, wholeWord: false })
 const scope = ref<{ start: number; end: number }>()
 const results = computed(() => findEditorMatches(source.value, query.value, { ...options.value, scope: scope.value }))
 const preview = computed(() => {
-  try { return parseMarkdown(props.path, previewSource.value, props.resolveUrl) }
+  const { path, readerDocument } = props
+  const text = previewSource.value
+  if (readerDocument?.path === path && readerDocument.source === text) return readerDocument
+  const renderHtml = mode.value === 'split' || mode.value === 'preview'
+  try { return parseMarkdown(path, text, props.resolveUrl, { renderHtml }) }
   catch { return null }
 })
 
@@ -129,11 +134,7 @@ function jump(heading: HeadingItem) {
     editor.value?.setSelectionRange(region.sourceStart, region.sourceStart, props.typewriter ? 'center' : 'start')
     editor.value?.focus()
   }
-  void nextTick(() => {
-    const viewport = surface.value?.preview
-    const target = viewport?.querySelector(`[data-editor-region-id="${region.id}"]`)
-    if (viewport && target) viewport.scrollTo({ top: viewport.scrollTop + target.getBoundingClientRect().top - viewport.getBoundingClientRect().top, behavior: 'instant' })
-  })
+  void surface.value?.scrollToPreviewRegion(region.id)
 }
 
 function onKeydown(event: KeyboardEvent) {

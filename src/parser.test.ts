@@ -742,3 +742,15 @@ $$`)
     expect(html).toContain('<table>')
   })
 })
+
+it('keeps editor headings and table offsets available without building preview HTML', () => {
+  const source = '# First\n\nInline $x^2$ and [link](./example.md).\n\n| A | B |\n| --- | --- |\n| 1 | 2 |'
+  const reader = parseMarkdown('editor.md', source)
+  const editor = parseMarkdown('editor.md', source, undefined, { renderHtml: false })
+
+  expect(editor.headings).toEqual(reader.headings)
+  expect(editor.regions).toEqual(reader.regions.map(region => ({ ...region, html: '' })))
+  const table = editor.regions.find(region => region.type === 'table')!
+  expect(source.slice(table.sourceStart, table.sourceEnd)).toContain('| 1 | 2 |')
+  expect(reader.regions.some(region => region.html.includes('href='))).toBe(true)
+})

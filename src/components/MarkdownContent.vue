@@ -5,6 +5,7 @@ import { renderMarkdownFragment } from '../markdown/fragment'
 import type { MarkdownUrlResolver } from '../markdown/shared'
 import type { ReaderRegion, ThemeManifest } from '../types'
 import AiWebMenu from './AiWebMenu.vue'
+import { canHighlightCode } from '../codeDisplay'
 
 defineOptions({ inheritAttrs: false })
 
@@ -19,7 +20,7 @@ const content = computed(() => props.source === undefined
 
 watch(() => [props.codeRegion, props.themeMode] as const, async ([region, mode], _, onCleanup) => {
   highlighted.value = undefined
-  if (!region) return
+  if (!region || !canHighlightCode(region.textContent)) return
   let current = true
   onCleanup(() => { current = false })
   const { highlightCode } = await import('../highlight')
