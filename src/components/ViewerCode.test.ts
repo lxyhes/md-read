@@ -38,6 +38,12 @@ it('copies the clicked line from a large plain code block', async () => {
   const previousCaret = Object.getOwnPropertyDescriptor(document, 'caretRangeFromPoint')
   app.mount(host)
   try {
+    const button = (label: string) => [...host.querySelectorAll('button')].find(item => item.textContent?.trim() === label)!
+    button('折叠代码').click()
+    await vi.waitFor(() => expect(host.querySelector('pre code')).toBeNull())
+    expect(button('复制全部').disabled).toBe(false)
+    button('展开代码').click()
+    await vi.waitFor(() => expect(host.querySelector('pre code')?.textContent).toBe(source))
     const code = host.querySelector('pre code')!
     const caret = document.createRange()
     caret.setStart(code.firstChild!, 8)

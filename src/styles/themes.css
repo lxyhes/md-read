@@ -3438,7 +3438,7 @@ body.is-resizing-outline * {
   outline-offset: -1px;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .has-mindmap-path-motion .tree-connection-branch {
+  .has-mindmap-path-motion .tree-connection-branch:not(.is-batched) {
     animation: mindmap-branch-draw 520ms cubic-bezier(.22, 1, .36, 1) both;
     animation-delay: calc(var(--branch-index, 0) * 45ms);
   }

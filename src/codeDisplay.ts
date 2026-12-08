@@ -1,5 +1,15 @@
 export const maxHighlightedCodeCharacters = 24 * 1024
 
+export function isLongCodeBlock(source: string) {
+  if (!canHighlightCode(source)) return true
+  let breakPosition = -1
+  for (let line = 1; line < 100; line++) {
+    breakPosition = source.indexOf('\n', breakPosition + 1)
+    if (breakPosition < 0) return false
+  }
+  return true
+}
+
 export function canHighlightCode(source: string) {
   if (source.length > maxHighlightedCodeCharacters) return false
   let previousBreak = -1

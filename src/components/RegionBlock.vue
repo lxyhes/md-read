@@ -5,11 +5,12 @@ import type { Annotation, ReaderRegion, ThemeManifest } from '../types'
 import MermaidBlock from './MermaidBlock.vue'
 import TreeDiagram from './TreeDiagram.vue'
 import AppIcon from './AppIcon.vue'
+import CodeFoldButton from './CodeFoldButton.vue'
 import MarkdownContent from './MarkdownContent.vue'
 import { asciiDiagramToMermaid, asciiTreeToTree } from '../asciiDiagram'
 import { parseComparisonLayout } from '../comparisonLayout'
 import { renderMathMl } from '../markdown/shared'
-import { canHighlightCode, codeLineAtPoint } from '../codeDisplay'
+import { canHighlightCode, codeLineAtPoint, isLongCodeBlock } from '../codeDisplay'
 
 const props = defineProps<{ region: ReaderRegion; annotations?: Annotation[]; focused: boolean; active: boolean; focusDistance?: number; themeMode?: ThemeManifest['mode']; themeKey?: string; treeExpansionRequest?: { open: boolean }; aiPreviews?: readonly { id: AiWebModel['id'] }[] }>()
 const emit = defineEmits<{ focus: []; openViewer: [region?: ReaderRegion]; 'open-link': [url: string]; 'search-term': [request: { term: string; model: AiWebModel }]; 'code-copied': []; 'math-copied': []; 'math-copy-failed': []; 'toggle-task': []; 'copy-image': [] }>()
@@ -19,6 +20,7 @@ const asciiDiagramCandidate = computed(() => props.region.type === 'code' && pro
 const highlighted = ref(props.region.html)
 const copied = ref(false)
 const wrapped = ref(true)
+const codeFolded = ref(props.region.type === 'code' && isLongCodeBlock(props.region.textContent))
 const selectedCodeText = ref('')
 const activeCodeLine = ref('')
 let copyTimer: number | null = null
@@ -69,7 +71,7 @@ async function updateCode() {
     return
   }
   const request = ++codeRequest
-  if (!canHighlightCode(props.region.textContent)) {
+  if (codeFolded.value || !canHighlightCode(props.region.textContent)) {
     highlighted.value = props.region.html
     return
   }
@@ -94,13 +96,21 @@ function observeCode() {
   if (regionRoot.value) codeVisibilityObserver.observe(regionRoot.value)
 }
 onMounted(observeCode)
-watch(() => [props.region, props.themeMode], () => {
+watch(() => props.region.id, () => {
+  codeFolded.value = props.region.type === 'code' && isLongCodeBlock(props.region.textContent)
+})
+watch(() => [props.region, props.themeMode, codeFolded.value], () => {
   if (props.region.type !== 'code') {
     highlighted.value = props.region.html
     return
   }
   if (codeVisible.value) void updateCode()
 })
+function toggleCodeFold() {
+  codeFolded.value = !codeFolded.value
+  selectedCodeText.value = ''
+  activeCodeLine.value = ''
+}
 onUnmounted(() => {
   if (copyTimer) window.clearTimeout(copyTimer)
   codeVisibilityObserver?.disconnect()
@@ -220,6 +230,7 @@ function openInlineImage(image: HTMLImageElement) {
         <div class="code-toolbar" @click.stop>
           <span class="code-language"><AppIcon name="code" :size="14" /><b>{{ codeLanguage }}</b><small>{{ codeLineCount }} 行</small></span>
           <span class="code-toolbar-actions">
+            <CodeFoldButton :expanded="!codeFolded" @toggle="toggleCodeFold" />
             <button class="code-view" type="button" @click.stop="emit('openViewer')"><AppIcon name="external" :size="14" />独立查看</button>
             <button class="code-copy" type="button" @click="copyCode"><AppIcon :name="copied ? 'check' : 'copy'" :size="14" />{{ copied ? '已复制' : '复制全部' }}</button>
             <button class="code-copy" type="button" :disabled="!activeCodeLine" @click="copyActiveCodeLine">复制当前行</button>
@@ -227,7 +238,7 @@ function openInlineImage(image: HTMLImageElement) {
             <button class="code-copy code-wrap-toggle" type="button" :class="{ active: wrapped }" @click="wrapped = !wrapped">{{ wrapped ? '横向滚动' : '软换行' }}</button>
           </span>
         </div>
-        <div class="code-body" :class="{ 'is-wrapped': wrapped }" @click.stop="selectCodeLine" @mouseup.stop="captureCodeSelection" v-html="highlighted" />
+        <div v-if="!codeFolded" class="code-body" :class="{ 'is-wrapped': wrapped }" @click.stop="selectCodeLine" @mouseup.stop="captureCodeSelection" v-html="highlighted" />
       </div>
       <div v-else-if="region.type === 'table'" class="table-region">
         <div class="table-region-toolbar">

@@ -22,6 +22,12 @@ it('tracks draft headings and the caret, emits the chosen section, and handles a
     state.cursor = initial.source.indexOf('## Second')
     await nextTick()
     expect(buttons[1].getAttribute('aria-current')).toBe('location')
+    const edited = parseMarkdown('draft.md', '# First\n\nLonger intro\n\n## Second\n\nText')
+    state.document = edited
+    await nextTick()
+    expect(host.querySelectorAll('nav button')[1]).toBe(buttons[1])
+    buttons[1].click()
+    expect(onJump).toHaveBeenLastCalledWith(edited.headings[1])
     state.document = parseMarkdown('draft.md', '# Renamed\n\n## Newly added')
     await nextTick()
     expect(host.textContent).toContain('Renamed')

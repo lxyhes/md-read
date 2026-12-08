@@ -280,22 +280,36 @@ export const useReaderStore = defineStore('reader', () => {
     applyTheme(activeTheme.value)
     const saved = await (typeof loadDocumentSnapshotsAsync === 'function' ? loadDocumentSnapshotsAsync() : loadDocumentSnapshots())
     const session = readSession()
+    const recoveredIds = new Set(saved.map((document) => document.id))
+    const openIds = (session.openDocumentIds ?? []).filter(id => recoveredIds.has(id))
+    const initialSavedId = session.currentDocumentId && openIds.includes(session.currentDocumentId)
+      ? session.currentDocumentId : openIds[0] ?? saved[0]?.id
     if (saved.length) {
-      documents.value = saved.map((document) => {
-        if (document.regions.length || !document.source) return document
-        try { return parseMarkdown(document.path, document.source) }
-        catch { return document }
-      })
+      const recovered: ReaderDocument[] = []
+      let batchStarted = performance.now()
+      for (const document of saved) {
+        if (document.id === initialSavedId || document.regions.length || !document.source) {
+          recovered.push(document)
+          continue
+        }
+        if (performance.now() - batchStarted >= 24) {
+          // Return control between documents to keep the startup window responsive.
+          await new Promise<void>(resolve => window.setTimeout(resolve, 0))
+          batchStarted = performance.now()
+        }
+        try { recovered.push(parseMarkdown(document.path, document.source)) }
+        catch { recovered.push(document) }
+      }
+      documents.value = recovered
       saved.forEach((document) => restoredDocuments.set(document.id, null))
     }
     else {
       const { parseMarkdown } = await import('../parser')
       documents.value = [parseMarkdown('欢迎开始 · Moyue.md', sample)]
     }
-    const availableIds = new Set(documents.value.map((document) => document.id))
-    openDocumentIds.value = (session.openDocumentIds ?? []).filter((id) => availableIds.has(id))
+    openDocumentIds.value = openIds
     if (!openDocumentIds.value.length) openDocumentIds.value = [documents.value[0].id]
-    const initialId = session.currentDocumentId && openDocumentIds.value.includes(session.currentDocumentId) ? session.currentDocumentId : openDocumentIds.value[0]
+    const initialId = initialSavedId ?? openDocumentIds.value[0]
     await openDocument(initialId, { deferProgress: true, recordRecent: false })
   }
 
@@ -317,7 +331,12 @@ export const useReaderStore = defineStore('reader', () => {
       documents.value = documents.value.map((item) => item === document ? refreshed : item)
       await saveDocumentSnapshot(refreshed)
     } catch {
-      // Keep the snapshot readable if asset resolution or persistence fails.
+      if (!document.regions.length && document.source && documents.value.includes(document)) {
+        try {
+          const fallback = parseMarkdown(document.path, document.source)
+          documents.value = documents.value.map(item => item === document ? fallback : item)
+        } catch { /* Keep the original snapshot available. */ }
+      }
     } finally {
       restoredDocuments.delete(document.id)
     }

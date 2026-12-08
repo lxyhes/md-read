@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { parseMarkdown } from '../parser'
+import * as parser from '../parser'
 import { useReaderStore } from './reader'
 import { saveDocument, deleteDocument, loadAnnotations, loadDocumentSnapshots, loadDocumentSnapshotsAsync, saveDocumentSnapshot, getProgress } from '../persistence'
 import { createRemoteAssetMap, createTauriAssetMap, readMarkdownPath } from '../fileService'
@@ -225,6 +226,28 @@ describe('restoring saved reader documents', () => {
       expect(store.currentDocument?.path).toBe('dropped.md')
     } finally {
       warn.mockRestore()
+    }
+  })
+
+  it('parses each source-only snapshot once while restoring the active document', async () => {
+    vi.stubGlobal('document', {
+      documentElement: { style: { setProperty: vi.fn() } },
+      getElementById: () => ({ textContent: '' }),
+    })
+    const snapshots = ['First', 'Second'].map(title => ({
+      ...parseMarkdown(`${title}.md`, `# ${title}\n\nText`), regions: [], headings: [],
+    }))
+    vi.mocked(loadDocumentSnapshotsAsync).mockResolvedValue(snapshots)
+    const parse = vi.spyOn(parser, 'parseMarkdown')
+    try {
+      const store = useReaderStore()
+      await store.bootstrap()
+      expect(parse.mock.calls.map(([path]) => path)).toEqual(['Second.md', 'First.md'])
+      expect(store.currentDocument?.regions).toHaveLength(2)
+      expect(store.documents.find(document => document.path === 'Second.md')?.regions).toHaveLength(2)
+    } finally {
+      parse.mockRestore()
+      vi.unstubAllGlobals()
     }
   })
 

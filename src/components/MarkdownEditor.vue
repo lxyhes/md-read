@@ -9,6 +9,7 @@ import { syntaxHighlighting, defaultHighlightStyle, syntaxTree } from '@codemirr
 import { isTopLevelParagraph } from '../editorInput'
 import { currentCodeFence, liveMarkdown } from '../liveMarkdown'
 import { editorCodeHighlight } from '../editorCodeHighlight'
+import { editorCodeFolding } from '../editorCodeFolding'
 import type { ThemeManifest } from '../types'
 import { editorDirectoryTrees } from '../parser'
 import EditorDirectoryNavigator from './EditorDirectoryNavigator.vue'
@@ -63,6 +64,20 @@ function jumpToDirectoryLine(number: number) {
   const offset = line.from + line.text.trimEnd().length
   view.focus()
   view.dispatch({ selection: { anchor: offset }, scrollIntoView: true })
+}
+
+function jumpToDocumentEdge(edge: 'start' | 'end') {
+  if (!view) return
+  const anchor = edge === 'start' ? 0 : view.state.doc.length
+  resetSelectionDrag()
+  view.dispatch({
+    selection: { anchor },
+    effects: EditorView.scrollIntoView(anchor, edge === 'start'
+      ? { y: 'start', yMargin: view.documentPadding.top + view.defaultLineHeight }
+      : { y: 'end' }),
+    userEvent: 'select.document-edge',
+  })
+  view.focus()
 }
 
 function onSelectionMouseDown(event: MouseEvent) {
@@ -185,7 +200,7 @@ onMounted(() => {
     // Tauri's packaged CSP requires dynamic editor styles to reuse its style nonce.
     EditorView.cspNonce.of(document.querySelector<HTMLStyleElement>('style[nonce]')?.nonce ?? ''),
     EditorState.lineSeparator.of('\n'), ...(fallback.value ? [] : [markdown({ base: markdownLanguage, extensions: [Subscript, Superscript] }), editorCodeHighlight]), history(), drawSelection(), dropCursor(), highlightActiveLine(), EditorView.lineWrapping,
-    keymap.of([...historyKeymap, ...defaultKeymap]), appearance.of(extensions()),
+    keymap.of([...historyKeymap, ...defaultKeymap]), appearance.of(extensions()), editorCodeFolding,
     // Ignore pending caret reveals while the mouse is selecting. Edge scrolling uses the scroller directly.
     EditorView.scrollHandler.of(() => selectionPointerDown && !selectionDragFrozen),
     Prec.high(EditorView.domEventHandlers({
@@ -213,7 +228,7 @@ onMounted(() => {
         cursorLine.value = line.number
         emit('caret', { offset, line: line.number, column: offset - line.from + 1 })
         emit('history', { undo: undoDepth(update.state) > 0, redo: redoDepth(update.state) > 0 })
-        if (props.typewriter && !selectionPointerDown && !update.transactions.some(transaction => transaction.isUserEvent('select.pointer') || transaction.isUserEvent('select.outline') || transaction.isUserEvent('select.table') || transaction.isUserEvent('input.table'))) {
+        if (props.typewriter && !selectionPointerDown && !update.transactions.some(transaction => transaction.isUserEvent('select.pointer') || transaction.isUserEvent('select.outline') || transaction.isUserEvent('select.document-edge') || transaction.isUserEvent('select.fold') || transaction.isUserEvent('select.table') || transaction.isUserEvent('input.table'))) {
           typewriterFrame = requestAnimationFrame(() => {
             typewriterFrame = null
             centerCaret()
@@ -352,6 +367,10 @@ defineExpose({
 
 <template>
   <div class="markdown-editor" :data-code-theme="themeMode ?? 'system'" :class="{ 'is-live': live && !fallback, 'is-line-focus': focusMode && !fallback }">
+    <div v-if="!failed" class="editor-edge-navigation" role="group" aria-label="编辑位置跳转">
+      <button type="button" @click="jumpToDocumentEdge('start')">回到顶部</button>
+      <button type="button" @click="jumpToDocumentEdge('end')">到文末</button>
+    </div>
     <p v-if="fallback" role="alert" class="editor-fallback-notice">{{ failed ? '编辑器加载失败，原文未改变。请复制原文或退出编辑后重试。' : '实时渲染加载失败，已切换到源码编辑；草稿内容未改变。' }}</p>
     <textarea v-if="failed" :value="modelValue" class="editor-fallback-source" readonly aria-label="编辑器加载失败时的原文" />
     <div class="editor-code-frame">
@@ -366,8 +385,34 @@ defineExpose({
 
 <style scoped>
 .markdown-editor { display: flex; flex-direction: column; }
+.editor-edge-navigation { display: flex; flex: none; justify-content: flex-end; gap: 6px; padding: 4px 12px; }
+.editor-edge-navigation button {
+  min-height: 26px;
+  padding: 2px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font: 12px var(--ui-font);
+  cursor: pointer;
+}
+.editor-edge-navigation button:hover { background: var(--accent-soft); }
+.editor-edge-navigation button:focus-visible { outline: 2px solid var(--accent); }
 .editor-code-frame { position: relative; flex: 1; min-height: 0; display: flex; }
 .editor-code-host { flex: 1; min-width: 0; min-height: 0; }
+.editor-code-host :deep(.cm-code-fold-control),
+.editor-code-host :deep(.cm-code-fold-placeholder) {
+  background: var(--accent-soft);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0 4px;
+  margin-inline-start: 8px;
+  font: 12px var(--ui-font);
+  cursor: pointer;
+}
+.editor-code-host :deep(.cm-code-fold-control:focus-visible),
+.editor-code-host :deep(.cm-code-fold-placeholder:focus-visible) { outline: 2px solid var(--accent); }
 .editor-directory-anchor { position: absolute; z-index: 3; inset-inline-end: 16px; inset-block-start: clamp(0px, var(--tree-anchor-top), calc(100% - 30px)); }
 .editor-fallback-notice { flex: none; margin: 0; padding: 10px 16px; color: var(--ink); background: var(--accent-soft); font: 13px/1.5 var(--ui-font); }
 .editor-fallback-source { flex: 1; min-height: 0; width: 100%; padding: 16px; resize: none; color: var(--ink); background: var(--surface); font: 14px/1.6 var(--mono); }

@@ -5,30 +5,36 @@ import type { AsciiTreeNode } from '../asciiDiagram'
 const props = defineProps<{ children: AsciiTreeNode[]; selectedChild?: number }>()
 const canvas = ref<SVGSVGElement | null>(null)
 const geometry = ref({ width: 0, height: 0, rows: [] as number[] })
+const batchThreshold = 64
 
 watch([canvas, () => props.children], ([svg], _, onCleanup) => {
   const list = svg?.parentElement?.parentElement
   if (!svg || !list) return
   const rows = [...list.querySelectorAll<HTMLElement>(':scope > .tree-item')]
+  let frame = 0
   const measure = () => {
+    frame = 0
     const bounds = svg.getBoundingClientRect()
     const { clientWidth: width, clientHeight: height } = svg
     if (!width || !height || !bounds.height) return
-    geometry.value = {
-      width,
-      height,
-      rows: rows.map(row => {
-        const rect = row.getBoundingClientRect()
-        return (rect.top + rect.height / 2 - bounds.top) * height / bounds.height
-      }),
-    }
+    const positions = rows.map(row => {
+      const rect = row.getBoundingClientRect()
+      return (rect.top + rect.height / 2 - bounds.top) * height / bounds.height
+    })
+    const previous = geometry.value
+    if (width === previous.width && height === previous.height && positions.length === previous.rows.length
+      && positions.every((value, index) => value === previous.rows[index])) return
+    geometry.value = { width, height, rows: positions }
   }
-  measure()
-  if (typeof ResizeObserver === 'undefined') return
-  const observer = new ResizeObserver(measure)
-  observer.observe(svg)
-  for (const row of rows) observer.observe(row, { box: 'border-box' })
-  onCleanup(() => observer.disconnect())
+  const schedule = () => { if (!frame) frame = requestAnimationFrame(measure) }
+  schedule()
+  const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(schedule)
+  observer?.observe(svg)
+  for (const row of rows) observer?.observe(row, { box: 'border-box' })
+  onCleanup(() => {
+    if (frame) cancelAnimationFrame(frame)
+    observer?.disconnect()
+  })
 }, { flush: 'post' })
 
 const lines = computed(() => {
@@ -38,7 +44,6 @@ const lines = computed(() => {
   const single = rows.length === 1
   const step = Math.min(11, 40 / rows.length)
   const origin = (index: number) => center + (index - (rows.length - 1) / 2) * step
-  const origins = rows.map((_, index) => origin(index))
   const pathFor = (y: number, index: number) => {
     const start = origin(index)
     if (single) return `M 0 ${y} H ${width}`
@@ -51,7 +56,7 @@ const lines = computed(() => {
     const direction = Math.sign(distance)
     return `M 0 ${start} H ${bend - radius} Q ${bend} ${start} ${bend} ${start + direction * radius} V ${y - direction * radius} Q ${bend} ${y} ${bend + radius} ${y} H ${width}`
   }
-  const stem = single ? '' : `M 0 ${Math.min(...origins)} V ${Math.max(...origins)}`
+  const stem = single ? '' : `M 0 ${origin(0)} V ${origin(rows.length - 1)}`
   const branches = rows.map((y, index) => ({
     path: pathFor(y, index),
     summary: /^(?:内容|导读)：/.test(props.children[index]?.label ?? ''),
@@ -59,7 +64,19 @@ const lines = computed(() => {
   }))
   const target = props.selectedChild === undefined ? undefined : rows[props.selectedChild]
   const active = target === undefined ? '' : pathFor(target, props.selectedChild ?? 0)
-  return { stem, branches, active }
+  if (branches.length <= batchThreshold) return { stem, branches, active, batch: null }
+  const paths = new Map<number, string[]>()
+  for (const branch of branches) {
+    const style = branch.summary ? 0 : (branch.index % 4) + 1
+    const group = paths.get(style) ?? []
+    if (!paths.has(style)) paths.set(style, group)
+    group.push(branch.path)
+  }
+  const batch = {
+    halo: branches.map(branch => branch.path).join(' '),
+    strokes: [...paths].map(([style, group]) => ({ style, path: group.join(' ') })),
+  }
+  return { stem, branches: [], active, batch }
 })
 </script>
 
@@ -68,6 +85,11 @@ const lines = computed(() => {
     <svg ref="canvas" class="tree-connection-canvas" focusable="false">
       <template v-if="lines">
         <path v-if="lines.stem" class="tree-connection-stem" :d="lines.stem" />
+        <template v-if="lines.batch">
+          <path class="tree-connection-halo" :d="lines.batch.halo" />
+          <path v-for="stroke in lines.batch.strokes" :key="stroke.style" class="tree-connection-branch is-batched"
+            :class="stroke.style ? `branch-tone-${stroke.style}` : 'is-summary-connection'" :d="stroke.path" />
+        </template>
         <!-- 先画完所有光晕再画线身：否则后一条线的光晕会盖住前面已画好的线。 -->
         <path v-for="branch in lines.branches" :key="`halo-${branch.index}`" class="tree-connection-halo" :d="branch.path" />
         <path

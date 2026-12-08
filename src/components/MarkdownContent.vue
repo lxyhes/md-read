@@ -5,7 +5,8 @@ import { renderMarkdownFragment } from '../markdown/fragment'
 import type { MarkdownUrlResolver } from '../markdown/shared'
 import type { ReaderRegion, ThemeManifest } from '../types'
 import AiWebMenu from './AiWebMenu.vue'
-import { canHighlightCode } from '../codeDisplay'
+import CodeFoldButton from './CodeFoldButton.vue'
+import { canHighlightCode, isLongCodeBlock } from '../codeDisplay'
 
 defineOptions({ inheritAttrs: false })
 
@@ -14,13 +15,16 @@ const emit = defineEmits<{ 'open-image': [image: HTMLImageElement]; 'search-term
 const root = ref<HTMLElement | null>(null)
 const searchTerms = shallowRef<{ term: string; anchor: HTMLElement }[]>([])
 const highlighted = ref<string>()
+const collapsibleCode = computed(() => Boolean(props.codeRegion && isLongCodeBlock(props.codeRegion.textContent)))
+const codeFolded = ref(collapsibleCode.value)
 const content = computed(() => props.source === undefined
   ? highlighted.value ?? props.html ?? ''
   : renderMarkdownFragment(props.source, props.resolveUrl))
 
-watch(() => [props.codeRegion, props.themeMode] as const, async ([region, mode], _, onCleanup) => {
+watch([() => props.codeRegion?.id, collapsibleCode], () => { codeFolded.value = collapsibleCode.value })
+watch(() => [props.codeRegion, props.themeMode, codeFolded.value] as const, async ([region, mode, folded], _, onCleanup) => {
   highlighted.value = undefined
-  if (!region || !canHighlightCode(region.textContent)) return
+  if (!region || folded || !canHighlightCode(region.textContent)) return
   let current = true
   onCleanup(() => { current = false })
   const { highlightCode } = await import('../highlight')
@@ -64,10 +68,23 @@ function openImage(event: MouseEvent) {
 </script>
 
 <template>
-  <div ref="root" v-bind="$attrs" v-html="content" @click="openImage" />
+  <div v-if="collapsibleCode" v-bind="$attrs" class="preview-code-disclosure">
+    <div class="code-toolbar">
+      <span class="code-language"><b>{{ codeRegion?.metadata?.language ?? 'text' }}</b></span>
+      <CodeFoldButton :expanded="!codeFolded" @toggle="codeFolded = !codeFolded" />
+    </div>
+    <div v-if="!codeFolded" ref="root" v-html="content" />
+  </div>
+  <div v-else ref="root" v-bind="$attrs" v-html="content" @click="openImage" />
   <template v-if="aiPreviews">
     <Teleport v-for="({ term, anchor }, index) in searchTerms" :key="index" :to="anchor">
       <AiWebMenu :previews="aiPreviews" :search-term="term" @select="emit('search-term', { term, model: $event })" />
     </Teleport>
   </template>
 </template>
+
+<style scoped>
+.preview-code-disclosure { margin-block: 12px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.preview-code-disclosure .code-toolbar { justify-content: space-between; }
+.preview-code-disclosure :deep(pre) { margin: 0; border: 0; border-radius: 0; }
+</style>

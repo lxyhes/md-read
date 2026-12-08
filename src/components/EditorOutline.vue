@@ -6,6 +6,17 @@ import AppIcon from './AppIcon.vue'
 const props = withDefaults(defineProps<{ document: ReaderDocument | null; cursor: number; open?: boolean }>(), { open: true })
 const emit = defineEmits<{ jump: [heading: HeadingItem]; toggle: [open: boolean] }>()
 const headings = computed(() => props.document?.headings ?? [])
+const headingKeys = computed(() => {
+  const occurrences = new Map<string, number>()
+  const documentId = props.document?.id ?? ''
+  return headings.value.map(heading => {
+    const label = `${heading.depth}:${heading.text}`
+    const occurrence = occurrences.get(label) ?? 0
+    occurrences.set(label, occurrence + 1)
+    // Source offsets move after edits, but the same visible heading can keep its button.
+    return `${documentId}:${occurrence}:${label}`
+  })
+})
 const minDepth = computed(() => Math.min(6, ...headings.value.map(heading => heading.depth)))
 const headingPositions = computed(() => {
   const positions = new Map(props.document?.regions.map(region => [region.id, region.sourceStart]))
@@ -24,7 +35,7 @@ const activeId = computed(() => {
   <details class="editor-draft-outline" :open="props.open" @toggle="emit('toggle', ($event.currentTarget as HTMLDetailsElement).open)">
     <summary><AppIcon name="reader" :size="14" /><span>大纲</span><small>{{ headings.length }} 个章节 · 当前草稿</small><AppIcon name="chevron-down" :size="13" /></summary>
     <nav v-if="headings.length" aria-label="编辑中的文档大纲">
-      <button v-for="heading in headings" :key="heading.id" type="button" :style="{ paddingInlineStart: `${12 + (heading.depth - minDepth) * 12}px` }" :aria-current="activeId === heading.id ? 'location' : undefined" @click="emit('jump', heading)">{{ heading.text }}</button>
+      <button v-for="(heading, index) in headings" :key="headingKeys[index]" type="button" :style="{ paddingInlineStart: `${12 + (heading.depth - minDepth) * 12}px` }" :aria-current="activeId === heading.id ? 'location' : undefined" @click="emit('jump', heading)">{{ heading.text }}</button>
     </nav>
     <p v-else>添加 Markdown 标题后，章节会显示在这里。</p>
   </details>
