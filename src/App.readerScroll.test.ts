@@ -160,3 +160,53 @@ it('resizes the two document columns and keeps the divider when their roles swap
     localStorage.clear()
   }
 })
+
+it('keeps the pending region scroll when a trailing wheel event arrives in the same gesture', async () => {
+  const pinia = createPinia()
+  const store = useReaderStore(pinia)
+  vi.spyOn(store, 'bootstrap').mockResolvedValue()
+  const source = Array.from({ length: 3 }, (_, index) => `## Heading ${index}\n\n${'paragraph text\n\n'.repeat(60)}`).join('\n')
+  await store.addOpenedFiles([{ path: 'focus-scroll.md', source }], { persist: false })
+
+  const host = document.body.appendChild(document.createElement('div'))
+  const app = createApp(App).use(pinia)
+  app.mount(host)
+  try {
+    const regions = await vi.waitFor(() => {
+      const blocks = [...host.querySelectorAll<HTMLElement>('.reader-viewport [data-region-id]')]
+      expect(blocks.length).toBeGreaterThanOrEqual(3)
+      return blocks
+    })
+    const viewport = host.querySelector<HTMLElement>('.reader-viewport')!
+    const target = regions[0]
+    const current = regions[1]
+
+    store.activeRegionId = current.dataset.regionId!
+    store.setMode('focus')
+    await nextTick()
+    expect(store.focusedRegionId).toBe(current.dataset.regionId)
+
+    Object.defineProperties(viewport, {
+      clientHeight: { value: 400, configurable: true },
+      scrollHeight: { value: 3000, configurable: true },
+    })
+    viewport.getBoundingClientRect = () => new DOMRect(0, 0, 900, 400)
+    viewport.scrollTop = 1200
+    // The focused block is short relative to the probe, the previous block is long.
+    current.getBoundingClientRect = () => new DOMRect(0, 100, 900, 800)
+    target.getBoundingClientRect = () => new DOMRect(0, -1000, 900, 800)
+
+    const wheelUp = () => viewport.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true, cancelable: true }))
+    wheelUp()
+    wheelUp() // trailing event of the same physical gesture
+    await nextTick()
+    await nextTick()
+
+    expect(store.focusedRegionId).toBe(target.dataset.regionId)
+    expect(viewport.scrollTop).toBeLessThan(1200)
+  } finally {
+    app.unmount()
+    host.remove()
+    localStorage.clear()
+  }
+})

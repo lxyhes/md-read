@@ -6899,6 +6899,15 @@ function onReaderWheel(event: WheelEvent) {
     readerScrollTargetId = null
     return
   }
+  // A region jump schedules its scroll in nextTick and keeps readerScrollTargetId
+  // set until that scroll is committed. Ignore trailing wheel events from the same
+  // gesture: they would clear the pending target while the DOM still reflects the
+  // previous scroll position, cancelling the jump so it appears to bounce back and
+  // only lands on the previous heading after a second scroll.
+  if (readerScrollTargetId !== null) {
+    event.preventDefault()
+    return
+  }
   const activeId = store.focusedRegionId ?? store.activeRegionId ?? regionAtScrollPosition(viewport, document.id)
   const active = [...viewport.querySelectorAll<HTMLElement>('[data-region-id]')].find((element) => element.dataset.regionId === activeId)
   const viewportRect = viewport.getBoundingClientRect()
