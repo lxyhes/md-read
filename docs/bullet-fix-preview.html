@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>列表双圆点 · 修复说明</title>
+<style>
+  :root{
+    --bg:#eaf1f0;--raised:#fffefa;--ink:#243c46;--muted:#52686f;--accent:#2f7d74;
+    --mint:#d9ede6;--border:#c9dbd6;--grid:radial-gradient(circle at 1px 1px,rgb(47 125 116 / 12%) 1.1px,transparent 1.2px);
+    --panel-line:color-mix(in srgb,var(--accent) 42%,var(--raised));
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;line-height:1.7}
+  .wrap{max-width:860px;margin:0 auto;padding:40px 24px 60px}
+  h1{font-size:25px;margin:0 0 6px}
+  .lede{color:var(--muted);font-size:14px;margin:0 0 26px}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+  .card{border:1px solid var(--border);border-radius:14px;overflow:hidden;background:var(--raised)}
+  .card h2{font-size:14px;margin:0;padding:11px 15px;border-bottom:1px solid var(--border);background:color-mix(in srgb,var(--surface,#f5f8f6) 80%,var(--bg))}
+  .card.bad h2{background:#fdece8;color:#a04032}
+  .card.good h2{background:var(--mint);color:var(--accent)}
+  .paper{background:var(--grid),var(--raised);background-size:22px 22px;padding:18px 20px}
+  .listbox{margin:0;padding:12px 16px 12px 34px;border:1px dashed var(--panel-line);border-radius:12px 17px 13px 15px / 16px 11px 15px 10px;background:color-mix(in srgb,var(--mint) 26%,var(--raised))}
+  .listbox ul{margin:0;padding-left:22px}
+  .listbox li{margin:5px 0;font-size:14px}
+  /* 修复前：li 与 p 的 marker 颜色不同 → 一绿一黑两个点 */
+  .bad .listbox li::marker{color:var(--accent)}
+  .bad .listbox li > p::marker{color:var(--ink)}
+  /* 修复后：统一薄荷色 */
+  .good .listbox li::marker,
+  .good .listbox li > p::marker{color:var(--accent)}
+  .listbox li p{margin:0}
+  .note{margin-top:22px;border:1px solid var(--border);border-radius:12px;padding:16px 18px;background:var(--raised);font-size:13px}
+  .note b{color:var(--accent)}
+  code{font-family:Consolas,monospace;background:color-mix(in srgb,var(--mint) 50%,var(--raised));padding:1px 5px;border-radius:4px;font-size:12px}
+</style></head>
+<body>
+<div class="wrap">
+  <h1>列表「双圆点」修复</h1>
+  <p class="lede">你截图里每行前面的薄荷点 + 黑点，根因是 <code>li::marker</code> 与 <code>li &gt; p::marker</code> 颜色不一致。修复后统一为薄荷色，每行只剩一个点。</p>
+  <div class="grid">
+    <div class="card bad">
+      <h2>修复前 · 一绿一黑两个点</h2>
+      <div class="paper"><div class="listbox"><ul>
+        <li><p><strong>实拍</strong>：口播、vlog、带货、探店等</p></li>
+        <li><p><strong>AI生成视频</strong>：文生视频、图生视频</p></li>
+        <li><p><strong>数字人</strong>：音频驱动人像对口型</p></li>
+      </ul></div></div>
+    </div>
+    <div class="card good">
+      <h2>修复后 · 统一的薄荷绿点</h2>
+      <div class="paper"><div class="listbox"><ul>
+        <li><p><strong>实拍</strong>：口播、vlog、带货、探店等</p></li>
+        <li><p><strong>AI生成视频</strong>：文生视频、图生视频</p></li>
+        <li><p><strong>数字人</strong>：音频驱动人像对口型</p></li>
+      </ul></div></div>
+    </div>
+  </div>
+  <div class="note">
+    <b>根因</b>：应用的列表 DOM 是 <code>&lt;li&gt;&lt;p&gt;…&lt;/p&gt;&lt;/li&gt;</code>。浏览器会把列表标记同时应用到 <code>li</code> 和其首个子元素 <code>p</code> 上。手账主题的 <code>li::marker</code> 是薄荷色，而基础样式 <code>.app-shell … ul &gt; li::marker</code> 的墨色落到了 <code>p</code> 的 marker 上——两个点、两种颜色，就暴露了。<br><br>
+    <b>修复</b>：主题规则同时覆盖 <code>li</code> 与 <code>li</code> 内首个子元素的 marker，统一为同一薄荷色（来自 <code>--accent</code>），并加 <code>!important</code> 保证优先级。
+  </div>
+</div>
+</body></html>

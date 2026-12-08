@@ -250,8 +250,18 @@
   color: inherit;
 }
 
-.app-shell.theme-sketch-notebook .reader-content .region-content :is(ul, ol) > li::marker {
-  color: color-mix(in srgb, var(--accent) 89%, var(--ink));
+/* 列表圆点：统一成薄荷色。
+ * 注意：应用内列表是 <li><p> 结构。若 li 的首个子元素在某些环境下被渲染成 list-item，
+ * 它会自己再画一个 marker（颜色/字号与 li 的不同），形成「一绿一黑两个点」。
+ * 因此这里既统一 marker 颜色，也直接关掉 li 内非列表子元素的 list-style——
+ * list-style 是继承属性，所以必须排除嵌套的 ul/ol，否则会连带吃掉嵌套列表的圆点。 */
+.app-shell.theme-sketch-notebook .reader-content .region-content :is(ul, ol) > li::marker,
+.app-shell.theme-sketch-notebook .reader-content .region-content :is(ul, ol) > li > :is(p, div, span)::marker {
+  color: color-mix(in srgb, var(--accent) 89%, var(--ink)) !important;
+}
+
+.app-shell.theme-sketch-notebook .reader-content .region-content :is(ul, ol) > li > :not(ul):not(ol) {
+  list-style: none;
 }
 
 .theme-preview-sketch-notebook h4 {
@@ -439,4 +449,113 @@
 /* 代码块语言标签在紧凑模式下贴近卡片顶边 */
 .app-shell.theme-sketch-notebook:not(.is-focus) .reader-content .code-frame::before {
   top: 8px;
+}
+
+/* ===== 提示块 / 公式 / 脚注 / 步骤列表 / 行内小标签的手账化 =====
+ * 这一批组件此前完全没有主题样式，风格会在这些地方断掉。
+ * 原则：保留语义色（提示块的成功/警告、步骤的编号），只换质感——
+ * 手工不规则圆角、虚线描边、纸张偏移阴影，与列表框/表格/代码块保持同一套语言。
+ */
+
+/* 提示块：便签卡片。左侧保留语义色条，其余三边改虚线，像贴在纸上的便签 */
+.app-shell.theme-sketch-notebook .reader-content .region-content .markdown-callout {
+  border: 1px dashed var(--notebook-panel-line);
+  border-inline-start: 4px solid var(--callout-accent);
+  border-radius: 11px 15px 12px 14px / 14px 11px 15px 12px;
+  box-shadow: 3px 3px var(--notebook-panel-shadow);
+}
+.app-shell.theme-sketch-notebook .reader-content .region-content .callout-title {
+  padding: 11px 16px 4px;
+  color: color-mix(in srgb, var(--callout-accent) 78%, var(--ink));
+  font-family: var(--notebook-pen);
+  letter-spacing: .1em;
+}
+.app-shell.theme-sketch-notebook .reader-content .region-content .callout-body {
+  padding: 0 16px 12px;
+}
+
+/* 公式块：淡薄荷底 + 虚线边，和表格/代码块同属「贴在纸上的卡片」 */
+.app-shell.theme-sketch-notebook .reader-content .region-content .math-block {
+  border: 1px dashed var(--notebook-panel-line);
+  border-radius: 12px 9px 13px 10px / 10px 12px 9px 13px;
+  background: var(--notebook-paper-tint);
+  box-shadow: 3px 3px var(--notebook-panel-shadow);
+}
+
+/* 脚注：分隔线改成手绘虚线，标题用手账笔，正文引用号做成荧光小标签 */
+.app-shell.theme-sketch-notebook .reader-content .region-content .markdown-footnotes {
+  border-top: 2px dashed color-mix(in srgb, var(--accent) 34%, var(--notebook-paper-tint));
+}
+.app-shell.theme-sketch-notebook .reader-content .region-content .markdown-footnotes h4 {
+  color: color-mix(in srgb, var(--accent) 82%, var(--ink));
+  font-family: var(--notebook-pen);
+}
+.app-shell.theme-sketch-notebook .reader-content .region-content .footnote-ref {
+  padding: 0 .3em;
+  border-radius: .4em .5em .35em .45em;
+  background: color-mix(in srgb, var(--notebook-yellow) 72%, transparent);
+  color: color-mix(in srgb, var(--notebook-ray) 72%, var(--ink));
+  text-decoration: none;
+}
+.app-shell.theme-sketch-notebook .reader-content .region-content .footnote-backref {
+  color: color-mix(in srgb, var(--accent) 78%, var(--ink));
+}
+
+/* 步骤列表：基础样式写死了绿色 #57b560 / #83b573，这里改由主题 accent 派生，
+ * 编号圆点保留手绘描边，步骤标签换成荧光笔底 */
+.app-shell.theme-sketch-notebook .reader-content .region-content .markdown-steps > ol {
+  border: 1px dashed var(--notebook-panel-line);
+  border-radius: 12px 15px 13px 16px / 15px 12px 16px 13px;
+  background: var(--notebook-paper-tint);
+}
+.app-shell.theme-sketch-notebook .reader-content .region-content .markdown-steps > ol > li {
+  border: 1px solid var(--notebook-panel-line);
+  border-radius: 10px 8px 11px 9px / 9px 11px 8px 10px;
+  background: var(--surface-raised);
+}
+.app-shell.theme-sketch-notebook .reader-content .region-content .markdown-steps > ol > li::before {
+  background: var(--accent);
+  -webkit-text-stroke: .8px color-mix(in srgb, var(--accent) 52%, var(--ink));
+}
+.app-shell.theme-sketch-notebook .reader-content .region-content .markdown-steps .step-label {
+  background: linear-gradient(transparent 55%, color-mix(in srgb, var(--notebook-yellow) 74%, transparent) 55%);
+}
+
+/* 行内小标签：kbd 做成按键便签，上下标与删除线用主题派生色 */
+.app-shell.theme-sketch-notebook .reader-content .region-content kbd {
+  padding: .1em .42em .14em;
+  border: 1px solid color-mix(in srgb, var(--notebook-ray) 46%, var(--notebook-paper-tint));
+  border-bottom-width: 2px;
+  border-radius: .35em .45em .4em .5em;
+  background: var(--surface-raised);
+  color: var(--ink);
+  font: 600 .82em var(--mono);
+}
+.app-shell.theme-sketch-notebook .reader-content .region-content :is(sub, sup) {
+  color: color-mix(in srgb, var(--accent) 72%, var(--ink));
+  font-size: .72em;
+}
+.app-shell.theme-sketch-notebook .reader-content .region-content del {
+  color: var(--muted);
+  text-decoration-color: color-mix(in srgb, var(--notebook-ray) 72%, transparent);
+  text-decoration-thickness: 2px;
+}
+
+/* AI 搜索词：悬停时像被荧光笔划过 */
+.app-shell.theme-sketch-notebook .reader-content .wechat-search-term {
+  border-radius: .3em .4em .3em .45em;
+}
+.app-shell.theme-sketch-notebook .reader-content .wechat-search-term:hover {
+  background: color-mix(in srgb, var(--notebook-yellow) 58%, transparent);
+}
+
+/* 选中文字：荧光笔黄，保持手账里「划重点」的一致体验 */
+.app-shell.theme-sketch-notebook .reader-content ::selection {
+  background: var(--notebook-yellow);
+  color: var(--ink);
+}
+
+/* 滚动条：跟随主题 accent，避免默认灰色打断点阵纸 */
+.app-shell.theme-sketch-notebook .reader-viewport {
+  scrollbar-color: color-mix(in srgb, var(--accent) 34%, transparent) transparent;
 }

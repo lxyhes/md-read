@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>手绘手账 · 第三轮打磨预览</title>
+<link rel="stylesheet" href="/src/styles/reader.css?direct">
+<link rel="stylesheet" href="/src/styles/sketch-notebook.css?direct">
+<style>
+  /* 主题 token：与 src/themes.ts 中 sketch-notebook 完全一致 */
+  .app-shell.theme-sketch-notebook {
+    --app-bg: #eaf1f0;
+    --surface: #f5f8f6;
+    --surface-raised: #fffefa;
+    --ink: #243c46;
+    --muted: #52686f;
+    --accent: #2f7d74;
+    --accent-soft: #dcece7;
+    --border: #c9dbd6;
+    --code-bg: #eef4f2;
+    --reader-width: 1000px;
+    --reader-size: 18px;
+    --reader-leading: 1.82;
+    --reader-gap: 22px;
+    --reader-font: "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+    --ui-font: "Aptos", "Segoe UI", sans-serif;
+    --mono: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+    display: block;
+    height: auto;
+    overflow: visible;
+    background: var(--app-bg);
+    font-family: var(--reader-font);
+    color: var(--ink);
+  }
+  .app-shell.theme-sketch-notebook .reader-viewport {
+    overflow: visible;
+    padding: 28px 0 60px;
+  }
+  .app-shell.theme-sketch-notebook .reader-content {
+    width: min(880px, calc(100% - 56px));
+    padding: 0;
+  }
+  .app-shell.theme-sketch-notebook .reader-markdown {
+    border-radius: 14px;
+  }
+  .page-head {
+    max-width: 880px;
+    margin: 0 auto;
+    padding: 30px 28px 4px;
+  }
+  .page-head .kicker {
+    display: inline-block;
+    padding: 3px 10px;
+    border-radius: 6px 9px 7px 8px;
+    background: #ffecad;
+    color: #7a5a1e;
+    font-size: 12px;
+    letter-spacing: .08em;
+  }
+  .page-head h1 {
+    margin: 12px 0 6px;
+    font-size: 26px;
+    font-weight: 600;
+    color: #243c46;
+  }
+  .page-head p {
+    margin: 0;
+    color: #52686f;
+    font-size: 14px;
+    line-height: 1.7;
+  }
+  .tag-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 14px;
+  }
+  .tag-row span {
+    padding: 4px 10px;
+    border: 1px dashed #c9dbd6;
+    border-radius: 8px 11px 9px 12px;
+    background: #fffefa;
+    color: #2f7d74;
+    font-size: 12px;
+  }
+  .demo-label {
+    margin: 30px 0 8px;
+    color: #52686f;
+    font-size: 12px;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+  }
+  .sel-demo {
+    padding: 0 .15em;
+    background: #ffecad;
+    color: #243c46;
+    border-radius: 3px;
+  }
+  .plain-note {
+    margin: 8px 0 0;
+    color: #52686f;
+    font-size: 13px;
+    line-height: 1.7;
+  }
+</style>
+</head>
+<body>
+
+<div class="page-head">
+  <span class="kicker">第三轮打磨 · P3</span>
+  <h1>手绘手账：补齐最后一批组件</h1>
+  <p>这一页用项目真实的 <code>reader.css</code> + <code>sketch-notebook.css</code> 渲染，不是手写 mockup。下列组件此前完全没有主题样式，风格会在这些地方断掉。</p>
+  <div class="tag-row">
+    <span>提示块 Callout</span>
+    <span>数学公式</span>
+    <span>脚注</span>
+    <span>步骤列表</span>
+    <span>kbd / 上下标 / 删除线</span>
+    <span>选中色</span>
+    <span>AI 搜索词</span>
+  </div>
+</div>
+
+<div class="app-shell theme-sketch-notebook">
+  <div class="reader-viewport">
+    <div class="reader-content">
+      <div class="reader-markdown">
+        <div class="region-content">
+
+          <div class="demo-label">提示块 · 三种语义</div>
+          <article class="region-block region-paragraph"><div class="region-content"><div>
+            <div class="markdown-callout callout-tip">
+              <div class="callout-title">提示</div>
+              <div class="callout-body"><p>手账里最常用的一类便签：左侧保留语义色条，其余三边改成虚线，像贴在纸上的便签。</p></div>
+            </div>
+            <div class="markdown-callout callout-warning">
+              <div class="callout-title">注意</div>
+              <div class="callout-body"><p>警告色同样只换质感、不换语义，橙色条仍然醒目。</p></div>
+            </div>
+            <div class="markdown-callout">
+              <div class="callout-title">补充</div>
+              <div class="callout-body"><p>默认类型走主题 accent，落在薄荷绿上。</p></div>
+            </div>
+          </div></div></article>
+
+          <div class="demo-label">数学公式块</div>
+          <article class="region-block region-math"><div class="region-content"><div>
+            <div class="math-block">
+              <math xmlns="http://www.w3.org/1998/Math/MathML" display="block">
+                <mrow><mi>E</mi><mo>=</mo><mi>m</mi><msup><mi>c</mi><mn>2</mn></msup></mrow>
+              </math>
+            </div>
+          </div></div></article>
+
+          <div class="demo-label">步骤列表 · 编号改由主题 accent 派生</div>
+          <article class="region-block region-list"><div class="region-content"><div>
+            <div class="markdown-steps">
+              <ol>
+                <li><p>先把手账的<strong class="step-label">点阵纸</strong>铺开，确定留白。</p></li>
+                <li><p>再贴上<strong class="step-label">和纸胶带</strong>，标出这一页的主题。</p></li>
+                <li><p>最后用荧光笔划重点，正文保持清晰字体。</p></li>
+              </ol>
+            </div>
+          </div></div></article>
+
+          <div class="demo-label">行内小标签</div>
+          <article class="region-block region-paragraph"><div class="region-content"><div>
+            <p>按 <kbd>Ctrl</kbd> + <kbd>F</kbd> 搜索；水的化学式是 H<sub>2</sub>O，质能方程是 E=mc<sup>2</sup>；<del>这一段已废弃</del>，改用新的写法。</p>
+            <p>正文里的 <span class="sel-demo">选中文字会是荧光笔黄</span>，和手账里划重点的体验一致。</p>
+            <p>AI 搜索词：<button type="button" class="wechat-search-term">手绘手账</button>（鼠标悬停时像被荧光笔划过）</p>
+          </div></div></article>
+
+          <div class="demo-label">脚注</div>
+          <article class="region-block region-paragraph"><div class="region-content"><div>
+            <p>点阵纸比方格纸更透气，长时间阅读不容易被网格干扰<a class="footnote-ref" href="#fn1">1</a>。</p>
+            <div class="markdown-footnotes">
+              <h4>脚注</h4>
+              <ol>
+                <li id="fn1"><p>22px 点阵、1.1px 圆点、12% 透明度，是这一版手账纸的基准参数。<a class="footnote-backref" href="#fn1">↩</a></p></li>
+              </ol>
+            </div>
+          </div></div></article>
+
+          <div class="demo-label">已打磨的组件（对照）</div>
+          <article class="region-block region-heading"><div class="region-content"><h2>标题与和纸胶带</h2></div></article>
+          <article class="region-block region-list"><div class="region-content"><div>
+            <ul>
+              <li><p><strong>实拍</strong>：口播、vlog、带货、探店等</p></li>
+              <li><p><strong>AI生成视频</strong>：文生视频、图生视频、AI短剧</p></li>
+            </ul>
+          </div></div></article>
+          <article class="region-block region-blockquote"><div class="region-content"><div>
+            <blockquote><p>换个场景，这条结论还成立吗？</p></blockquote>
+          </div></div></article>
+          <article class="region-block region-table"><div class="region-content">
+            <div class="table-region">
+              <div class="table-scroll">
+                <table>
+                  <thead><tr><th>组件</th><th>质感</th></tr></thead>
+                  <tbody>
+                    <tr><td>提示块</td><td>便签 + 虚线</td></tr>
+                    <tr><td>公式块</td><td>薄荷底卡片</td></tr>
+                    <tr><td>脚注</td><td>荧光小标签</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div></article>
+
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<p class="plain-note" style="max-width:880px;margin:0 auto;padding:0 28px 40px;">
+  说明：以上全部由真实 CSS 渲染。刷新运行中的应用即可看到效果。
+</p>
+
+</body>
+</html>
