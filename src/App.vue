@@ -3523,7 +3523,7 @@ async function exportHtmlSource(document: ReaderDocument, styled = true, include
   const source = await prepareExportDiagrams(document.source, exportAppContext)
   const assets = await rasterizeExportImages(await readMarkdownExportAssets(document.path, source))
   return createPortableHtml(document.title, source, assets, styled ? createExportCss(store.activeTheme, store.readerSettings) : '',
-    includePreviewOutline ? document.headings : undefined)
+    includePreviewOutline ? document.headings : undefined, store.activeTheme?.manifest.id)
 }
 
 async function showReaderHtmlPreview() {

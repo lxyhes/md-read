@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>导出预览</title><style>:root{--app-bg:#eaf1f0;--surface:#f5f8f6;--surface-raised:#fffefa;--ink:#243c46;--muted:#52686f;--accent:#2f7d74;--accent-soft:#dcece7;--border:#c9dbd6;--code-bg:#eef4f2;--reader-width:1000px;--reader-size:18px;--reader-leading:1.86;--reader-gap:22px;--reader-font:"Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;--primary-3:47, 125, 116;--primary-5:47, 125, 116;--primary-6:47, 125, 116;--primary-7:47, 125, 116}
+*{box-sizing:border-box}body{margin:0;padding:40px 24px;background:var(--surface-raised);color:var(--ink);font:var(--reader-size)/var(--reader-leading) var(--reader-font)}
+main{max-width:var(--reader-width);margin:auto}h1,h2,h3,h4,h5,h6{line-height:1.35;margin:1.5em 0 .65em;break-after:avoid}p,ul,ol,blockquote,pre,table{margin:0 0 var(--reader-gap)}
+a{color:var(--accent);text-underline-offset:.2em}img,video,svg{max-width:100%;height:auto}pre{white-space:pre-wrap;overflow:auto;padding:16px;background:var(--code-bg);border-radius:6px}code{font-family:ui-monospace,Consolas,monospace}
+blockquote{margin-left:0;border-left:3px solid var(--accent);padding:12px 20px;background:var(--surface);color:var(--muted)}table{width:100%;border-collapse:collapse}th,td{padding:8px 12px;border:1px solid var(--border);text-align:left}th{background:var(--surface)}
+.table-scroll{overflow:auto}.math-block{overflow:auto;text-align:center;margin:1.5em 0}.reader-comparison-layout{display:grid;grid-template-columns:max-content auto max-content;column-gap:28px;box-sizing:border-box;width:fit-content;max-width:100%;margin:0 0 var(--reader-gap);align-items:start}.reader-comparison-column{display:grid;gap:3px;min-width:0;color:var(--ink);line-height:1.45}.reader-comparison-column strong{font-weight:700}.reader-comparison-operator{padding-top:1px;color:var(--ink);font-weight:700}.markdown-footnotes{border-top:1px solid var(--border);margin-top:2em;padding-top:1em;font-size:.9em}.task-item{list-style:none}.task-checkbox{display:inline-block;width:1.15em;height:1.15em;border:1px solid var(--accent);margin-right:.5em;text-align:center;line-height:1.1em}mark{background:var(--accent-soft);color:var(--ink)}
+@media(max-width:600px){body{padding:24px 16px}}@media print{body{padding:0}pre,figure{break-inside:avoid}}
+
+body.theme-sketch-notebook{
+  --_paper:#fffefa;--_dot:rgb(47 125 116 / 10%);
+  --_yellow:#ffecad;--_yellow-soft:#fff7dc;--_ray:#c79a4b;
+  --_mint:#d9ede6;--_blue:#dcebe8;--_violet:#eae4f3;--_tint:#f2f9f6;
+  --_line:color-mix(in srgb,var(--accent) 42%,var(--_paper));
+  --_shadow:color-mix(in srgb,var(--accent) 11%,transparent);
+  --_pen:"Microsoft YaHei","PingFang SC","Hiragino Sans GB",var(--reader-font);
+  background-image:radial-gradient(circle at 1px 1px,var(--_dot) 1.1px,transparent 1.2px),radial-gradient(ellipse at 0% 0%,rgb(196 226 216 / 32%),transparent 62%);
+  background-size:22px 22px,auto;background-color:var(--_paper);
+}
+body.theme-sketch-notebook main{max-width:var(--reader-width)}
+body.theme-sketch-notebook :is(h1,h2,h3,h4,h5,h6){
+  width:fit-content;max-width:100%;position:relative;isolation:isolate;
+  font-family:var(--_pen);font-weight:600;letter-spacing:.02em;line-height:1.45;
+  padding:.18em .46em .14em;margin:1.4em 0 .7em;color:var(--ink)
+}
+body.theme-sketch-notebook :is(h1,h2,h3,h4,h5,h6)::after{
+  content:"";position:absolute;z-index:-1;inset:.08em 0;
+  border-radius:.5em .3em .45em .28em / .32em .42em .26em .38em;
+  background:linear-gradient(174deg,transparent 10%,var(--_yellow) 14% 85%,transparent 92%)
+}
+body.theme-sketch-notebook h1{padding-inline-end:1em}
+body.theme-sketch-notebook h1::before{
+  content:"";position:absolute;z-index:1;inset:-.1em auto auto .14em;width:1.3em;height:.32em;
+  border:1px solid color-mix(in srgb,var(--_ray) 30%,transparent);border-radius:2px 3px;
+  background:color-mix(in srgb,var(--_yellow) 90%,transparent);transform:rotate(-7deg)
+}
+body.theme-sketch-notebook h1::after{background:linear-gradient(174deg,transparent 9%,var(--_yellow-soft) 12% 87%,transparent 93%)}
+body.theme-sketch-notebook h2::after,body.theme-sketch-notebook h3::after{
+  border:1px solid var(--_line);
+  background:linear-gradient(173deg,var(--_tint) 4%,var(--_mint) 15% 76%,var(--_tint) 96%);
+  box-shadow:2px 2px var(--_shadow)
+}
+body.theme-sketch-notebook h3::after{background:linear-gradient(173deg,#f4f0fa 4%,var(--_violet) 17% 78%,#f4f0fa 96%)}
+body.theme-sketch-notebook h4::after,body.theme-sketch-notebook h5::after,body.theme-sketch-notebook h6::after{
+  inset-block:50% .07em;background:linear-gradient(179deg,var(--_blue) 20%,var(--_blue) 88%,transparent)
+}
+body.theme-sketch-notebook ul,body.theme-sketch-notebook ol{
+  padding:.6em .95em .62em 2.15em;border:1px dashed var(--_line);
+  border-radius:12px 17px 13px 15px / 16px 11px 15px 10px;background:var(--_tint)
+}
+body.theme-sketch-notebook li.task-item{list-style:none}
+body.theme-sketch-notebook .task-checkbox{
+  border:1px solid color-mix(in srgb,var(--_ray) 58%,var(--_paper));border-radius:3px 4px 3px 4px;
+  background:color-mix(in srgb,var(--_yellow) 22%,var(--_paper))
+}
+body.theme-sketch-notebook blockquote{
+  width:fit-content;max-width:100%;position:relative;margin-left:0;padding:.6em .98em !important;
+  border:1px solid var(--_line) !important;border-radius:15px 20px 14px 12px / 14px 15px 11px 16px !important;
+  background:color-mix(in srgb,var(--_mint) 52%,var(--_paper)) !important;color:var(--ink);
+  box-shadow:2px 2px var(--_shadow)
+}
+body.theme-sketch-notebook blockquote p{margin:0}
+body.theme-sketch-notebook pre{
+  border:1px solid var(--_line);border-radius:12px 8px 13px 9px / 9px 11px 8px 12px;
+  background:var(--code-bg);box-shadow:3px 3px var(--_shadow);padding:14px 16px
+}
+body.theme-sketch-notebook :not(pre) > code{
+  border-radius:.2em .35em;background:var(--_yellow-soft);padding:.08em .25em
+}
+body.theme-sketch-notebook .table-scroll{
+  border:1px solid var(--_line);border-radius:11px 8px 12px 9px / 8px 10px 7px 11px;
+  background:var(--_tint);box-shadow:3px 3px var(--_shadow);overflow:hidden
+}
+body.theme-sketch-notebook table{border-collapse:collapse;width:100%;margin:0}
+body.theme-sketch-notebook th,body.theme-sketch-notebook td{border-color:var(--_line);text-align:left}
+body.theme-sketch-notebook th{background:color-mix(in srgb,var(--_violet) 34%,var(--_paper))}
+body.theme-sketch-notebook mark{
+  background:linear-gradient(177deg,transparent 23%,var(--_yellow) 26% 89%,transparent 94%);color:var(--ink)
+}
+body.theme-sketch-notebook a{color:var(--accent);text-decoration-color:color-mix(in srgb,var(--accent) 55%,transparent)}
+body.theme-sketch-notebook hr{
+  border:0;border-top:2px dashed color-mix(in srgb,var(--accent) 42%,var(--_paper));margin:2em 0
+}
+@media print{body.theme-sketch-notebook{background-image:none;background-color:#fff}}
+
+</style></head><body class="app-shell theme-sketch-notebook"><main id="write" class="reader-content region-content"><h1 id="moyue-heading-1">在文字中，遇见更大的世界</h1><p>墨阅把 Markdown 变成安静的阅读空间，支持<strong>粗体</strong>、<em>斜体</em> 与 <a href="https://example.com" target="_blank" rel="noreferrer">链接</a>。</p><blockquote class="markdown-single-line-quote"><p>换个场景，这条结论还成立吗？</p></blockquote><h2 id="moyue-heading-2">待办清单</h2><ul><li class="task-item is-checked"><span class="task-checkbox" role="checkbox" aria-checked="true">✓</span><p>用自己的话写下最重要的结论</p></li><li class="task-item is-unchecked"><span class="task-checkbox" role="checkbox" aria-checked="false"></span><p>记下一个可以动手验证的例子</p></li></ul><h2 id="moyue-heading-3">代码片段</h2><pre><code data-language="js">const focus = region =&gt; reader.enter(focus)</code></pre><p>行内代码 <code>npm run dev</code> 也有便签底。</p><h2 id="moyue-heading-4">数据表格</h2><div class="table-scroll"><table><thead><tr><th>主题</th><th>主色</th><th>场景</th></tr></thead><tbody><tr><td>手绘手账</td><td>薄荷绿</td><td>轻快阅读</td></tr><tr><td>静默苔原</td><td>苔绿</td><td>长文阅读</td></tr></tbody></table></div><p><mark>荧光标记</mark> 依然醒目。</p><hr /><p>文档结束。</p></main></body></html>

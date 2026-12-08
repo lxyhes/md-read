@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>手绘手账 · P2 打磨预览</title>
+<style>
+  :root{
+    --bg:#eaf1f0; --surface:#f5f8f6; --raised:#fffefa; --ink:#243c46;
+    --muted-old:#5c757c; --muted:#52686f; --accent:#2f7d74; --accent-soft:#dcece7;
+    --border:#c9dbd6; --code-bg:#eef4f2;
+    --yellow:#ffecad; --yellow-soft:#fff7dc; --ray:#c79a4b;
+    --mint:#d9ede6; --violet:#eae4f3; --tint:#f2f9f6;
+    --panel-line:color-mix(in srgb,var(--accent) 42%,var(--raised));
+    --panel-shadow:color-mix(in srgb,var(--accent) 11%,transparent);
+    --grid:radial-gradient(circle at 1px 1px,rgb(47 125 116 / 12%) 1.1px,transparent 1.2px);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;line-height:1.7}
+  .wrap{max-width:920px;margin:0 auto;padding:40px 24px 64px}
+  h1{font-size:26px;margin:0 0 6px;letter-spacing:.02em}
+  .lede{color:var(--muted);margin:0 0 32px;font-size:14px}
+  .sec{margin-top:36px}
+  .sec h2{font-size:16px;margin:0 0 4px;display:flex;align-items:center;gap:9px}
+  .tag{font:600 11px/1 var(--ui-font,monospace);letter-spacing:.08em;padding:5px 8px;border-radius:6px 4px 6px 4px;background:var(--yellow);color:#6d5416}
+  .sec .desc{color:var(--muted);font-size:13px;margin:0 0 16px}
+  .panel{border:1px solid var(--border);border-radius:14px;background:var(--raised);padding:22px}
+
+  /* ===== P2-a 主题卡片：完全复刻应用内 DOM 与选择器链 ===== */
+  .fake-shell{display:flex;gap:20px;flex-wrap:wrap}
+  .theme-card{position:relative;width:260px;overflow:hidden;border:1px solid var(--border);border-radius:13px;background:var(--raised);box-shadow:0 6px 20px color-mix(in srgb,var(--accent) 9%,transparent);padding:0}
+  .theme-card.selected{border-color:var(--accent)}
+  .theme-swatch{position:relative;min-height:182px;padding:16px 17px 17px;overflow:hidden;isolation:isolate;background:var(--grid),var(--raised);background-size:11px 11px;color:var(--ink)}
+  .theme-swatch > *{position:relative;z-index:2}
+  .swatch-line{width:34px;height:2px;margin-bottom:8px;border-radius:0;background:var(--accent);opacity:.86}
+  .theme-card-kicker{display:block;color:var(--muted);font:12px/1.2 monospace;letter-spacing:.13em;opacity:.88}
+  .theme-card-mark{position:absolute;top:15px;right:17px;display:grid;place-items:center;width:36px;height:25px;color:var(--ink);font:600 17px/1 "Microsoft YaHei","PingFang SC",sans-serif;opacity:1;border-radius:8px 5px 7px 4px / 5px 8px 4px 7px;background:var(--yellow);box-shadow:0 11px 0 -8px var(--accent),0 17px 0 -9px var(--mint)}
+  .theme-card-copy{position:absolute;right:17px;bottom:17px;left:17px;display:grid;gap:4px}
+  .theme-card-copy strong{margin:0;color:var(--ink);font:400 31px/1 "Microsoft YaHei","PingFang SC",sans-serif;letter-spacing:.08em}
+  .theme-card-copy small{margin:0;color:var(--muted);font:12px/1.3 sans-serif;letter-spacing:.06em}
+  .theme-card-meta{min-height:39px;padding:10px 13px;border-top:1px solid color-mix(in srgb,var(--ink) 14%,transparent);background:color-mix(in srgb,var(--surface) 84%,var(--bg));display:flex;justify-content:space-between;font-size:12px;color:var(--muted)}
+  /* 气泡：复刻 sketch-notebook.css 中的 ::before/::after */
+  .theme-swatch::before{
+    position:absolute;z-index:1;top:30px;right:20px;bottom:auto;left:30px;width:auto;height:58px;opacity:1;
+    border:1px solid var(--panel-line);
+    border-radius:15px 19px 13px 17px / 17px 13px 18px 14px;
+    background:
+      linear-gradient(180deg,transparent 47%,color-mix(in srgb,var(--ray) 34%,transparent) 47% 53%,transparent 53%) 12px 0 / 72px 100% no-repeat,
+      linear-gradient(180deg,transparent 68%,color-mix(in srgb,var(--ray) 24%,transparent) 68% 74%,transparent 74%) 12px 0 / 52px 100% no-repeat,
+      color-mix(in srgb,var(--mint) 62%,var(--raised));
+    box-shadow:2px 3px var(--panel-shadow);transform:rotate(-2.5deg);content:"";
+  }
+  .theme-swatch::after{
+    position:absolute;z-index:1;top:82px;right:auto;bottom:auto;left:46px;width:13px;height:13px;
+    border-inline-end:1px solid var(--panel-line);border-block-end:1px solid var(--panel-line);border-radius:0 0 4px 0;
+    background:color-mix(in srgb,var(--mint) 62%,var(--raised));
+    transform:rotate(-2.5deg) skewY(-6deg);content:"";
+  }
+  .card-note{font-size:12px;color:var(--muted);margin-top:12px;padding-left:2px}
+
+  /* ===== P2-b 对比度对照 ===== */
+  .contrast{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .chip{border:1px solid var(--border);border-radius:10px;padding:16px;background:var(--raised)}
+  .chip .sample{font-size:13px;line-height:1.9}
+  .chip .meta{margin-top:10px;font:12px/1.5 monospace;color:var(--ink)}
+  .badge{display:inline-block;margin-top:6px;padding:3px 7px;border-radius:5px;font:600 11px/1 sans-serif}
+  .badge.warn{background:#fde8e4;color:#a04032}
+  .badge.good{background:var(--accent-soft);color:var(--accent)}
+
+  /* ===== P2-c 间距节奏 ===== */
+  .rhythm{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .col h3{font-size:13px;margin:0 0 10px;color:var(--muted);font-weight:600}
+  .demo{background:var(--grid),var(--raised);background-size:22px 22px;border:1px solid var(--border);border-radius:12px;padding:16px 18px}
+  .demo p{margin:0 0 5px;font-size:13px}
+  .demo code-block,.demo .cb{display:block;margin:9px 0 13px;padding:12px 14px;border:1px solid var(--panel-line);border-radius:12px 8px 13px 9px / 9px 11px 8px 12px;background:var(--code-bg);box-shadow:3px 3px var(--panel-shadow);font:12px/1.6 monospace;color:var(--ink)}
+  .demo .loose{margin-block:18px 22px}
+  .demo .tight{margin-block:9px 13px}
+  .foot{margin-top:30px;font-size:12px;color:var(--muted);border-top:1px solid var(--border);padding-top:14px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>手绘手账 · P2 打磨预览</h1>
+  <p class="lede">三项收尾细节的直观呈现：卡片预览、次要文字对比度、普通阅读模式的间距节奏。数据均取自主题真实 token。</p>
+
+  <!-- P2-a -->
+  <section class="sec">
+    <h2><span class="tag">P2-a</span> 主题卡片预览重做</h2>
+    <p class="desc">点阵纸底 + 右上角和纸胶带「记」字 + 中央薄荷对话气泡（带手写横线和尾巴）。气泡用两个伪元素绘制，不改动 Vue 卡片结构。</p>
+    <div class="panel">
+      <div class="fake-shell">
+        <button class="theme-card selected">
+          <div class="theme-swatch">
+            <span class="swatch-line"></span>
+            <span class="theme-card-kicker">点阵纸 · 薄荷</span>
+            <span class="theme-card-mark" aria-hidden="true">记</span>
+            <div class="theme-card-copy"><strong>手绘手账</strong><small>清新手账与柔和标记</small></div>
+          </div>
+          <div class="theme-card-meta"><span>手绘手账</span><span>当前使用</span></div>
+        </button>
+      </div>
+      <div class="card-note">↑ 真实 DOM 结构与选择器链复刻，与主题中心显示一致</div>
+    </div>
+  </section>
+
+  <!-- P2-b -->
+  <section class="sec">
+    <h2><span class="tag">P2-b</span> 次要文字对比度</h2>
+    <p class="desc">同一段说明文字，左侧为旧色，右侧为加深后的新色。背景均为纸张色 <code>#fffefa</code>。</p>
+    <div class="panel contrast">
+      <div class="chip">
+        <div class="sample" style="color:var(--muted-old)">换个场景，这条结论还成立吗？<br>次要文字用于说明与元信息。</div>
+        <div class="meta">旧 #5c757c · 4.85:1</div>
+        <span class="badge warn">刚过 AA 线</span>
+      </div>
+      <div class="chip">
+        <div class="sample" style="color:var(--muted)">换个场景，这条结论还成立吗？<br>次要文字用于说明与元信息。</div>
+        <div class="meta">新 #52686f · 5.83:1</div>
+        <span class="badge good">更稳，仍比正文浅</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- P2-c -->
+  <section class="sec">
+    <h2><span class="tag">P2-c</span> 普通阅读模式的间距节奏</h2>
+    <p class="desc">手账主题在普通模式把段落压到 5px、列表压到 1px；代码块/表格原用默认大间距（18/22px、20/24px），节奏被打断。现在同步收紧到 9/13px，专注模式保持宽松不覆盖。</p>
+    <div class="panel rhythm">
+      <div class="col">
+        <h3>修复前 · 代码块 18/22px</h3>
+        <div class="demo">
+          <p>这是一段正文，段落间距被压到 5px。</p>
+          <p>下一段紧跟着，节奏很紧凑。</p>
+          <span class="cb loose">const focus = region =&gt; reader.enter(focus)</span>
+          <p>代码块却突然拉开一大截空白。</p>
+        </div>
+      </div>
+      <div class="col">
+        <h3>修复后 · 代码块 9/13px</h3>
+        <div class="demo">
+          <p>这是一段正文，段落间距被压到 5px。</p>
+          <p>下一段紧跟着，节奏很紧凑。</p>
+          <span class="cb tight">const focus = region =&gt; reader.enter(focus)</span>
+          <p>代码块跟着收紧，节奏一气呵成。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div class="foot">手绘手账 v1.1.0 · P2 收尾打磨 · 所有派生色从主题 token 计算</div>
+</div>
+</body>
+</html>

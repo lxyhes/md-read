@@ -16,7 +16,8 @@
   --notebook-paper-tint: #f2f9f6;
   --notebook-panel-line: color-mix(in srgb, var(--preview-accent, var(--accent)) 42%, var(--surface-raised));
   --notebook-panel-shadow: color-mix(in srgb, var(--preview-accent, var(--accent)) 11%, transparent);
-  --notebook-pen: "Kaiti SC", STKaiti, KaiTi, "Comic Sans MS", var(--reader-font);
+  /* 手账感由胶带、荧光笔与不规则边框承载；字体本身必须清晰，避免楷体在小字号下发虚 */
+  --notebook-pen: "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", var(--reader-font);
   --notebook-grid-line: rgb(47 125 116 / 12%);
   --notebook-grid: radial-gradient(circle at 1px 1px, var(--notebook-grid-line) 1.1px, transparent 1.2px);
   --notebook-paper: var(--notebook-grid), radial-gradient(ellipse at 0% 0%, rgb(196 226 216 / 32%), transparent 62%);
@@ -50,7 +51,8 @@
   padding: .18em .46em .14em;
   border-block-end: 0;
   font-family: var(--notebook-pen);
-  letter-spacing: .01em;
+  font-weight: 600;
+  letter-spacing: .02em;
   overflow-wrap: anywhere;
 }
 
@@ -276,9 +278,43 @@
   background-size: 11px 11px;
 }
 
-.app-shell:not(.is-focus) .themes-page .theme-card-sketch-notebook .theme-swatch::before,
+/* 主题卡预览：中央是一则薄荷对话气泡（带尾巴与手写线条），右上胶带"记"字保留。
+ * ::before 画气泡本体，::after 画气泡尾巴，二者都在点阵纸之上、文字之下。 */
+.app-shell:not(.is-focus) .themes-page .theme-card-sketch-notebook .theme-swatch::before {
+  position: absolute;
+  z-index: 1;
+  top: 30px;
+  right: 20px;
+  bottom: auto;
+  left: 30px;
+  width: auto;
+  height: 58px;
+  opacity: 1;
+  border: 1px solid var(--notebook-panel-line);
+  border-radius: 15px 19px 13px 17px / 17px 13px 18px 14px;
+  background:
+    linear-gradient(180deg, transparent 47%, color-mix(in srgb, var(--notebook-ray) 34%, transparent) 47% 53%, transparent 53%) 12px 0 / 72px 100% no-repeat,
+    linear-gradient(180deg, transparent 68%, color-mix(in srgb, var(--notebook-ray) 24%, transparent) 68% 74%, transparent 74%) 12px 0 / 52px 100% no-repeat,
+    color-mix(in srgb, var(--notebook-mint) 62%, var(--theme-surface-raised, #fffefa));
+  box-shadow: 2px 3px var(--notebook-panel-shadow);
+  transform: rotate(-2.5deg);
+  content: "";
+}
 .app-shell:not(.is-focus) .themes-page .theme-card-sketch-notebook .theme-swatch::after {
-  content: none;
+  position: absolute;
+  z-index: 1;
+  top: 82px;
+  right: auto;
+  bottom: auto;
+  left: 46px;
+  width: 13px;
+  height: 13px;
+  border-inline-end: 1px solid var(--notebook-panel-line);
+  border-block-end: 1px solid var(--notebook-panel-line);
+  border-radius: 0 0 4px 0;
+  background: color-mix(in srgb, var(--notebook-mint) 62%, var(--theme-surface-raised, #fffefa));
+  transform: rotate(-2.5deg) skewY(-6deg);
+  content: "";
 }
 
 .app-shell:not(.is-focus) .themes-page .theme-card-sketch-notebook .theme-card-mark,
@@ -314,4 +350,93 @@
 
 .ambience-option-sketch-notebook .ambience-preview i {
   display: none;
+}
+
+/* ===== 代码块 / 表格 / 链接 / 任务项的手账化 ===== */
+
+/* 代码块：剪贴画式卡片 + 手绘不规则圆角，语言标签像贴在角上的便签 */
+.app-shell.theme-sketch-notebook .reader-content .code-frame pre {
+  border: 1px solid var(--notebook-panel-line) !important;
+  border-radius: 12px 8px 13px 9px / 9px 11px 8px 12px !important;
+  box-shadow: 3px 3px var(--notebook-panel-shadow) !important;
+  background: var(--code-bg) !important;
+}
+.app-shell.theme-sketch-notebook .reader-content .code-frame::before {
+  padding: 4px 8px;
+  border-color: color-mix(in srgb, var(--notebook-ray) 42%, var(--notebook-paper-tint));
+  border-radius: .55em .3em .5em .32em;
+  background: var(--notebook-yellow);
+  color: color-mix(in srgb, var(--notebook-ray) 72%, var(--ink));
+  font-weight: 600;
+  letter-spacing: .04em;
+  box-shadow: 2px 2px var(--notebook-panel-shadow);
+}
+/* 行内代码：淡黄便签底 */
+.app-shell.theme-sketch-notebook .reader-content .region-content :is(p, li, td, th) code {
+  border-color: color-mix(in srgb, var(--notebook-ray) 38%, var(--notebook-paper-tint));
+  border-radius: .3em .45em .35em .4em;
+  background: var(--notebook-yellow-soft);
+  color: color-mix(in srgb, var(--notebook-ray) 65%, var(--ink));
+}
+
+/* 表格：薄荷底 + 不规则边框，表头用淡紫标记 */
+.app-shell.theme-sketch-notebook .reader-content .table-scroll {
+  border: 1px solid var(--notebook-panel-line);
+  border-radius: 12px 9px 13px 8px / 9px 12px 8px 11px;
+  background: var(--notebook-paper-tint);
+  box-shadow: 3px 3px var(--notebook-panel-shadow);
+}
+.app-shell.theme-sketch-notebook .reader-content .region-content :is(th, td) {
+  border-color: var(--notebook-panel-line) !important;
+}
+.app-shell.theme-sketch-notebook .reader-content .region-content thead th {
+  background: color-mix(in srgb, var(--notebook-violet) 46%, var(--surface-raised)) !important;
+  color: var(--ink) !important;
+  font-family: var(--notebook-pen);
+}
+.app-shell.theme-sketch-notebook .reader-content .region-content tbody tr:nth-child(even) td {
+  background: color-mix(in srgb, var(--notebook-mint) 30%, transparent) !important;
+}
+
+/* 链接：荧光笔式下划线，像手账里划的重点 */
+.app-shell.theme-sketch-notebook .reader-content .region-content a {
+  text-decoration-color: color-mix(in srgb, var(--notebook-ray) 60%, transparent) !important;
+  text-decoration-thickness: 2px !important;
+  text-underline-offset: 3px !important;
+  background: linear-gradient(180deg, transparent 68%, color-mix(in srgb, var(--notebook-yellow) 62%, transparent) 68%);
+}
+
+/* 任务项：手绘复选框，勾选后像盖章 */
+.app-shell.theme-sketch-notebook .reader-content .region-content .task-checkbox {
+  border-color: color-mix(in srgb, var(--notebook-ray) 60%, var(--notebook-paper-tint));
+  border-radius: 4px 5px 4px 5px / 5px 4px 5px 4px;
+  background: var(--surface-raised);
+}
+.app-shell.theme-sketch-notebook .reader-content .region-content .task-item.is-checked .task-checkbox {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--surface-raised);
+}
+
+/* 分隔线：虚线像手账里的分栏线 */
+.app-shell.theme-sketch-notebook .reader-content .region-content hr {
+  border: 0;
+  border-top: 2px dashed color-mix(in srgb, var(--accent) 42%, var(--notebook-paper-tint));
+}
+
+/* ===== 普通阅读模式（非专注）下的间距节奏 =====
+ * 段落/标题/列表已在上方压到 5px/1px，代码块与表格仍沿用 reader.css 的默认大间距
+ * （code-frame 18px/22px、table-scroll 20px/24px）。这里同步收紧，让手账的紧凑排版不被打断。
+ * 专注模式（.is-focus）刻意不覆盖，保留宽松呼吸感。
+ */
+.app-shell.theme-sketch-notebook:not(.is-focus) .reader-content .code-frame,
+.app-shell.theme-sketch-notebook:not(.is-focus) .reader-content .table-scroll {
+  margin-block: 9px 13px !important;
+}
+.app-shell.theme-sketch-notebook:not(.is-focus) .reader-content .region-content > div > blockquote {
+  margin-block-end: 11px !important;
+}
+/* 代码块语言标签在紧凑模式下贴近卡片顶边 */
+.app-shell.theme-sketch-notebook:not(.is-focus) .reader-content .code-frame::before {
+  top: 8px;
 }

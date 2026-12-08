@@ -2,6 +2,7 @@ import { liteAdaptor } from '@mathjax/src/js/adaptors/liteAdaptor.js'
 import { renderMarkdownFragment } from './parser'
 import { escapeHtml, type MdastNode } from './markdown/shared'
 import { cssVariables, defaultTokens } from './themes'
+import { themeExportCss } from './exportThemeStyles'
 import type { MoyueTheme } from './types'
 import type { MarkdownExportAsset } from './fileService'
 
@@ -14,6 +15,7 @@ a{color:var(--accent);text-underline-offset:.2em}img,video,svg{max-width:100%;he
 blockquote{margin-left:0;border-left:3px solid var(--accent);padding:12px 20px;background:var(--surface);color:var(--muted)}table{width:100%;border-collapse:collapse}th,td{padding:8px 12px;border:1px solid var(--border);text-align:left}th{background:var(--surface)}
 .table-scroll{overflow:auto}.math-block{overflow:auto;text-align:center;margin:1.5em 0}.reader-comparison-layout{display:grid;grid-template-columns:max-content auto max-content;column-gap:28px;box-sizing:border-box;width:fit-content;max-width:100%;margin:0 0 var(--reader-gap);align-items:start}.reader-comparison-column{display:grid;gap:3px;min-width:0;color:var(--ink);line-height:1.45}.reader-comparison-column strong{font-weight:700}.reader-comparison-operator{padding-top:1px;color:var(--ink);font-weight:700}.markdown-footnotes{border-top:1px solid var(--border);margin-top:2em;padding-top:1em;font-size:.9em}.task-item{list-style:none}.task-checkbox{display:inline-block;width:1.15em;height:1.15em;border:1px solid var(--accent);margin-right:.5em;text-align:center;line-height:1.1em}mark{background:var(--accent-soft);color:var(--ink)}
 @media(max-width:600px){body{padding:24px 16px}}@media print{body{padding:0}pre,figure{break-inside:avoid}}
+${themeExportCss(theme)}
 `
 }
 
@@ -39,12 +41,13 @@ export function embeddedImageAssets(tree: MdastNode, assets: readonly MarkdownEx
   return result
 }
 
-export function createPortableHtml(title: string, source: string, assets: readonly MarkdownExportAsset[], css = '', outline?: Parameters<typeof renderMarkdownFragment>[2]) {
+export function createPortableHtml(title: string, source: string, assets: readonly MarkdownExportAsset[], css = '', outline?: Parameters<typeof renderMarkdownFragment>[2], themeId?: string) {
   const urls = new Map(assets.map(asset => [asset.url, assetDataUrl(asset)]))
   const body = renderMarkdownFragment(source, url => urls.get(url) ?? url, outline)
   // Exported CSS remains data, even if an imported theme contains an HTML closing tag.
   const styles = css ? `<style>${css.replace(/</g, '\\3c ')}</style>` : ''
-  return `<!doctype html>\n<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title>${styles}</head><body class="app-shell"><main id="write" class="reader-content region-content">${body}</main></body></html>`
+  const themeClass = themeId && /^[a-z0-9_-]+$/i.test(themeId) ? ` theme-${themeId}` : ''
+  return `<!doctype html>\n<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title>${styles}</head><body class="app-shell${themeClass}"><main id="write" class="reader-content region-content">${body}</main></body></html>`
 }
 
 const xhtmlAdaptor = liteAdaptor()

@@ -33,8 +33,9 @@ export const builtInThemes: MoyueTheme[] = [
     builtIn: true,
     manifest: { schemaVersion: 1, id: 'sketch-notebook', name: '手绘手账', version: '1.1.0', author: 'Moyue', mode: 'light', description: '清新点阵纸、薄荷绿标记与柔和手账气泡，适合轻快的阅读与笔记', entry: { tokens: 'tokens.json', reader: 'reader.css', markdown: 'markdown.css', components: 'components.css' } },
     tokens: {
-      color: { appBackground: '#eaf1f0', surface: '#f5f8f6', surfaceRaised: '#fffefa', text: '#243c46', textMuted: '#5c757c', accent: '#2f7d74', accentSoft: '#dcece7', border: '#c9dbd6', codeBackground: '#eef4f2' },
-      reader: { ...defaultTokens.reader, fontFamily: '"Kaiti SC", STKaiti, KaiTi, "楷体", ' + defaultTokens.reader.fontFamily },
+      color: { appBackground: '#eaf1f0', surface: '#f5f8f6', surfaceRaised: '#fffefa', text: '#243c46', textMuted: '#52686f', accent: '#2f7d74', accentSoft: '#dcece7', border: '#c9dbd6', codeBackground: '#eef4f2' },
+      // 正文与标题均使用清晰字体，手账感由胶带、荧光笔与不规则边框承载（见 sketch-notebook.css）
+      reader: { ...defaultTokens.reader },
     },
   },
 ]

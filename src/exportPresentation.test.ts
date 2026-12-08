@@ -29,6 +29,16 @@ describe('faithful exports', () => {
     expect(css).toContain('--reader-font:SimSun,serif')
   })
 
+  it('keeps theme visuals in export by tagging the body and inlining theme styles', () => {
+    const theme = builtInThemes.find(theme => theme.manifest.id === 'sketch-notebook')!
+    const css = createExportCss(theme, { fontSize: 18, lineHeight: 1.86, width: 1000, fontFamily: '' })
+    expect(css).toContain('body.theme-sketch-notebook')
+    expect(css).toContain('background-image:radial-gradient')
+    const html = createPortableHtml('主题', '# 标题\n\n正文', [], css, undefined, theme.manifest.id)
+    expect(html).toContain('<body class="app-shell theme-sketch-notebook">')
+    expect(createPortableHtml('主题', '# 标题', [], css)).toContain('<body class="app-shell">')
+  })
+
   it('embeds local images and prevents CSS from closing the style element', () => {
     const html = createPortableHtml('图', '![图](./图.png)', [{ url: './图.png', name: '图.png', mime: 'image/png', bytes: new Uint8Array([1, 2, 3]) }], '</style><script>alert(1)</script>')
     expect(html).toContain('src="data:image/png;base64,AQID"')
