@@ -81,7 +81,7 @@ import { normalizeLatexDelimiters } from './markdown/fragment'
 import { readEditorDraft, saveEditorDraft, removeEditorDraft, migrateEditorDrafts, hasSaveConflict, editorAssetMap } from './editorDrafts'
 import { useComparisonEditor } from './useComparisonEditor'
 import { startupStylesReady } from './startup'
-import { activeAppDialog, confirmAppAction, promptAppText } from './appDialog'
+import { activeAppDialog, chooseAppOption, confirmAppAction, promptAppText } from './appDialog'
 import { submitDialogOnEnter, submitOnEnter } from './submitOnEnter'
 import { useKnowledgeIndex } from './useKnowledgeIndex'
 import { useKnowledgeVoice } from './useKnowledgeVoice'
@@ -542,6 +542,7 @@ const visibleExportIssue = computed(() => {
 })
 const editorBackupError = ref('')
 const editorConflict = ref(false)
+const imageDownloadPendingSave = ref(false)
 const comparisonEditor = useComparisonEditor(readEditableSource, writeEditorSource)
 const { session: comparisonDraft, opening: comparisonOpening, dirty: comparisonDirty } = comparisonEditor
 const comparisonSurface = ref<InstanceType<typeof ComparisonDocumentEditorComponent>>()
@@ -1553,6 +1554,7 @@ async function openEditor() {
   }
   if (editorOpen.value || store.currentDocumentId !== document.id) return
   clearEditorInlineAssets()
+  imageDownloadPendingSave.value = false
   const migratedToFile = migrated.count > 0
   if (!migratedToFile) migrated = compactEmbeddedEditorImages(originalSource)
   if (migrationFailed && !migrated.count) notify('内嵌图片转换失败，可继续编辑并稍后重试')
@@ -1638,6 +1640,22 @@ async function closeEditor() {
     }
     const source = editorSourceForSave.value
     const baseline = editorOriginalSource.value
+    if (imageDownloadPendingSave.value && source !== baseline && !editorSaveTask.value) {
+      const choice = await chooseAppOption({
+        title: '下载的外链图片尚未保存',
+        description: '已把外链图片下载到本地，但 Markdown 中的相对路径还没写入文件。请选择如何处理。',
+        choices: [
+          { key: 'save', label: '保存并退出', primary: true },
+          { key: 'discard', label: '不保存退出' },
+          { key: 'cancel', label: '取消' },
+        ],
+      })
+      if (choice !== 'save' && choice !== 'discard') return false
+      if (choice === 'save') {
+        saveEditor()
+        continue
+      }
+    }
     if (!(await persistEditorDraft())) {
       notify('草稿备份失败，请先保存或另存副本再退出')
       return false
@@ -1645,6 +1663,7 @@ async function closeEditor() {
     if (!editorOpen.value || editorDocumentId.value !== documentId) return false
     if (source !== editorSourceForSave.value || baseline !== editorOriginalSource.value || editorSaveTask.value) continue
     editorOpen.value = false
+    imageDownloadPendingSave.value = false
     pendingEditorHeading = null
     editorFindOpen.value = false
     editorContextMenu.value = null
@@ -2044,6 +2063,7 @@ async function persistEditorChanges(document: ReaderDocument) {
     if (editorDocumentId.value === documentId) {
       editorOriginalSource.value = sourceToSave
       editorConflict.value = false
+      imageDownloadPendingSave.value = false
       await persistEditorDraft()
     } else {
       const draft = await readEditorDraft(document.path)
@@ -2854,11 +2874,16 @@ async function downloadAllEditorImages() {
     if (!result.count) { notify('没有需要下载的远程图片'); return }
     lastMediaAction.value = { source: previous, path: null }
     editorSource.value = result.source
+    imageDownloadPendingSave.value = true
     if (editorMode.value === 'rich') void nextTick(mountRichEditor)
-    notify(`已下载 ${result.count} 张图片到 .moyue-assets`)
+    notify(`已下载 ${result.count} 张图片到 .moyue-assets，请保存文档`)
   } catch (error) {
     notify(error instanceof Error ? error.message : '下载图片失败')
   } finally { busyAction.value = null }
+}
+
+function downloadImagesFromMenu() {
+  return editorMenuDocumentAction(() => downloadAllEditorImages())()
 }
 
 async function undoLastMediaAction() {
@@ -2868,6 +2893,7 @@ async function undoLastMediaAction() {
   try {
     if (action.path) await removeMarkdownAsset(document.path, action.path)
     editorSource.value = action.source
+    imageDownloadPendingSave.value = false
     lastMediaAction.value = null
     if (editorMode.value === 'rich') void nextTick(mountRichEditor)
     notify('已撤销上一次图片操作')
@@ -8225,6 +8251,7 @@ async function requestFullscreen() {
           </aside>
           <div class="reader-main-column" :class="{ 'has-document-editor': editorOpen || comparisonDraft }">
           <EditorMenuBar v-if="editorOpen || comparisonDraft" v-show="!editorFocusMode" :groups="editorMenuGroups">
+            <button class="editor-menu-trigger editor-download-images-trigger" type="button" title="把文档中的外链图片下载到本地（仅下载外链图片）" :disabled="menuEditorMode === 'preview' || !editorImages.some(image => image.remote)" @click="downloadImagesFromMenu()"><AppIcon name="download" :size="14" />下载外链图片</button>
             <button class="editor-menu-trigger editor-syntax-guide-trigger" type="button" aria-haspopup="dialog" aria-keyshortcuts="F1" title="Markdown 语法帮助（F1）" @click="editorSyntaxGuideOpen = true"><AppIcon name="info" :size="14" />语法帮助</button>
           </EditorMenuBar>
           <MarkdownSyntaxGuide v-if="(editorOpen || comparisonDraft) && editorSyntaxGuideOpen" :can-insert="menuEditorMode !== 'preview' && !!(comparisonMenuActive ? comparisonSurface?.input : editorTextarea)" :copy="writeTextToClipboard" @close="editorSyntaxGuideOpen = false" @insert="insertFromSyntaxGuide" />

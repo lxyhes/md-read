@@ -455,6 +455,37 @@ struct RemoteImage {
     mime: String,
 }
 
+fn image_mime_from_bytes(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return Some("image/jpeg");
+    }
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        return Some("image/png");
+    }
+    if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        return Some("image/gif");
+    }
+    if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
+        return Some("image/webp");
+    }
+    if bytes.starts_with(b"BM") {
+        return Some("image/bmp");
+    }
+    if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
+        let brand = &bytes[8..12];
+        if brand == b"avif" || brand == b"avis" {
+            return Some("image/avif");
+        }
+        if brand == b"heic" || brand == b"heix" || brand == b"mif1" {
+            return Some("image/heic");
+        }
+    }
+    if bytes.starts_with(&[0x00, 0x00, 0x01, 0x00]) {
+        return Some("image/x-icon");
+    }
+    None
+}
+
 fn is_safe_remote_image_url(url: &reqwest::Url) -> bool {
     if !matches!(url.scheme(), "http" | "https") {
         return false;
@@ -491,15 +522,20 @@ async fn download_remote_image(url: String) -> Result<RemoteImage, String> {
     if response.content_length().unwrap_or(0) > 20 * 1024 * 1024 {
         return Err("图片超过 20 MB，已跳过下载".into());
     }
-    let mime = response.headers().get(reqwest::header::CONTENT_TYPE)
+    let declared_mime = response.headers().get(reqwest::header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok()).and_then(|value| value.split(';').next())
-        .unwrap_or("image/jpeg").to_string();
-    if !mime.starts_with("image/") {
-        return Err("远程地址没有返回图片".into());
-    }
+        .unwrap_or("").to_string();
     let bytes = response.bytes().await.map_err(|error| format!("读取图片失败：{error}"))?;
     if bytes.len() > 20 * 1024 * 1024 {
         return Err("图片超过 20 MB，已跳过下载".into());
+    }
+    let mime = if declared_mime.starts_with("image/") {
+        declared_mime
+    } else {
+        image_mime_from_bytes(&bytes).unwrap_or("").to_string()
+    };
+    if !mime.starts_with("image/") {
+        return Err("远程地址没有返回图片".into());
     }
     Ok(RemoteImage { bytes: bytes.to_vec(), mime })
 }
@@ -854,21 +890,22 @@ async fn read_remote_image(url: String) -> Result<RemoteImage, String> {
     if response.content_length().unwrap_or(0) > 20 * 1024 * 1024 {
         return Err("图片超过 20 MB，已跳过下载".into());
     }
-    let mime = response
+    let declared_mime = response
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.split(';').next())
         .map(str::to_string);
-    if let Some(value) = &mime {
-        if !value.starts_with("image/") {
-            return Err("远程地址没有返回图片".into());
-        }
-    }
-    let mime = mime.unwrap_or_else(|| "image/jpeg".into());
     let bytes = response.bytes().await.map_err(|error| format!("读取图片失败：{error}"))?;
     if bytes.len() > 20 * 1024 * 1024 {
         return Err("图片超过 20 MB，已跳过下载".into());
+    }
+    let mime = match declared_mime {
+        Some(value) if value.starts_with("image/") => value,
+        _ => image_mime_from_bytes(&bytes).unwrap_or("").to_string(),
+    };
+    if !mime.starts_with("image/") {
+        return Err("远程地址没有返回图片".into());
     }
     Ok(RemoteImage { bytes: bytes.to_vec(), mime })
 }
@@ -1266,6 +1303,20 @@ mod tests {
     fn only_reads_images() {
         assert!(is_image(Path::new("cover.PNG")));
         assert!(!is_image(Path::new("notes.md")));
+    }
+
+    #[test]
+    fn detects_image_mime_from_magic_bytes() {
+        use super::image_mime_from_bytes;
+        assert_eq!(image_mime_from_bytes(&[0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F']), Some("image/jpeg"));
+        assert_eq!(image_mime_from_bytes(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]), Some("image/png"));
+        assert_eq!(image_mime_from_bytes(b"GIF89a......"), Some("image/gif"));
+        assert_eq!(image_mime_from_bytes(b"RIFF----WEBPVP8 "), Some("image/webp"));
+        assert_eq!(image_mime_from_bytes(b"BM............"), Some("image/bmp"));
+        assert_eq!(image_mime_from_bytes(&[0x00, 0x00, 0x00, 0x20, b'f', b't', b'y', b'p', b'a', b'v', b'i', b'f']), Some("image/avif"));
+        assert_eq!(image_mime_from_bytes(&[0x00, 0x00, 0x01, 0x00]), Some("image/x-icon"));
+        assert_eq!(image_mime_from_bytes(b"not an image at all"), None);
+        assert_eq!(image_mime_from_bytes(b""), None);
     }
 
     #[test]

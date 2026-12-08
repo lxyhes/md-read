@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from 'vue'
-import { Modal } from 'ant-design-vue'
+import { Button, Modal } from 'ant-design-vue'
 import Input from './AppInput.vue'
 import { activeAppDialog, resolveAppDialog } from '../appDialog'
 import { submitDialogOnEnter, submitOnEnter } from '../submitOnEnter'
@@ -19,11 +19,17 @@ watch(activeAppDialog, async (dialog) => {
 }, { flush: 'post' })
 
 function cancelDialog() {
-  resolveAppDialog(activeAppDialog.value?.kind === 'prompt' ? null : false)
+  const kind = activeAppDialog.value?.kind
+  resolveAppDialog(kind === 'prompt' || kind === 'choice' ? null : false)
 }
 
 function submitDialog() {
-  resolveAppDialog(activeAppDialog.value?.kind === 'prompt' ? promptValue.value : true)
+  const dialog = activeAppDialog.value
+  resolveAppDialog(dialog?.kind === 'prompt' ? promptValue.value : true)
+}
+
+function chooseOption(key: string) {
+  resolveAppDialog(key)
 }
 
 function submitConfirmationOnEnter(event: KeyboardEvent) {
@@ -36,8 +42,8 @@ function submitConfirmationOnEnter(event: KeyboardEvent) {
   <Modal
     :open="Boolean(activeAppDialog)"
     :title="activeAppDialog?.title"
-    :ok-text="activeAppDialog?.confirmLabel || '确定'"
-    :ok-button-props="{ danger: activeAppDialog?.kind === 'confirm' && activeAppDialog.destructive }"
+    :ok-text="activeAppDialog?.kind === 'choice' ? '' : (activeAppDialog?.confirmLabel || '确定')"
+    :ok-button-props="{ danger: activeAppDialog?.kind === 'confirm' && !!activeAppDialog.destructive }"
     wrap-class-name="app-dialog-wrap"
     :wrap-props="{ onKeydownCapture: submitConfirmationOnEnter }"
     :mask-closable="true"
@@ -52,6 +58,11 @@ function submitConfirmationOnEnter(event: KeyboardEvent) {
       {{ activeAppDialog.inputLabel || '内容' }}
       <Input ref="promptInput" v-model="promptValue" allow-clear @keydown.enter="activeAppDialog?.kind === 'prompt' && submitOnEnter($event, submitDialog)" />
     </label>
+    <template v-if="activeAppDialog?.kind === 'choice'" #footer>
+      <div class="app-dialog-choices">
+        <Button v-for="choice in activeAppDialog.choices" :key="choice.key" :type="choice.primary ? 'primary' : 'default'" @click="chooseOption(choice.key)">{{ choice.label }}</Button>
+      </div>
+    </template>
   </Modal>
 </template>
 
@@ -109,6 +120,11 @@ function submitConfirmationOnEnter(event: KeyboardEvent) {
   justify-content: flex-end;
   gap: 8px;
   margin-top: 16px;
+}
+.app-dialog-choices {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 .app-dialog-wrap .ant-modal-footer .ant-btn {
   margin: 0;
