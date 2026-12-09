@@ -5,14 +5,18 @@ import { createApp, nextTick } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import App from './App.vue'
 import { activeAppDialog, confirmAppAction, resolveAppDialog } from './appDialog'
-import { deleteSystemEntry, listFileSystemEntries } from './fileService'
+import { deleteSystemEntry, listFileSystemEntries, saveMarkdownFile } from './fileService'
 import { useReaderStore } from './stores/reader'
 
 vi.mock('./startup', () => ({ startupStylesReady: Promise.resolve() }))
 vi.mock('@tauri-apps/api/core', async importOriginal => ({
   ...await importOriginal<typeof import('@tauri-apps/api/core')>(),
   isTauri: () => true,
-  invoke: vi.fn(async (command, args) => command === 'tracked_directory' ? args.path : []),
+  invoke: vi.fn(async (command, args) => {
+    if (command === 'tracked_directory') return args.path
+    if (command === 'read_clipboard_rich_text') return { text: '# Clipboard note', html: '' }
+    return []
+  }),
 }))
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn().mockResolvedValue(() => {}) }))
 vi.mock('@tauri-apps/plugin-sql', () => ({
@@ -23,18 +27,23 @@ vi.mock('./fileService', async importOriginal => ({
   deleteSystemEntry: vi.fn().mockResolvedValue({ removedImages: 0, failedImages: 0, imageCheckFailed: false }),
   listDirectoryFiles: vi.fn().mockResolvedValue([]),
   listFileSystemEntries: vi.fn().mockResolvedValue([]),
+  saveMarkdownFile: vi.fn().mockImplementation(async (_source, suggestedPath) => `${suggestedPath}.md`),
   watchDirectoryPath: vi.fn(),
   watchMarkdownPath: vi.fn(),
 }))
 
 const path = 'E:/notes/test.md'
+const folderPath = 'E:/notes/archive'
 const fallbackDialog = '.reader-detail-modal.app-dialog-wrap[role="dialog"]'
 let store: ReturnType<typeof useReaderStore>
 let host: HTMLElement
 let app: ReturnType<typeof createApp>
 
 beforeEach(async () => {
-  vi.mocked(listFileSystemEntries).mockResolvedValue([{ path, name: 'test.md', isDirectory: false }])
+  vi.mocked(listFileSystemEntries).mockImplementation(async directory => directory === 'E:/notes' ? [
+    { path, name: 'test.md', isDirectory: false },
+    { path: folderPath, name: 'archive', isDirectory: true },
+  ] : [])
   const pinia = createPinia()
   store = useReaderStore(pinia)
   vi.spyOn(store, 'bootstrap').mockResolvedValue()
@@ -49,6 +58,7 @@ afterEach(() => {
   host.remove()
   vi.restoreAllMocks()
   vi.mocked(deleteSystemEntry).mockClear()
+  vi.mocked(saveMarkdownFile).mockClear()
   localStorage.clear()
   resolveAppDialog(false)
 })
@@ -65,9 +75,9 @@ function findButton(selector: string, label: string) {
   })
 }
 
-async function chooseFileMenuAction(label: string) {
+async function chooseFileMenuAction(label: string, entryPath = path) {
   const row = await vi.waitFor(() => {
-    const element = host.querySelector(`[data-filesystem-path="${path}"]`)
+    const element = host.querySelector(`[data-filesystem-path="${entryPath}"]`)
     expect(element).toBeTruthy()
     return element!
   })
@@ -75,6 +85,18 @@ async function chooseFileMenuAction(label: string) {
   const action = await findButton('.file-context-menu button', label)
   action.click()
 }
+
+it.each([
+  { entryPath: path, directory: 'E:/notes' },
+  { entryPath: folderPath, directory: folderPath },
+])('saves clipboard Markdown from the context menu in $directory', async ({ entryPath, directory }) => {
+  await chooseFileMenuAction('粘贴并保存', entryPath)
+  const suggestedPath = `${directory}/Clipboard note`
+  await vi.waitFor(() => {
+    expect(saveMarkdownFile).toHaveBeenCalledWith(expect.stringContaining('# Clipboard note'), suggestedPath)
+    expect(store.currentDocument?.path).toBe(`${suggestedPath}.md`)
+  })
+})
 
 it.each([
   { label: '从阅读空间移除', confirm: '确认移除', system: false },

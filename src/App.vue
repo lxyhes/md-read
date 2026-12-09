@@ -113,6 +113,19 @@ type FileSortMode = FileTreeSortMode
 type SearchScope = 'all' | 'current'
 type FileTreeEntry = { path: string; name: string; documentId?: string; isDirectory?: boolean; size?: number; createdAt?: number; modifiedAt?: number }
 type PersonalNote = { id: string; title: string; body: string; updatedAt: number }
+type ClipboardImportAction = {
+  label: string
+  action: 'paste' | 'paste-save' | 'paste-image'
+  format?: ClipboardFormat
+}
+const clipboardImportActions: ClipboardImportAction[] = [
+  { label: '百度网盘 AI 粘贴', action: 'paste', format: 'baidu-netdisk-ai' },
+  { label: '百度网盘 AI 粘贴并保存', action: 'paste-save', format: 'baidu-netdisk-ai' },
+  { label: '微信公众号粘贴', action: 'paste', format: 'wechat-article' },
+  { label: '微信公众号粘贴并保存', action: 'paste-save', format: 'wechat-article' },
+  { label: '粘贴图片', action: 'paste-image' },
+  { label: '粘贴并保存', action: 'paste-save' },
+]
 const store = useReaderStore()
 
 const componentTheme = computed(() => {
@@ -4758,7 +4771,7 @@ async function readNativeClipboardImage(): Promise<Blob | null> {
   }
 }
 
-async function importClipboardContent(html: string, text: string, saveToFile = false, image: Blob | null = null, action: BusyAction = null, format: ClipboardFormat = 'default') {
+async function importClipboardContent(html: string, text: string, saveToFile = false, image: Blob | null = null, action: BusyAction = null, format: ClipboardFormat = 'default', directory = '') {
   if (busyAction.value) return
   if (!html && text) html = (await readNativeClipboardRichText(text))?.html ?? ''
   let source = formatClipboardToMarkdown(html, text, format)
@@ -4779,7 +4792,7 @@ async function importClipboardContent(html: string, text: string, saveToFile = f
       } catch { imageDownloadFailed = true }
     }
     const suggestedName = suggestPastedMarkdownName(source)
-    let path = saveToFile ? await saveMarkdownFile(source, suggestedName) : `${suggestedName}.md`
+    let path = saveToFile ? await saveMarkdownFile(source, joinFilePath(directory, suggestedName)) : `${suggestedName}.md`
     if (!path) return
     if (saveToFile && format === 'wechat-article') {
       try {
@@ -4793,6 +4806,7 @@ async function importClipboardContent(html: string, text: string, saveToFile = f
         imageDownloadFailed = true
       }
     }
+    if (saveToFile && directory) void refreshFilesystemDirectory(fileDirectoryPath(path))
     if (!saveToFile) {
       const usedPaths = new Set(store.documents.map((document) => normalizedPath(document.path).toLowerCase()))
       const base = path.replace(/\.(?:md|markdown|qmd)$/i, '')
@@ -4849,11 +4863,11 @@ async function readClipboardContent(): Promise<{ text: string; html: string; ima
   return { text: await clipboard.readText(), html: '', image: null }
 }
 
-async function pasteFromClipboard(saveToFile = false, format: ClipboardFormat = 'default') {
+async function pasteFromClipboard(saveToFile = false, format: ClipboardFormat = 'default', directory = '') {
   if (busyAction.value) return
   try {
     const { text, html, image } = await readClipboardContent()
-    await importClipboardContent(html, text, saveToFile, image, null, format)
+    await importClipboardContent(html, text, saveToFile, image, null, format, directory)
   } catch (error) {
     notify(error instanceof Error ? '无法读取剪贴板，请直接按 Ctrl/Cmd+V' : '无法读取剪贴板')
   }
@@ -4867,6 +4881,14 @@ async function pasteImageFromClipboard() {
     return
   }
   await importClipboardContent('', '', false, image, 'paste-image')
+}
+
+function runClipboardImport({ action, format }: ClipboardImportAction, file?: FileTreeEntry) {
+  const saveToFile = action === 'paste-save'
+  if (file && saveToFile && !canCreateInContext(file)) return
+  if (file) fileContextMenu.value = null
+  if (action === 'paste-image') return pasteImageFromClipboard()
+  return pasteFromClipboard(saveToFile, format, file && saveToFile ? contextDirectoryPath(file) : undefined)
 }
 
 function onFullscreenChange() {
@@ -7727,12 +7749,7 @@ async function requestFullscreen() {
             <Button class="ghost-button" type="secondary"><template #icon><AppIcon name="copy" :size="14" /></template>更多导入</Button>
             <template #menu>
               <Button class="library-import-action" type="text" long :loading="busyAction === 'pandoc'" :disabled="busyAction !== null" @click="importOfficeDocument">导入 Word / EPUB…</Button>
-              <Button class="library-import-action" type="text" long :loading="busyAction === 'paste'" :disabled="busyAction !== null" @click="() => pasteFromClipboard(false, 'baidu-netdisk-ai')">百度网盘 AI 粘贴</Button>
-              <Button class="library-import-action" type="text" long :loading="busyAction === 'paste-save'" :disabled="busyAction !== null" @click="() => pasteFromClipboard(true, 'baidu-netdisk-ai')">百度网盘 AI 粘贴并保存</Button>
-              <Button class="library-import-action" type="text" long :loading="busyAction === 'paste'" :disabled="busyAction !== null" @click="() => pasteFromClipboard(false, 'wechat-article')">微信公众号粘贴</Button>
-              <Button class="library-import-action" type="text" long :loading="busyAction === 'paste-save'" :disabled="busyAction !== null" @click="() => pasteFromClipboard(true, 'wechat-article')">微信公众号粘贴并保存</Button>
-              <Button class="library-import-action" type="text" long :loading="busyAction === 'paste-image'" :disabled="busyAction !== null" @click="() => pasteImageFromClipboard()">粘贴图片</Button>
-              <Button class="library-import-action" type="text" long :loading="busyAction === 'paste-save'" :disabled="busyAction !== null" @click="() => pasteFromClipboard(true)">粘贴并保存</Button>
+              <Button v-for="item in clipboardImportActions" :key="item.label" class="library-import-action" type="text" long :loading="busyAction === item.action" :disabled="busyAction !== null" @click="runClipboardImport(item)">{{ item.label }}</Button>
             </template>
           </AppDropdown>
           <AppDropdown v-if="isTauriRuntime() && orderedRecentFolders.length" panel-class="library-more-popover recent-folders-popover">
@@ -8121,6 +8138,13 @@ async function requestFullscreen() {
             <button type="button" role="menuitem" :disabled="!canCreateInContext(fileContextMenu.file)" :title="canCreateInContext(fileContextMenu.file) ? undefined : '请在桌面端的真实文件夹中使用'" @click="createFileContextFile"><AppIcon name="plus" :size="13" />新建文件</button>
             <button type="button" role="menuitem" :disabled="!canCreateInContext(fileContextMenu.file)" :title="canCreateInContext(fileContextMenu.file) ? undefined : '请在桌面端的真实文件夹中使用'" @click="createFileContextFolder"><AppIcon name="folder" :size="13" />新建文件夹</button>
             <button v-if="isMarkdownEntry(fileContextMenu.file)" type="button" role="menuitem" @click="searchFileContextEntry"><AppIcon name="search" :size="13" />搜索</button>
+            <div class="file-context-divider" />
+            <button
+              v-for="item in clipboardImportActions" :key="item.label" type="button" role="menuitem"
+              :disabled="busyAction !== null || (item.action === 'paste-save' && !canCreateInContext(fileContextMenu.file))"
+              :title="item.action === 'paste-save' && !canCreateInContext(fileContextMenu.file) ? '请在桌面端的真实文件夹中使用' : undefined"
+              @click="runClipboardImport(item, fileContextMenu.file)"
+            ><AppIcon :name="item.action === 'paste-image' ? 'image' : 'copy'" :size="13" />{{ item.label }}</button>
             <div class="file-context-divider" />
             <button type="button" role="menuitem" @click="showDocumentList"><AppIcon name="file" :size="13" />文档列表</button>
             <button type="button" role="menuitem" @click="showDocumentTreeForEntry(fileContextMenu.file)"><AppIcon name="library" :size="13" />文档树</button>
