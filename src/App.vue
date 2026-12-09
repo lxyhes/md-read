@@ -649,6 +649,8 @@ const virtualMeasuredHeights = shallowRef(new Map<string, number>())
 const virtualScrollTop = ref(0)
 const virtualViewportHeight = ref(0)
 let readerScrollTargetId: string | null = null
+let readerTargetTimer: number | null = null
+let outlineArrival: { document: ReaderDocument; viewport: HTMLElement; top: number; regionId: string } | null = null
 let readerStepWheelAt = -Infinity
 let readerZoomWheelAt = -Infinity
 let stopNativeFileDrop: (() => void) | null = null
@@ -3542,6 +3544,7 @@ async function exportHtmlSource(document: ReaderDocument, styled = true, include
 async function showReaderHtmlPreview() {
   const document = store.currentDocument
   if (!document) return
+  outlineArrival = null
   const request = ++readerHtmlPreviewRequest
   if (readerDisplayMode.value !== 'html') readerHtmlReturnScrollPercent.value = currentViewportPercent()
   readerDisplayMode.value = 'html'
@@ -3562,6 +3565,7 @@ function setReaderDisplayMode(mode: 'markdown' | 'mindmap' | 'split') {
   const previousMode = readerDisplayMode.value
   if (previousMode === mode) return
   const viewport = readerViewport.value
+  outlineArrival = null
   let readingPath: string | undefined
   if (previousMode === 'markdown' && mode === 'mindmap' && viewport && store.currentDocumentId) {
     const trackingPending = scrollFrame !== null || readerHighlightTimer !== null
@@ -5845,6 +5849,7 @@ onUnmounted(() => {
   if (searchTimer !== null) window.clearTimeout(searchTimer)
   if (scrollFrame !== null) window.cancelAnimationFrame(scrollFrame)
   cancelReaderHighlight()
+  clearReaderTargetTimer()
   if (progressTimer !== null) window.clearTimeout(progressTimer)
   regionLayoutObserver?.disconnect()
   regionMeasurementObserver?.disconnect()
@@ -5937,7 +5942,7 @@ watch([sidebarFilter, sidebarGlob], async () => {
   await revealFilesystemTarget(root, filesystemTreeTarget.value)
 })
 watch(() => store.mode, (mode) => { if (mode !== 'focus') stopFocusTimer() })
-watch(() => store.currentDocument?.path, (path) => { fileSyncState.value = 'idle'; readerScrollTargetId = null; outlineQuery.value = ''; selectedFilePaths.value = []; invalidateRegionLayout(); void refreshFileTree(); if (path) { rememberFolder(directoryOf(path)); void syncFilesystemTreeTarget(path) } }, { immediate: true })
+watch(() => store.currentDocument?.path, (path) => { fileSyncState.value = 'idle'; readerScrollTargetId = null; outlineArrival = null; outlineQuery.value = ''; selectedFilePaths.value = []; invalidateRegionLayout(); void refreshFileTree(); if (path) { rememberFolder(directoryOf(path)); void syncFilesystemTreeTarget(path) } }, { immediate: true })
 watch(currentDirectory, () => { void syncDirectoryWatcher() }, { immediate: true })
 watch(currentDirectoryFiles, (files) => {
   const available = new Set(files.filter(isBatchDeletableFile).map((file) => filePathKey(file.path)))
@@ -5962,7 +5967,10 @@ watch(() => [store.mode, store.activeThemeId, store.readerSettings.fontSize, sto
 watch(() => [store.currentDocumentId, store.currentDocument?.sourceHash, store.activeThemeId, store.readerSettings.fontSize, store.readerSettings.lineHeight, store.readerSettings.width, store.readerSettings.fontFamily], () => {
   if (readerDisplayMode.value === 'html') void showReaderHtmlPreview()
 })
-watch(() => virtualRange.value.regions, observeRenderedRegionSizes, { flush: 'post' })
+watch(virtualRange, () => {
+  invalidateRegionLayout()
+  observeRenderedRegionSizes()
+}, { flush: 'post' })
 watch([editorOpen, readerDisplayMode, readerViewport], observeReaderLayout, { flush: 'post' })
 watch(() => store.openDocuments.map((document) => document.path).join('\n'), () => { void syncDocumentWatchers() }, { immediate: true })
 watch(() => [store.activeHeadingId, leftPanelTab.value, store.mode], () => {
@@ -6164,10 +6172,12 @@ function moveReaderRegion(delta: number) {
   if (nextIndex === current) return
   const next = regions[nextIndex]
   cancelReaderHighlight()
+  outlineArrival = null
   if (store.mode === 'focus') store.setFocusedRegion(next.id)
   else if (store.mode === 'region-focus') store.focusRegion(next.id)
   else store.activeRegionId = next.id
   syncActiveHeading(next.id)
+  clearReaderTargetTimer()
   readerScrollTargetId = next.id
   void nextTick(() => {
     if (readerScrollTargetId !== next.id) return
@@ -6804,6 +6814,7 @@ function observeRenderedRegionSizes() {
   }
 }
 function observeReaderLayout() {
+  invalidateRegionLayout()
   const content = readerViewport.value?.querySelector<HTMLElement>('.reader-content')
   regionLayoutObserver?.disconnect()
   regionMeasurementObserver?.disconnect()
@@ -6835,7 +6846,7 @@ function observeReaderLayout() {
 }
 function refreshRegionLayout(element: HTMLElement, documentId: string) {
   const viewportRect = element.getBoundingClientRect()
-  regionLayoutCache = [...element.querySelectorAll<HTMLElement>('[data-region-id]')].map((region) => {
+  regionLayoutCache = [...element.querySelectorAll<HTMLElement>('.reader-markdown .virtual-regions > [data-region-id]')].map((region) => {
     const rect = region.getBoundingClientRect()
     const top = rect.top - viewportRect.top + element.scrollTop
     return { id: region.dataset.regionId ?? '', top, bottom: top + rect.height }
@@ -6845,13 +6856,15 @@ function refreshRegionLayout(element: HTMLElement, documentId: string) {
 }
 function regionAtScrollPosition(element: HTMLElement, documentId: string) {
   const target = element.scrollTop + readerTrackingOffset(element.clientHeight)
-  if (virtualizedReader.value) {
+  const stateKey = `${documentId}:${store.mode}:${store.focusedRegionId ?? ''}`
+  if (regionLayoutDocumentId !== documentId || regionLayoutStateKey !== stateKey || !regionLayoutCache.length) refreshRegionLayout(element, documentId)
+  const first = regionLayoutCache[0]
+  const last = regionLayoutCache[regionLayoutCache.length - 1]
+  if (virtualizedReader.value && (!first || target < first.top || target > last.bottom)) {
     const layout = virtualLayout.value
     const index = findVirtualIndex(layout, target)
     return layout.regions[index]?.id ?? store.activeRegionId
   }
-  const stateKey = `${documentId}:${store.mode}:${store.focusedRegionId ?? ''}`
-  if (regionLayoutDocumentId !== documentId || regionLayoutStateKey !== stateKey || !regionLayoutCache.length) refreshRegionLayout(element, documentId)
   if (!regionLayoutCache.length) return store.activeRegionId
   let low = 0
   let high = regionLayoutCache.length - 1
@@ -6957,8 +6970,26 @@ function cancelReaderHighlight() {
   if (readerHighlightTimer !== null) window.clearTimeout(readerHighlightTimer)
   readerHighlightTimer = null
 }
+function clearReaderTargetTimer() {
+  if (readerTargetTimer !== null) window.clearTimeout(readerTargetTimer)
+  readerTargetTimer = null
+}
+// Keep a heading jump immune to the scroll events it produces. Without this
+// guard, the first jump lands on whatever section crosses the reading line
+// mid-animation, and only a second click (already at the target) sticks.
+function armReaderTarget(regionId: string) {
+  clearReaderTargetTimer()
+  readerScrollTargetId = regionId
+  // The reading line may never resolve to the target (e.g. the last section,
+  // where scrolling is clamped), so always release the guard eventually.
+  readerTargetTimer = window.setTimeout(() => {
+    readerTargetTimer = null
+    if (readerScrollTargetId === regionId) readerScrollTargetId = null
+  }, 800)
+}
 function onReaderPointerDown() {
   cancelReaderHighlight()
+  clearReaderTargetTimer()
   readerScrollTargetId = null
 }
 function onReaderScroll() {
@@ -6990,12 +7021,15 @@ function onReaderScroll() {
   })
 }
 function commitReaderScroll(element: HTMLElement, documentId: string, percent: number) {
-  const regionId = regionAtScrollPosition(element, documentId)
+  if (outlineArrival && (outlineArrival.document !== store.currentDocument
+    || outlineArrival.viewport !== element || outlineArrival.top !== element.scrollTop)) outlineArrival = null
+  const regionId = outlineArrival?.regionId ?? regionAtScrollPosition(element, documentId)
   const isFocusMode = store.mode === 'region-focus' || store.mode === 'focus'
   const isNavigating = readerScrollTargetId !== null && regionId !== readerScrollTargetId
   const effectiveRegionId = isNavigating ? readerScrollTargetId : regionId
   if (!isNavigating && readerScrollTargetId === regionId) {
     readerScrollTargetId = null
+    clearReaderTargetTimer()
   }
   store.activeRegionId = effectiveRegionId ?? store.activeRegionId
   if (!isNavigating && isFocusMode && effectiveRegionId && effectiveRegionId !== store.focusedRegionId) {
@@ -7329,8 +7363,9 @@ async function deleteViewerDiagram() {
     notify('图表已删除')
   } catch (error) { notify(error instanceof Error ? error.message : '删除图表失败') }
 }
-function scrollToHeading(regionId: string) {
+async function scrollToHeading(regionId: string, fromOutline = false) {
   cancelReaderHighlight()
+  outlineArrival = null
   if (readerDisplayMode.value === 'html') {
     const documentId = store.currentDocumentId
     const headingId = headingIdForRegion(regionId)
@@ -7349,23 +7384,47 @@ function scrollToHeading(regionId: string) {
     }
     setReaderDisplayMode('markdown')
     notify('HTML 预览中找不到该位置，已切回 Markdown')
-    void nextTick(() => scrollToHeading(regionId))
+    void nextTick(() => scrollToHeading(regionId, fromOutline))
     return
   }
   if (readerDisplayMode.value === 'mindmap') {
     setReaderDisplayMode('split')
-    void nextTick(() => scrollToHeading(regionId))
+    void nextTick(() => scrollToHeading(regionId, fromOutline))
     return
   }
   syncActiveHeading(regionId, true)
-  const element = document.querySelector(`[data-region-id="${regionId}"]`)
-  if (element) { element.scrollIntoView({ behavior: 'smooth', block: 'start' }); return }
-  if (virtualizedReader.value) {
+  const viewport = readerViewport.value
+  if (!viewport) return
+  const selector = `.reader-markdown .virtual-regions > [data-region-id="${CSS.escape(regionId)}"]`
+  const trackingOffset = readerTrackingOffset(viewport.clientHeight)
+  const virtualized = virtualizedReader.value
+  let element = viewport.querySelector<HTMLElement>(selector)
+  armReaderTarget(regionId)
+  if (!element && virtualized) {
     const index = virtualLayout.value.regions.findIndex((region) => region.id === regionId)
-    if (index >= 0) {
-      readerViewport.value?.scrollTo({ top: virtualLayout.value.offsets[index], behavior: 'smooth' })
-      return
-    }
+    if (index < 0) return
+    // Use the estimate to mount the target, then align to its real position.
+    viewport.scrollTo({ top: Math.max(0, virtualLayout.value.offsets[index] - trackingOffset), behavior: 'instant' })
+    virtualScrollTop.value = viewport.scrollTop
+    await nextTick()
+    if (readerViewport.value !== viewport || readerScrollTargetId !== regionId) return
+    element = viewport.querySelector<HTMLElement>(selector)
+  }
+  if (!element) return
+  const targetRect = element.getBoundingClientRect()
+  const viewportRect = viewport.getBoundingClientRect()
+  // Put the reading line inside the block so pixel rounding cannot select its predecessor.
+  const inset = Math.min(4, targetRect.height / 2)
+  const top = viewport.scrollTop + targetRect.top - viewportRect.top - trackingOffset + inset
+  const maxScroll = Math.max(0, viewport.scrollHeight - viewport.clientHeight)
+  viewport.scrollTo({ top: Math.min(maxScroll, Math.max(0, top)), behavior: fromOutline || virtualized ? 'instant' : 'smooth' })
+  const document = store.currentDocument
+  if (fromOutline && document) {
+    // A clamped jump can leave the reading line over the previous heading and emit no scroll event.
+    outlineArrival = { document, viewport, top: viewport.scrollTop, regionId }
+    virtualScrollTop.value = viewport.scrollTop
+    readerScrollPercent.value = maxScroll ? viewport.scrollTop / maxScroll : 0
+    commitReaderScroll(viewport, document.id, readerScrollPercent.value)
   }
 }
 function onReaderHtmlLoad() {
@@ -7424,7 +7483,7 @@ function syncActiveHeading(regionId: string | null, ensureVisible = false) {
   if (!headingId || (!changed && !ensureVisible)) return
   nextTick(() => document.querySelector<HTMLElement>(`[data-outline-id="${headingId}"]`)?.scrollIntoView({ behavior: ensureVisible ? 'smooth' : 'auto', block: 'nearest' }))
 }
-function focusHeading(regionId: string) { scrollToHeading(regionId) }
+function focusHeading(regionId: string) { scrollToHeading(regionId, true) }
 
 function copyableSelectionHtml(range: Range) {
   const host = document.createElement('div')
@@ -8271,7 +8330,7 @@ async function requestFullscreen() {
                   <span v-else class="outline-toggle-spacer" aria-hidden="true" />
                   <button class="outline-heading-button" :data-outline-id="row.heading.id" type="button"
                     :class="{ active: store.activeHeadingId === row.heading.id, 'has-character': row.character !== undefined, 'active-chapter': activeOutlineChapterId === row.heading.id }"
-                    :aria-current="store.activeHeadingId === row.heading.id ? 'location' : undefined" @click="scrollToHeading(row.heading.regionId)">
+                    :aria-current="store.activeHeadingId === row.heading.id ? 'location' : undefined" @click="scrollToHeading(row.heading.regionId, true)">
                     <span v-if="row.character" class="outline-character" :data-shape="row.character.shape" :data-face="row.character.face"
                       :style="{ '--character-hue': row.character.color }" aria-hidden="true" />
                     <span class="outline-heading-label">{{ row.heading.text }}</span>

@@ -429,10 +429,10 @@ it('shows a lead image in the split map before opening any node and can jump to 
     const intro = host.querySelector('.reader-split-mindmap-scroll .tree-root-intro')!
     expect(intro.querySelector('img[alt="流程概览"]')?.getAttribute('src')).toBe(leadUrl)
     expect(intro.querySelector('img[alt="章节配图"]')).toBeNull()
-    const original = host.querySelector<HTMLElement>(`[data-region-id="${imageRegion.id}"]`)!
-    const scroll = vi.spyOn(original, 'scrollIntoView')
+    const viewport = host.querySelector<HTMLElement>('.reader-viewport')!
+    const scroll = vi.spyOn(viewport, 'scrollTo')
     intro.querySelector<HTMLButtonElement>('button[aria-label="定位原图"]')!.click()
-    expect(scroll).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' })
+    expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'smooth' }))
     intro.querySelector<HTMLButtonElement>('button[aria-label="放大查看 流程概览"]')!.click()
     await nextTick()
     expect(document.querySelector('.viewer-overlay .image-viewer img')?.getAttribute('src')).toBe(leadUrl)
@@ -451,7 +451,6 @@ it('locates the document start, intro, timestamped chapter and chapter summary i
     path: '会议记录.md',
     source: '开场白。\r\n\r\n讨论议题 00:05\r\n\r\n会议原文。',
   }], { persist: false })
-  const [intro, chapter, body] = store.currentDocument!.regions
   const host = document.body.appendChild(document.createElement('div'))
   const app = createApp(App).use(pinia)
   app.mount(host)
@@ -462,17 +461,15 @@ it('locates the document start, intro, timestamped chapter and chapter summary i
     const locate = [...host.querySelectorAll<HTMLButtonElement>('.reader-mindmap-actions button')]
       .find(button => button.textContent?.trim() === '定位原文')!
     const node = (path: string) => host.querySelector<HTMLButtonElement>(`[data-mindmap-node="${path}"]`)!
-    const scrollIntoView = (regionId: string) => vi.spyOn(host.querySelector<HTMLElement>(`[data-region-id="${regionId}"]`)!, 'scrollIntoView')
-    const introScroll = scrollIntoView(intro.id)
-    const chapterScroll = scrollIntoView(chapter.id)
-    const bodyScroll = scrollIntoView(body.id)
-    for (const [path, scroll] of [['0', introScroll], ['0.0', introScroll], ['0.1', chapterScroll]] as const) {
+    const viewport = host.querySelector<HTMLElement>('.reader-viewport')!
+    const scroll = vi.spyOn(viewport, 'scrollTo')
+    for (const path of ['0', '0.0', '0.1']) {
       scroll.mockClear()
       node(path).click()
       await nextTick()
       expect(locate.disabled).toBe(false)
       locate.click()
-      expect(scroll).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' })
+      expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'smooth' }))
     }
     node('0.1').parentElement!.querySelector<HTMLButtonElement>('.tree-expand-step')!.click()
     await nextTick()
@@ -480,7 +477,7 @@ it('locates the document start, intro, timestamped chapter and chapter summary i
     await nextTick()
     expect(locate.disabled).toBe(false)
     locate.click()
-    expect(bodyScroll).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' })
+    expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'smooth' }))
   } finally {
     app.unmount()
     host.remove()
@@ -518,10 +515,10 @@ it('shows representative chapter blocks while chapters are collapsed and jumps t
     expect(map.querySelector('[data-preview-type="table"] table')?.textContent).toContain('Example')
     expect(map.querySelector('[data-preview-type="image"] img')?.getAttribute('alt')).toBe('参考图')
     expect(map.querySelector('.tree-summary-popover')).toBeNull()
-    const original = host.querySelector<HTMLElement>(`[data-region-id="${codeRegion.id}"]`)!
-    const scroll = vi.spyOn(original, 'scrollIntoView')
+    const viewport = host.querySelector<HTMLElement>('.reader-viewport')!
+    const scroll = vi.spyOn(viewport, 'scrollTo')
     code.querySelector<HTMLButtonElement>('[aria-label="定位代码"]')!.click()
-    expect(scroll).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' })
+    expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'smooth' }))
   } finally {
     app.unmount()
     host.remove()
