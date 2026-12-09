@@ -467,7 +467,6 @@ watch(showSecondDocument, show => {
   }
 })
 watch(() => store.openDocuments.length, count => { if (count < 2) dualDocumentMode.value = false })
-const tabListTrigger = ref<HTMLElement | null>(null)
 const readerTabScroll = ref<HTMLElement | null>(null)
 
 function revealCurrentReaderTab() {
@@ -487,7 +486,6 @@ watch(readerTabScroll, (strip, _, onCleanup) => {
   observer.observe(strip)
   onCleanup(() => observer.disconnect())
 }, { flush: 'post' })
-const tabListPopoverStyle = ref<Record<string, string>>({})
 const tabSearchQuery = ref('')
 const recentlyClosedTabs = ref<string[]>([])
 const tabContextMenu = ref<{ documentId: string; x: number; y: number } | null>(null)
@@ -761,7 +759,7 @@ const filteredOpenDocuments = computed(() => {
 })
 const groupedOpenDocuments = computed(() => {
   const groups = new Map<string, ReaderDocument[]>()
-  for (const document of filteredOpenDocuments.value) {
+  for (const document of filteredOpenDocuments.value.slice().reverse()) {
     const directory = directoryOf(document.path)
     const group = groups.get(directory)
     if (group) group.push(document)
@@ -4859,22 +4857,7 @@ function closeTabMenus() {
 
 function toggleTabList() {
   tabListOpen.value = !tabListOpen.value
-  if (tabListOpen.value) {
-    void nextTick(() => {
-      const triggerElement = tabListTrigger.value
-      const shell = triggerElement?.closest('.app-shell')
-      if (!triggerElement || !shell) return
-      const trigger = triggerElement.getBoundingClientRect()
-      const bounds = shell.getBoundingClientRect()
-      const width = Math.min(330, bounds.width - 24)
-      tabListPopoverStyle.value = {
-        top: `${trigger.bottom - bounds.top + 8}px`,
-        left: `${Math.max(12, Math.min(trigger.right - bounds.left - width, bounds.width - width - 12))}px`,
-        width: `${width}px`,
-        maxHeight: `${Math.max(80, bounds.bottom - trigger.bottom - 24)}px`,
-      }
-    })
-  } else tabSearchQuery.value = ''
+  if (!tabListOpen.value) tabSearchQuery.value = ''
   tabContextMenu.value = null
 }
 
@@ -8066,22 +8049,6 @@ async function requestFullscreen() {
       </section>
 
       <section v-else-if="view === 'reader'" class="reader-page">
-        <Teleport to=".app-shell">
-          <div v-if="tabListOpen" id="reader-tab-list" class="tab-list-popover" :style="tabListPopoverStyle" role="menu" @click.stop>
-            <div class="tab-list-heading"><span>已打开文档</span><small>{{ store.openDocuments.length }}</small></div>
-            <Input v-if="store.openDocuments.length > 3" v-model="tabSearchQuery" class="tab-list-search" allow-clear placeholder="搜索已打开标签…" :input-attrs="{ 'aria-label': '搜索已打开标签' }"><template #prefix><AppIcon name="search" :size="13" /></template></Input>
-            <div v-for="group in groupedOpenDocuments" :key="group.directory" class="tab-list-group" role="group" :aria-label="group.directory">
-              <div class="tab-list-group-heading" :title="group.directory"><AppIcon name="folder" :size="13" /><span class="tab-list-group-copy"><strong>{{ folderNameOf(group.directory) }}</strong><small v-if="group.directory !== '当前工作区'">{{ group.directory }}</small></span><small class="tab-list-group-count">{{ group.documents.length }}</small></div>
-              <button v-for="document in group.documents" :key="document.id" class="tab-list-item" :class="{ active: store.currentDocumentId === document.id }" type="button" role="menuitem" @click="chooseDocument(document.id); closeTabMenus()">
-                <AppIcon name="reader" :size="14" />
-                <span class="tab-list-copy"><strong :title="document.path">{{ fileNameOf(document.path) }}</strong><small :title="document.title">{{ displayTitle(document.title) }}</small></span>
-                <AppIcon v-if="store.currentDocumentId === document.id" name="check" :size="13" />
-              </button>
-            </div>
-            <div v-if="!filteredOpenDocuments.length" class="tab-list-empty">没有匹配的标签</div>
-            <button class="tab-reopen-button" type="button" role="menuitem" :disabled="!recentlyClosedTabs.length" @click="reopenLastClosedTab"><AppIcon name="history" :size="13" />重新打开上一个标签</button>
-          </div>
-        </Teleport>
         <Teleport to="body">
           <div v-if="tabContextMenu" class="tab-context-menu" :style="{ top: `${tabContextMenu.y}px`, left: `${tabContextMenu.x}px` }" @click.stop>
             <div class="tab-context-title">{{ tabLabel(store.documents.find((document) => document.id === tabContextMenu?.documentId) ?? { title: '文档', path: '' }) }}</div>
@@ -8270,7 +8237,7 @@ async function requestFullscreen() {
                 <div class="reader-tab-actions">
                   <div class="reader-tab-tools" role="group" aria-label="文档标签操作">
                     <IconButton class="reader-new-tab" icon="plus" size="sm" label="打开新文档" :disabled="busyAction !== null" @click="openFile" />
-                    <div ref="tabListTrigger" class="reader-tab-list-wrap">
+                    <div class="reader-tab-list-wrap">
                       <IconButton class="reader-tab-list-trigger" icon="unordered-list" size="sm" :label="`查看全部标签（${store.openDocuments.length}）`"
                         :aria-expanded="tabListOpen" :aria-controls="tabListOpen ? 'reader-tab-list' : undefined" @click.stop="toggleTabList" />
                     </div>
@@ -8373,6 +8340,20 @@ async function requestFullscreen() {
           </Alert>
           <div class="reader-document-panes" :class="{ 'has-second-document': showSecondDocument, 'is-primary-on-right': activeDocumentOnRight }"
             :style="showSecondDocument ? { '--document-pane-left-ratio': leftDocumentWidth / 100 } : undefined">
+          <div v-if="tabListOpen" id="reader-tab-list" class="tab-list-popover" role="menu" @click.stop>
+            <div class="tab-list-heading"><span>已打开文档</span><small>{{ store.openDocuments.length }}</small></div>
+            <Input v-if="store.openDocuments.length > 3" v-model="tabSearchQuery" class="tab-list-search" allow-clear placeholder="搜索已打开标签…" :input-attrs="{ 'aria-label': '搜索已打开标签' }"><template #prefix><AppIcon name="search" :size="13" /></template></Input>
+            <div v-for="group in groupedOpenDocuments" :key="group.directory" class="tab-list-group" role="group" :aria-label="group.directory">
+              <div class="tab-list-group-heading" :title="group.directory"><AppIcon name="folder" :size="13" /><span class="tab-list-group-copy"><strong>{{ folderNameOf(group.directory) }}</strong><small v-if="group.directory !== '当前工作区'">{{ group.directory }}</small></span><small class="tab-list-group-count">{{ group.documents.length }}</small></div>
+              <button v-for="document in group.documents" :key="document.id" class="tab-list-item" :class="{ active: store.currentDocumentId === document.id }" type="button" role="menuitem" @click="chooseDocument(document.id); closeTabMenus()">
+                <AppIcon name="reader" :size="14" />
+                <span class="tab-list-copy"><strong :title="document.path">{{ fileNameOf(document.path) }}</strong><small :title="document.title">{{ displayTitle(document.title) }}</small></span>
+                <AppIcon v-if="store.currentDocumentId === document.id" name="check" :size="13" />
+              </button>
+            </div>
+            <div v-if="!filteredOpenDocuments.length" class="tab-list-empty">没有匹配的标签</div>
+            <button class="tab-reopen-button" type="button" role="menuitem" :disabled="!recentlyClosedTabs.length" @click="reopenLastClosedTab"><AppIcon name="history" :size="13" />重新打开上一个标签</button>
+          </div>
           <div class="reader-column" :class="{ 'is-file-open-target': showSecondDocument && fileOpenTarget === 'primary' }"
             @pointerdown="showSecondDocument && (fileOpenTarget = 'primary')">
             <div id="reader-mindmap-toolbar"></div>

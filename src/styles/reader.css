@@ -2096,12 +2096,15 @@ button:focus-visible,
   position: relative;
   z-index: 1;
 }
+.reader-document-panes {
+  position: relative;
+}
 .tab-list-popover {
   position: absolute;
-  top: 0;
-  left: 0;
-  width: min(330px, calc(100vw - 24px));
-  max-height: calc(100vh - 80px);
+  top: 6px;
+  left: 12px;
+  width: min(280px, calc(100% - 24px));
+  max-height: calc(100% - 18px);
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 7px;
