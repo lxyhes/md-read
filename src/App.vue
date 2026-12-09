@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, getCurrentInstance, h, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
-import { Alert, ConfigProvider, Modal, Popover, theme as antTheme, SelectOption as Option } from 'ant-design-vue'
+import { Alert, ConfigProvider, Popover, theme as antTheme, SelectOption as Option } from 'ant-design-vue'
 import zhCN from 'ant-design-vue/es/locale/zh_CN'
 import Select from './components/AppSelect.vue'
 import Button from './components/AppButton.vue'
@@ -34,6 +34,11 @@ import { isMermaidFlowchart } from './flowchart'
 import { createDiagramPng, serializeDiagramSvg } from './diagramImage'
 import AppIcon from './components/AppIcon.vue'
 import AppDialog from './components/AppDialog.vue'
+import AppModal from './components/AppModal.vue'
+import EmptyState from './components/EmptyState.vue'
+import ResizeHandle from './components/ResizeHandle.vue'
+import SearchDialog from './components/SearchDialog.vue'
+import WorkspaceActions from './components/WorkspaceActions.vue'
 import AppActionMenu from './components/AppActionMenu.vue'
 import KnowledgeComposer from './components/KnowledgeComposer.vue'
 import IconButton from './components/IconButton.vue'
@@ -84,7 +89,7 @@ import { readEditorDraft, saveEditorDraft, removeEditorDraft, migrateEditorDraft
 import { useComparisonEditor } from './useComparisonEditor'
 import { startupStylesReady } from './startup'
 import { activeAppDialog, chooseAppOption, confirmAppAction, promptAppText } from './appDialog'
-import { submitDialogOnEnter, submitOnEnter } from './submitOnEnter'
+import { submitOnEnter } from './submitOnEnter'
 import { useKnowledgeIndex } from './useKnowledgeIndex'
 import { useKnowledgeVoice } from './useKnowledgeVoice'
 import { KNOWLEDGE_EMBEDDING_MODEL } from './knowledgeHybridSearch'
@@ -187,17 +192,15 @@ const outlinePanelToggleButton = ref<HTMLButtonElement | null>(null)
 const outlinePanelResizing = ref(false)
 let outlinePanelHoverTimer: number | undefined
 let outlinePanelPointerInside = false
-let outlineResizeStart: { x: number; width: number; handle: HTMLElement } | null = null
 const readerViewport = ref<HTMLElement | null>(null)
-type SearchModal = 'search' | 'quick-open'
 const searchOpen = ref(false)
-const searchDialog = ref<HTMLElement | null>(null)
+const searchDialog = ref<InstanceType<typeof SearchDialog> | null>(null)
 const query = ref('')
 const searchNeedle = ref('')
 const searchIndex = ref(0)
 const searchScope = ref<SearchScope>('all')
 const quickOpenOpen = ref(false)
-const quickOpenDialog = ref<HTMLElement | null>(null)
+const quickOpenDialog = ref<InstanceType<typeof SearchDialog> | null>(null)
 const quickOpenQuery = ref('')
 const quickOpenIndex = ref(0)
 let modalRestoreFocus: HTMLElement | null = null
@@ -489,8 +492,17 @@ watch(readerTabScroll, (strip, _, onCleanup) => {
 const tabSearchQuery = ref('')
 const recentlyClosedTabs = ref<string[]>([])
 const tabContextMenu = ref<{ documentId: string; x: number; y: number } | null>(null)
-const fileContextMenu = ref<{ file: FileTreeEntry; x: number; y: number } | null>(null)
+const fileContextMenu = ref<{ file: FileTreeEntry; x: number; y: number; choosingAncestor?: boolean } | null>(null)
 const fileContextMenuElement = ref<HTMLElement | null>(null)
+const fileContextAncestors = computed(() => {
+  const file = fileContextMenu.value?.file
+  if (!file?.isDirectory || !hasRealFilesystemPath(file.path)) return []
+  const ancestors: string[] = []
+  for (let path = parentFilesystemPath(file.path); path; path = parentFilesystemPath(path)) {
+    ancestors.push(path)
+  }
+  return ancestors
+})
 const fileProperties = ref<FileTreeEntry | null>(null)
 const deleteConfirmation = ref<{ files: FileTreeEntry[]; system?: boolean; cleanupImages?: boolean } | null>(null)
 const readerMoreTrigger = ref<HTMLButtonElement>()
@@ -1416,13 +1428,6 @@ function rememberModalFocus() {
   modalRestoreFocus = active instanceof HTMLElement ? active : null
 }
 
-function focusModalControl(kind: SearchModal) {
-  void nextTick(() => {
-    const dialog = kind === 'search' ? searchDialog.value : quickOpenDialog.value
-    dialog?.querySelector<HTMLElement>('input, textarea, button:not(:disabled)')?.focus()
-  })
-}
-
 function restoreModalFocus() {
   const target = modalRestoreFocus
   modalRestoreFocus = null
@@ -1442,38 +1447,19 @@ function closeQuickOpen() {
   restoreModalFocus()
 }
 
-function onModalKeydown(event: KeyboardEvent, kind: SearchModal) {
-  if (event.key !== 'Tab') return
-  const dialog = kind === 'search' ? searchDialog.value : quickOpenDialog.value
-  if (!dialog) return
-  const focusables = Array.from(dialog.querySelectorAll<HTMLElement>('input:not([disabled]), textarea:not([disabled]), button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])')).filter((element) => element.offsetParent !== null)
-  if (!focusables.length) {
-    event.preventDefault()
-    dialog.focus()
-    return
-  }
-  const first = focusables[0]
-  const last = focusables[focusables.length - 1]
-  const active = document.activeElement
-  if (event.shiftKey ? active === first || !dialog.contains(active) : active === last || !dialog.contains(active)) {
-    event.preventDefault()
-    ;(event.shiftKey ? last : first).focus()
-  }
-}
-
 function openSearch(scope: SearchScope = 'all') {
   searchScope.value = scope
   searchIndex.value = 0
   rememberModalFocus()
   searchOpen.value = true
-  focusModalControl('search')
+  void nextTick(() => searchDialog.value?.focus())
 }
 function openQuickOpen() {
   quickOpenQuery.value = ''
   quickOpenIndex.value = 0
   rememberModalFocus()
   quickOpenOpen.value = true
-  focusModalControl('quick-open')
+  void nextTick(() => quickOpenDialog.value?.focus())
 }
 
 async function openEditor() {
@@ -4545,56 +4531,9 @@ function toggleReaderOutline() {
   leftPanelTab.value = 'outline'
   if (outlinePanelCollapsed.value) toggleOutlinePanel()
 }
-function startOutlinePanelResize(event: PointerEvent) {
-  if (event.button !== 0) return
-  const handle = event.currentTarget as HTMLElement
-  outlineResizeStart = { x: event.clientX, width: outlinePanelWidth.value, handle }
-  outlinePanelResizing.value = true
-  document.body.classList.add('is-resizing-outline')
-  handle.setPointerCapture(event.pointerId)
-  window.addEventListener('pointermove', onOutlinePanelResize)
-  window.addEventListener('pointerup', stopOutlinePanelResize)
-  window.addEventListener('pointercancel', stopOutlinePanelResize)
-}
-function onOutlinePanelResize(event: PointerEvent) {
-  if (!outlineResizeStart) return
-  const width = outlineResizeStart.width + event.clientX - outlineResizeStart.x
-  if (width < 120) {
-    outlinePanelCollapsed.value = true
-    localStorage.setItem('moyue:outline-panel-collapsed', 'true')
-    stopOutlinePanelResize(event)
-    void nextTick(() => outlinePanelExpandButton.value?.focus())
-    return
-  }
-  setOutlinePanelWidth(width)
-}
-function resetOutlinePanelWidth() {
-  setOutlinePanelWidth(outlinePanelDefaultWidth)
-}
-function stopOutlinePanelResize(event?: PointerEvent) {
-  if (!outlineResizeStart) return
-  if (event && outlineResizeStart.handle.hasPointerCapture(event.pointerId)) outlineResizeStart.handle.releasePointerCapture(event.pointerId)
-  outlineResizeStart = null
-  outlinePanelResizing.value = false
-  document.body.classList.remove('is-resizing-outline')
-  window.removeEventListener('pointermove', onOutlinePanelResize)
-  window.removeEventListener('pointerup', stopOutlinePanelResize)
-  window.removeEventListener('pointercancel', stopOutlinePanelResize)
-}
-function onOutlinePanelResizeKeydown(event: KeyboardEvent) {
-  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-    setOutlinePanelWidth(outlinePanelWidth.value + (event.key === 'ArrowRight' ? 10 : -10))
-    event.preventDefault()
-  } else if (event.key === 'Home') {
-    setOutlinePanelWidth(outlinePanelMinWidth)
-    event.preventDefault()
-  } else if (event.key === 'End') {
-    setOutlinePanelWidth(outlinePanelMaxWidth)
-    event.preventDefault()
-  } else if (event.key === 'Enter') {
-    toggleOutlinePanel()
-    event.preventDefault()
-  }
+function setOutlinePanelResizing(active: boolean) {
+  outlinePanelResizing.value = active
+  document.body.classList.toggle('is-resizing-outline', active)
 }
 function isTypingTarget(target: EventTarget | null) {
   return target instanceof Element && Boolean(target.closest('input, textarea, select, [contenteditable="true"], [role="combobox"], [role="listbox"], .ant-select'))
@@ -5061,9 +5000,15 @@ function canCreateInContext(file: FileTreeEntry) {
   return isTauriRuntime() && hasRealFilesystemPath(contextDirectoryPath(file))
 }
 
-function canShowParentFilesystemDirectory(file: FileTreeEntry) {
-  const parentPath = parentFilesystemPath(file.path)
-  return Boolean(file.isDirectory && parentPath && hasRealFilesystemPath(parentPath))
+async function toggleFileContextAncestors(choosingAncestor: boolean) {
+  const menu = fileContextMenu.value
+  if (!menu) return
+  menu.choosingAncestor = choosingAncestor
+  await nextTick()
+  const element = fileContextMenuElement.value
+  if (fileContextMenu.value !== menu || !element) return
+  menu.y = Math.min(menu.y, Math.max(8, window.innerHeight - element.offsetHeight - 8))
+  element.querySelector<HTMLElement>(choosingAncestor ? '.file-context-ancestor' : '.file-context-ancestor-picker')?.focus()
 }
 
 function canManageMarkdownEntry(file: FileTreeEntry) {
@@ -5225,11 +5170,11 @@ function showDocumentList() {
   notify('已切换到文档列表')
 }
 
-async function showParentFilesystemDirectory() {
+async function showParentFilesystemDirectory(selectedPath?: string) {
   const file = fileContextMenu.value?.file
   fileContextMenu.value = null
   if (!file?.isDirectory) return
-  const parentPath = parentFilesystemPath(file.path)
+  const parentPath = selectedPath ?? parentFilesystemPath(file.path)
   if (!parentPath || filesystemPathKey(parentPath) === filesystemPathKey(file.path)) {
     notify('已经是最上级目录')
     return
@@ -5240,17 +5185,22 @@ async function showParentFilesystemDirectory() {
   }
   fileBrowserMode.value = 'tree'
   leftPanelTab.value = 'files'
-  const root = await showSystemFilesystemTarget(file.path, parentPath)
+  const root = await showSystemFilesystemTarget(file.path, parentPath, { useSelectedRoot: Boolean(selectedPath) })
   notify(root.error ? '已显示上级目录，但目录读取受限' : '已显示上级目录')
 }
 
-async function showSystemFilesystemTarget(path: string, rootPath: string) {
+async function showSystemFilesystemTarget(path: string, rootPath: string, { useSelectedRoot = false } = {}) {
   const root = filesystemTree.value
-  const saved = !root ? readFilesystemTreeSession() : null
+  const saved = !root && !useSelectedRoot ? readFilesystemTreeSession() : null
   const restore = saved && filesystemPathWithin(rootPath, saved.root)
-  if (!root || filesystemTreeScope.value !== 'system' || !filesystemPathWithin(rootPath, root.path)) {
+  const systemRoot = filesystemTreeScope.value === 'system' ? root : null
+  const rootMatches = systemRoot && (useSelectedRoot
+    ? filesystemPathKey(systemRoot.path) === filesystemPathKey(rootPath)
+    : filesystemPathWithin(rootPath, systemRoot.path))
+  if (!rootMatches) {
     const directory = restore ? saved.root : rootPath
-    filesystemTree.value = createFilesystemNode(directory, fileNameOf(directory), true)
+    const existing = useSelectedRoot && systemRoot ? filesystemNodeAt(directory, systemRoot) : null
+    filesystemTree.value = existing ?? createFilesystemNode(directory, fileNameOf(directory), true)
   }
   filesystemTreeScope.value = 'system'
   filesystemTreeTarget.value = path
@@ -5729,7 +5679,7 @@ onUnmounted(() => {
   void comparisonEditor.backup()
   if (!isTauriRuntime()) window.removeEventListener('beforeunload', protectUnsavedEditor)
   if (editorAutoSaveTimer !== null) window.clearInterval(editorAutoSaveTimer)
-  stopOutlinePanelResize()
+  setOutlinePanelResizing(false)
   cancelOutlinePanelHoverTimer()
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('paste', onPaste)
@@ -5969,27 +5919,9 @@ function onKeydown(event: KeyboardEvent) {
       return
     }
   }
-  if (quickOpenOpen.value) {
-    if (event.key === 'Escape') { event.preventDefault(); closeQuickOpen(); return }
-    if (['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key)) {
-      event.preventDefault()
-      if (event.key === 'ArrowDown') quickOpenIndex.value = Math.min(Math.max(0, quickOpenResults.value.length - 1), quickOpenIndex.value + 1)
-      if (event.key === 'ArrowUp') quickOpenIndex.value = Math.max(0, quickOpenIndex.value - 1)
-      if (event.key === 'Enter' && quickOpenResults.value[quickOpenIndex.value]) void chooseQuickOpenResult(quickOpenResults.value[quickOpenIndex.value])
-    }
-    return
-  }
-  if (searchOpen.value) {
-    if (event.key === 'Escape') { event.preventDefault(); closeSearch(); return }
-    if (['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key)) {
-      event.preventDefault()
-      if (event.key === 'ArrowDown') searchIndex.value = Math.min(Math.max(0, searchResults.value.length - 1), searchIndex.value + 1)
-      if (event.key === 'ArrowUp') searchIndex.value = Math.max(0, searchIndex.value - 1)
-      if (event.key === 'Enter' && searchResults.value[searchIndex.value]) {
-        const result = searchResults.value[searchIndex.value]
-        void chooseSearchResult(result.document.id, result.region.id)
-      }
-    }
+  if (quickOpenOpen.value || searchOpen.value) {
+    const dialog = quickOpenOpen.value ? quickOpenDialog.value : searchDialog.value
+    dialog?.navigate(event)
     return
   }
   if (tabContextMenu.value || tabListOpen.value) {
@@ -7671,11 +7603,8 @@ async function requestFullscreen() {
         <div v-if="view === 'knowledge'" class="crumbs"><h1 id="knowledge-title" class="knowledge-title">AI 知识库</h1></div>
         <div v-else-if="view !== 'reader'" class="crumbs"><strong>{{ view === 'themes' ? '主题空间' : view === 'clipboard' ? '剪贴板' : view === 'favorites' ? '收藏夹' : view === 'notes' ? '个人笔记' : view === 'settings' ? '偏好设置' : '我的文档' }}</strong></div>
         <button class="command-trigger" type="button" aria-label="搜索文档、标题、内容" title="搜索：Ctrl/Cmd + K；快速打开：Ctrl/Cmd + P" @click="openSearch('all')"><AppIcon name="search" :size="16" /><span>搜索文档、标题、内容</span><kbd>⌘ K</kbd></button>
-        <div class="top-actions">
-          <IconButton icon="focus" label="专注阅读" :active="store.mode === 'focus'" @click="toggleFocusMode" />
-          <IconButton icon="palette" label="切换主题" @click="view = 'themes'" />
-          <IconButton :icon="fullscreenActive ? 'fullscreen-exit' : 'fullscreen'" :active="fullscreenActive" :label="fullscreenActive ? '退出全屏' : '全屏'" @click="requestFullscreen" />
-        </div>
+        <WorkspaceActions :focused="store.mode === 'focus'" :fullscreen="fullscreenActive"
+          @focus="toggleFocusMode" @themes="view = 'themes'" @fullscreen="requestFullscreen" />
       </header>
 
       <section v-if="view === 'library'" class="page library-page">
@@ -7729,12 +7658,10 @@ async function requestFullscreen() {
           <Button class="ghost-button" type="secondary" :loading="busyAction === 'paste'" :disabled="busyAction !== null" @click="() => pasteFromClipboard()"><template #icon><AppIcon name="copy" :size="14" /></template>粘贴并格式化</Button>
           <Button class="primary-button" type="primary" title="也可将 Markdown 文件拖到窗口" :loading="busyAction === 'file'" :disabled="busyAction !== null" @click="openFile"><template #icon><AppIcon name="plus" :size="14" /></template>导入 Markdown</Button>
         </div></div>
-        <div v-if="librarySearchTerm && !filteredLibraryDocuments.length" class="library-recent-groups library-empty reveal-3">
-          <AppIcon name="search" :size="20" /><strong>没有找到匹配的文档</strong><span>试试其他文档名称或文件夹名称</span>
-        </div>
-        <div v-else-if="!store.recentDocuments.length" class="library-recent-groups library-empty reveal-3">
-          <AppIcon name="folder" :size="20" /><strong>暂无最近阅读</strong><span>可以将 Markdown 文件拖到窗口导入</span>
-        </div>
+        <EmptyState v-if="librarySearchTerm && !filteredLibraryDocuments.length" class="library-recent-groups library-empty reveal-3"
+          icon="search" :icon-size="20" title="没有找到匹配的文档" description="试试其他文档名称或文件夹名称" />
+        <EmptyState v-else-if="!store.recentDocuments.length" class="library-recent-groups library-empty reveal-3"
+          icon="folder" :icon-size="20" title="暂无最近阅读" description="可以将 Markdown 文件拖到窗口导入" />
         <div v-if="libraryDocumentGroups.length" class="library-recent-groups reveal-3">
           <div v-for="group in libraryDocumentGroups" :key="group.key" class="library-recent-folder">
             <button class="library-recent-summary" type="button" :title="group.path" :aria-expanded="group.open" @click="toggleLibraryFolder(group.key, group.open)">
@@ -7768,7 +7695,10 @@ async function requestFullscreen() {
 
       <section v-else-if="view === 'favorites'" class="page collection-page favorites-page">
         <div class="page-heading"><div><p class="section-kicker">我的空间</p><h1>把重要的内容，<br /><em>留在手边。</em></h1><p class="collection-intro">收藏常用文档，下一次打开时不用重新寻找。</p></div><span class="collection-count"><AppIcon name="star" :size="16" />{{ favoriteDocuments.length }} 个收藏</span></div>
-        <div v-if="!favoriteDocuments.length" class="collection-empty"><AppIcon name="star" :size="24" /><strong>收藏夹还是空的</strong><span>在“我的文档”的卡片上点一下星标，就能收藏文档。</span><button class="primary-button" type="button" @click="openLibrary('all')">去看看文档</button></div>
+        <EmptyState v-if="!favoriteDocuments.length" class="collection-empty" icon="star" title="收藏夹还是空的"
+          description="在“我的文档”的卡片上点一下星标，就能收藏文档。">
+          <button class="primary-button" type="button" @click="openLibrary('all')">去看看文档</button>
+        </EmptyState>
         <div v-else class="collection-grid"><article v-for="document in favoriteDocuments" :key="document.id" class="collection-card"><button class="collection-card-main" type="button" @click="chooseDocument(document.id)"><span class="file-badge">MD</span><h3>{{ displayTitle(document.title) }}</h3><p>{{ document.regions.length }} 个阅读区域 · {{ document.estimatedReadMinutes }} 分钟</p><small>{{ document.path }}</small></button><button class="collection-card-action" type="button" @click="toggleFavorite(document.id)"><AppIcon name="star-filled" :size="13" />取消收藏</button></article></div>
       </section>
 
@@ -8019,8 +7949,15 @@ async function requestFullscreen() {
           </div>
           <div class="knowledge-manager-bulk"><p>勾选已收录资料后可批量移出；单篇对话的资料范围不会改变。</p><button class="text-button" type="button" :disabled="!knowledgeDocuments.length" @click="selectAllIncludedKnowledgeSources">全选已收录</button></div>
           <section class="knowledge-manager-list" aria-label="知识源列表">
-            <div v-if="!store.documents.length" class="knowledge-manager-empty"><AppIcon name="sparkle" :size="22" /><strong>还没有可加入的文档</strong><span>先导入 Markdown 文档，再把它加入知识库。</span><button class="primary-button" type="button" @click="closeKnowledgeManager(); openLibrary('all')">导入文档</button></div>
-            <div v-else-if="!filteredKnowledgeDocuments.length" class="knowledge-manager-empty"><AppIcon name="search" :size="22" /><strong>{{ knowledgeSourceFilter === 'included' ? '还没有已收录的文档' : '没有找到匹配的文档' }}</strong><span>{{ knowledgeSourceFilter === 'included' ? '切换到全部文档，选择要加入的资料。' : '试试搜索其他名称或路径。' }}</span><button v-if="knowledgeSourceFilter === 'included'" class="ghost-button" type="button" @click="knowledgeSourceFilter = 'all'">显示全部文档</button></div>
+            <EmptyState v-if="!store.documents.length" class="knowledge-manager-empty" icon="sparkle" :icon-size="22"
+              title="还没有可加入的文档" description="先导入 Markdown 文档，再把它加入知识库。">
+              <button class="primary-button" type="button" @click="closeKnowledgeManager(); openLibrary('all')">导入文档</button>
+            </EmptyState>
+            <EmptyState v-else-if="!filteredKnowledgeDocuments.length" class="knowledge-manager-empty" icon="search" :icon-size="22"
+              :title="knowledgeSourceFilter === 'included' ? '还没有已收录的文档' : '没有找到匹配的文档'"
+              :description="knowledgeSourceFilter === 'included' ? '切换到全部文档，选择要加入的资料。' : '试试搜索其他名称或路径。'">
+              <button v-if="knowledgeSourceFilter === 'included'" class="ghost-button" type="button" @click="knowledgeSourceFilter = 'all'">显示全部文档</button>
+            </EmptyState>
             <div v-else class="knowledge-manager-rows"><article v-for="document in filteredKnowledgeDocuments" :key="document.id" class="knowledge-manager-row"><div class="knowledge-manager-select"><Checkbox :checked="selectedKnowledgeSourceIds.includes(document.id)" :disabled="!knowledgeDocumentIds.includes(document.id)" :aria-label="`选择移出：${displayTitle(document.title)}`" @change="toggleKnowledgeSourceSelection(document.id)" /><span class="knowledge-icon"><AppIcon :name="knowledgeDocumentIds.includes(document.id) ? 'check' : 'file'" :size="15" /></span><span class="knowledge-copy"><strong>{{ displayTitle(document.title) }}</strong><small :title="document.path">{{ document.path }} · {{ document.wordCount }} 字</small></span></div><span class="knowledge-manager-status" :class="{ included: knowledgeDocumentIds.includes(document.id) }">{{ knowledgeDocumentIds.includes(document.id) ? '已收录' : '未收录' }}</span><button class="ghost-button" type="button" @click="toggleKnowledgeDocument(document.id)">{{ knowledgeDocumentIds.includes(document.id) ? '移出' : '加入' }}</button><button class="text-button" type="button" @click="closeKnowledgeManager(); chooseDocument(document.id)">打开 <AppIcon name="external" :size="12" /></button></article></div>
           </section>
           <footer class="knowledge-manager-footer"><p>移出仅影响默认知识库，不删除本地文档；已有对话的资料范围保持不变。</p><div class="knowledge-manager-actions"><span>已选 {{ selectedKnowledgeSourceCount }} 篇</span><button class="ghost-button" type="button" :disabled="!selectedKnowledgeSourceCount" @click="removeSelectedKnowledgeSources">移出所选</button><button class="danger-button" type="button" :disabled="!knowledgeDocumentIds.length" @click="removeAllKnowledgeSources">全部移出 {{ knowledgeDocumentIds.length }}</button><button class="primary-button" type="button" @click="closeKnowledgeManager">完成</button></div></footer>
@@ -8044,7 +7981,10 @@ async function requestFullscreen() {
             <Textarea v-model="noteDraftBody" class="note-body-input" :auto-size="{ minRows: 12 }" placeholder="写下你的想法…" :textarea-attrs="{ 'aria-label': '笔记内容' }" />
             <div class="note-editor-footer"><span>只保存在本机</span><Button class="primary-button" type="primary" @click="savePersonalNote"><template #icon><AppIcon name="check" :size="14" /></template>保存笔记</Button></div>
           </section>
-          <div v-else class="collection-empty note-empty"><AppIcon name="note" :size="24" /><strong>还没有笔记</strong><span>新建一条，把脑中的想法先放下来。</span><Button class="primary-button" type="primary" @click="createPersonalNote">新建笔记</Button></div>
+          <EmptyState v-else class="collection-empty note-empty" icon="note" title="还没有笔记"
+            description="新建一条，把脑中的想法先放下来。">
+            <Button class="primary-button" type="primary" @click="createPersonalNote">新建笔记</Button>
+          </EmptyState>
         </div>
       </section>
 
@@ -8067,48 +8007,59 @@ async function requestFullscreen() {
           </div>
         </Teleport>
         <Teleport to="body">
-          <div v-if="fileContextMenu" ref="fileContextMenuElement" class="file-context-menu" :style="{ top: `${fileContextMenu.y}px`, left: `${fileContextMenu.x}px` }" role="menu" @click.stop>
-            <div class="file-context-title">{{ fileContextMenu.file.isDirectory ? '文件夹 · ' : '' }}{{ fileContextMenu.file.name }}</div>
-            <template v-if="fileContextMenu.file.isDirectory">
-              <button type="button" role="menuitem" @click="openFileContextEntry"><AppIcon :name="filesystemNodeExpanded(fileContextMenu.file.path) ? 'chevron-down' : 'chevron-right'" :size="13" />{{ filesystemNodeExpanded(fileContextMenu.file.path) ? '收起文件夹' : '展开文件夹' }}</button>
-              <button v-if="canShowParentFilesystemDirectory(fileContextMenu.file)" type="button" role="menuitem" @click="showParentFilesystemDirectory"><AppIcon name="folder" :size="13" />显示上级目录</button>
+          <div v-if="fileContextMenu" ref="fileContextMenuElement" class="file-context-menu" :style="{ top: `${fileContextMenu.y}px`, left: `${fileContextMenu.x}px` }" role="menu" @click.stop @keydown.esc.stop.prevent="fileContextMenu.choosingAncestor ? toggleFileContextAncestors(false) : closeTabMenus()">
+            <template v-if="fileContextMenu.choosingAncestor">
+              <button type="button" role="menuitem" @click="toggleFileContextAncestors(false)"><AppIcon name="chevron-left" :size="13" />返回文件夹菜单</button>
+              <div class="file-context-title">选择上级目录</div>
+              <button v-for="path in fileContextAncestors" :key="path" type="button" role="menuitem" class="file-context-ancestor" :title="path" @click="showParentFilesystemDirectory(path)">
+                <AppIcon name="folder" :size="13" /><span class="file-context-ancestor-name">{{ folderNameOf(path) }}</span>
+              </button>
             </template>
             <template v-else>
-              <button type="button" role="menuitem" :disabled="!isMarkdownEntry(fileContextMenu.file)" :title="isMarkdownEntry(fileContextMenu.file) ? undefined : '当前只支持打开 Markdown 文件'" @click="openFileContextEntry"><AppIcon name="reader" :size="13" />{{ showSecondDocument ? '在主栏打开' : '打开文件' }}</button>
-              <button type="button" role="menuitem" :disabled="!isMarkdownEntry(fileContextMenu.file)" :title="isMarkdownEntry(fileContextMenu.file) ? undefined : '当前只支持打开 Markdown 文件'" @click="openFileContextNewTab"><AppIcon name="external" :size="13" />{{ fileContextMenu.file.documentId && store.openDocumentIds.includes(fileContextMenu.file.documentId) ? '转到已打开标签' : '在新标签中打开' }}</button>
-              <button v-if="fileContextMenu.file.documentId && isMarkdownEntry(fileContextMenu.file)" type="button" role="menuitem" @click="reloadFileContextEntry"><AppIcon name="sync" :size="13" />重新载入</button>
+              <div class="file-context-title">{{ fileContextMenu.file.isDirectory ? '文件夹 · ' : '' }}{{ fileContextMenu.file.name }}</div>
+              <template v-if="fileContextMenu.file.isDirectory">
+                <button type="button" role="menuitem" @click="openFileContextEntry"><AppIcon :name="filesystemNodeExpanded(fileContextMenu.file.path) ? 'chevron-down' : 'chevron-right'" :size="13" />{{ filesystemNodeExpanded(fileContextMenu.file.path) ? '收起文件夹' : '展开文件夹' }}</button>
+                <button v-if="fileContextAncestors.length" type="button" role="menuitem" @click="showParentFilesystemDirectory()"><AppIcon name="folder" :size="13" />显示上级目录</button>
+                <button v-if="fileContextAncestors.length > 1" type="button" role="menuitem" class="file-context-ancestor-picker" @click="toggleFileContextAncestors(true)"><AppIcon name="folder" :size="13" /><span>选择上级目录…</span><AppIcon name="chevron-right" :size="13" /></button>
+              </template>
+              <template v-else>
+                <button type="button" role="menuitem" :disabled="!isMarkdownEntry(fileContextMenu.file)" :title="isMarkdownEntry(fileContextMenu.file) ? undefined : '当前只支持打开 Markdown 文件'" @click="openFileContextEntry"><AppIcon name="reader" :size="13" />{{ showSecondDocument ? '在主栏打开' : '打开文件' }}</button>
+                <button type="button" role="menuitem" :disabled="!isMarkdownEntry(fileContextMenu.file)" :title="isMarkdownEntry(fileContextMenu.file) ? undefined : '当前只支持打开 Markdown 文件'" @click="openFileContextNewTab"><AppIcon name="external" :size="13" />{{ fileContextMenu.file.documentId && store.openDocumentIds.includes(fileContextMenu.file.documentId) ? '转到已打开标签' : '在新标签中打开' }}</button>
+                <button v-if="fileContextMenu.file.documentId && isMarkdownEntry(fileContextMenu.file)" type="button" role="menuitem" @click="reloadFileContextEntry"><AppIcon name="sync" :size="13" />重新载入</button>
+              </template>
+              <div class="file-context-divider" />
+              <button type="button" role="menuitem" :disabled="!canCreateInContext(fileContextMenu.file)" :title="canCreateInContext(fileContextMenu.file) ? undefined : '请在桌面端的真实文件夹中使用'" @click="createFileContextFile"><AppIcon name="plus" :size="13" />新建文件</button>
+              <button type="button" role="menuitem" :disabled="!canCreateInContext(fileContextMenu.file)" :title="canCreateInContext(fileContextMenu.file) ? undefined : '请在桌面端的真实文件夹中使用'" @click="createFileContextFolder"><AppIcon name="folder" :size="13" />新建文件夹</button>
+              <button v-if="isMarkdownEntry(fileContextMenu.file)" type="button" role="menuitem" @click="searchFileContextEntry"><AppIcon name="search" :size="13" />搜索</button>
+              <div class="file-context-divider" />
+              <button
+                v-for="item in clipboardImportActions" :key="item.label" type="button" role="menuitem"
+                :disabled="busyAction !== null || (item.action === 'paste-save' && !canCreateInContext(fileContextMenu.file))"
+                :title="item.action === 'paste-save' && !canCreateInContext(fileContextMenu.file) ? '请在桌面端的真实文件夹中使用' : undefined"
+                @click="runClipboardImport(item, fileContextMenu.file)"
+              ><AppIcon :name="item.action === 'paste-image' ? 'image' : 'copy'" :size="13" />{{ item.label }}</button>
+              <div class="file-context-divider" />
+              <button type="button" role="menuitem" @click="showDocumentList"><AppIcon name="file" :size="13" />文档列表</button>
+              <button type="button" role="menuitem" @click="showDocumentTreeForEntry(fileContextMenu.file)"><AppIcon name="library" :size="13" />文档树</button>
+              <div class="file-context-divider" />
+              <button v-if="canManageMarkdownEntry(fileContextMenu.file)" type="button" role="menuitem" @click="renameFileContextEntry"><AppIcon name="edit" :size="13" />重命名</button>
+              <button v-if="canMoveFile(fileContextMenu.file)" type="button" role="menuitem" @click="moveFileContextEntry"><AppIcon name="folder" :size="13" />移动到目录</button>
+              <button v-if="canManageMarkdownEntry(fileContextMenu.file)" type="button" role="menuitem" @click="duplicateFileContextEntry"><AppIcon name="copy" :size="13" />创建副本</button>
+              <template v-if="isTauriRuntime() && hasRealFilesystemPath(fileContextMenu.file.path)">
+                <button type="button" role="menuitem" @click="openFileContextDirectory()"><AppIcon name="folder" :size="13" />{{ fileContextMenu.file.isDirectory ? '打开文件夹' : '打开所在目录' }}</button>
+                <button v-if="!fileContextMenu.file.isDirectory" type="button" role="menuitem" @click="openFileContextDirectory(true)"><AppIcon name="external" :size="13" />打开文件所在位置</button>
+              </template>
+              <button type="button" role="menuitem" @click="copyFileContextValue('name')"><AppIcon name="copy" :size="13" />复制名称</button>
+              <button type="button" role="menuitem" @click="copyFileContextValue('file')"><AppIcon name="copy" :size="13" />复制路径</button>
+              <button type="button" role="menuitem" :disabled="!hasRealFilesystemPath(contextDirectoryPath(fileContextMenu.file))" title="只对真实系统目录提供目录路径" @click="copyFileContextValue('directory')"><AppIcon name="copy" :size="13" />复制目录路径</button>
+              <button type="button" role="menuitem" @click="showFileProperties"><AppIcon name="info" :size="13" />属性</button>
+              <button v-if="isDeletableFile(fileContextMenu.file)" type="button" role="menuitem" class="file-context-danger" @click="deleteContextFile"><AppIcon name="trash" :size="13" />从阅读空间移除</button>
+              <button v-if="canDeleteSystemEntry(fileContextMenu.file)" type="button" role="menuitem" class="file-context-danger" @click="requestSystemDelete"><AppIcon name="trash" :size="13" />从系统删除…</button>
             </template>
-            <div class="file-context-divider" />
-            <button type="button" role="menuitem" :disabled="!canCreateInContext(fileContextMenu.file)" :title="canCreateInContext(fileContextMenu.file) ? undefined : '请在桌面端的真实文件夹中使用'" @click="createFileContextFile"><AppIcon name="plus" :size="13" />新建文件</button>
-            <button type="button" role="menuitem" :disabled="!canCreateInContext(fileContextMenu.file)" :title="canCreateInContext(fileContextMenu.file) ? undefined : '请在桌面端的真实文件夹中使用'" @click="createFileContextFolder"><AppIcon name="folder" :size="13" />新建文件夹</button>
-            <button v-if="isMarkdownEntry(fileContextMenu.file)" type="button" role="menuitem" @click="searchFileContextEntry"><AppIcon name="search" :size="13" />搜索</button>
-            <div class="file-context-divider" />
-            <button
-              v-for="item in clipboardImportActions" :key="item.label" type="button" role="menuitem"
-              :disabled="busyAction !== null || (item.action === 'paste-save' && !canCreateInContext(fileContextMenu.file))"
-              :title="item.action === 'paste-save' && !canCreateInContext(fileContextMenu.file) ? '请在桌面端的真实文件夹中使用' : undefined"
-              @click="runClipboardImport(item, fileContextMenu.file)"
-            ><AppIcon :name="item.action === 'paste-image' ? 'image' : 'copy'" :size="13" />{{ item.label }}</button>
-            <div class="file-context-divider" />
-            <button type="button" role="menuitem" @click="showDocumentList"><AppIcon name="file" :size="13" />文档列表</button>
-            <button type="button" role="menuitem" @click="showDocumentTreeForEntry(fileContextMenu.file)"><AppIcon name="library" :size="13" />文档树</button>
-            <div class="file-context-divider" />
-            <button v-if="canManageMarkdownEntry(fileContextMenu.file)" type="button" role="menuitem" @click="renameFileContextEntry"><AppIcon name="edit" :size="13" />重命名</button>
-            <button v-if="canMoveFile(fileContextMenu.file)" type="button" role="menuitem" @click="moveFileContextEntry"><AppIcon name="folder" :size="13" />移动到目录</button>
-            <button v-if="canManageMarkdownEntry(fileContextMenu.file)" type="button" role="menuitem" @click="duplicateFileContextEntry"><AppIcon name="copy" :size="13" />创建副本</button>
-            <template v-if="isTauriRuntime() && hasRealFilesystemPath(fileContextMenu.file.path)">
-              <button type="button" role="menuitem" @click="openFileContextDirectory()"><AppIcon name="folder" :size="13" />{{ fileContextMenu.file.isDirectory ? '打开文件夹' : '打开所在目录' }}</button>
-              <button v-if="!fileContextMenu.file.isDirectory" type="button" role="menuitem" @click="openFileContextDirectory(true)"><AppIcon name="external" :size="13" />打开文件所在位置</button>
-            </template>
-            <button type="button" role="menuitem" @click="copyFileContextValue('name')"><AppIcon name="copy" :size="13" />复制名称</button>
-            <button type="button" role="menuitem" @click="copyFileContextValue('file')"><AppIcon name="copy" :size="13" />复制路径</button>
-            <button type="button" role="menuitem" :disabled="!hasRealFilesystemPath(contextDirectoryPath(fileContextMenu.file))" title="只对真实系统目录提供目录路径" @click="copyFileContextValue('directory')"><AppIcon name="copy" :size="13" />复制目录路径</button>
-            <button type="button" role="menuitem" @click="showFileProperties"><AppIcon name="info" :size="13" />属性</button>
-            <button v-if="isDeletableFile(fileContextMenu.file)" type="button" role="menuitem" class="file-context-danger" @click="deleteContextFile"><AppIcon name="trash" :size="13" />从阅读空间移除</button>
-            <button v-if="canDeleteSystemEntry(fileContextMenu.file)" type="button" role="menuitem" class="file-context-danger" @click="requestSystemDelete"><AppIcon name="trash" :size="13" />从系统删除…</button>
           </div>
         </Teleport>
-        <Modal :open="!!fileProperties" title="文件属性" wrap-class-name="reader-detail-modal app-dialog-wrap" :width="500" :after-close="restoreReaderModalFocus" :wrap-props="{ onKeydownCapture: (event: KeyboardEvent) => fileProperties && submitDialogOnEnter(event, () => fileProperties = null) }" @cancel="fileProperties = null">
+        <AppModal :open="!!fileProperties" title="文件属性" wrap-class-name="reader-detail-modal" :width="500"
+          :after-close="restoreReaderModalFocus" :enter-action="() => fileProperties = null" @cancel="fileProperties = null">
           <template v-if="fileProperties">
             <p class="reader-detail-name">{{ fileProperties.name }}</p>
             <dl class="file-properties-list">
@@ -8122,8 +8073,10 @@ async function requestFullscreen() {
             <Button type="secondary" @click="fileProperties = null">关闭</Button>
             <Button type="primary" @click="copyFilePropertiesPath"><template #icon><AppIcon name="copy" :size="13" /></template>复制文件路径</Button>
           </template>
-        </Modal>
-        <Modal :open="!!deleteConfirmation" :title="deleteConfirmation?.system ? '从系统永久删除？' : '从阅读空间移除？'" wrap-class-name="reader-detail-modal app-dialog-wrap" :width="500" :after-close="restoreReaderModalFocus" :wrap-props="{ onKeydownCapture: (event: KeyboardEvent) => deleteConfirmation && !deleteConfirmation.system && submitDialogOnEnter(event, confirmDeleteFile) }" @cancel="deleteConfirmation = null">
+        </AppModal>
+        <AppModal :open="!!deleteConfirmation" :title="deleteConfirmation?.system ? '从系统永久删除？' : '从阅读空间移除？'"
+          wrap-class-name="reader-detail-modal" :width="500" :after-close="restoreReaderModalFocus"
+          :enter-action="deleteConfirmation && !deleteConfirmation.system ? confirmDeleteFile : undefined" @cancel="deleteConfirmation = null">
           <template v-if="deleteConfirmation?.system">
             <p class="reader-remove-description">将永久删除“{{ deleteConfirmation.files[0].name }}”{{ deleteConfirmation.files[0].isDirectory ? '及其中的所有文件、子文件夹和图片' : '' }}。</p>
             <p class="reader-remove-description">{{ deleteConfirmation.files[0].path }}</p>
@@ -8136,7 +8089,7 @@ async function requestFullscreen() {
             <Button type="secondary" @click="deleteConfirmation = null">取消</Button>
             <Button type="primary" status="danger" :disabled="busyAction !== null" @click="confirmDeleteFile">{{ deleteConfirmation?.system ? '永久删除' : '确认移除' }}</Button>
           </template>
-        </Modal>
+        </AppModal>
         <div class="reader-layout" :class="{ 'focus-layout': store.mode === 'focus', 'clean-layout': store.mode === 'clean', 'split-layout': readerDisplayMode === 'split', 'html-layout': readerDisplayMode === 'html', 'context-open': readerContextVisible, 'outline-panel-collapsed': outlinePanelCollapsed, 'is-resizing-outline': outlinePanelResizing }" :style="{ '--outline-panel-width': `${outlinePanelWidth}px`, gridTemplateColumns: readerWebPreviewColumns }">
           <aside v-if="readerSidebarAvailable" id="reader-sidebar" ref="outlinePanel" class="outline-panel"
             :class="{ 'is-collapsed': outlinePanelCollapsed, 'is-previewing': outlinePanelPreview }"
@@ -8146,7 +8099,11 @@ async function requestFullscreen() {
             } : undefined"
             @pointerenter="enterOutlinePanel" @pointerleave="leaveOutlinePanel" @focusout="scheduleOutlinePanelPreviewClose">
             <template v-if="!outlinePanelCollapsed || outlinePanelPreview">
-            <div v-if="!outlinePanelCollapsed" class="outline-resizer" role="separator" tabindex="0" aria-orientation="vertical" aria-label="调整阅读侧栏宽度；拖窄可收起，双击恢复默认宽度，按 Enter 收起" :aria-valuemin="outlinePanelMinWidth" :aria-valuemax="outlinePanelMaxWidth" :aria-valuenow="outlinePanelWidth" :aria-valuetext="`${outlinePanelWidth}px`" title="拖动调整宽度；拖窄可收起；双击恢复默认宽度" @pointerdown="startOutlinePanelResize" @dblclick="resetOutlinePanelWidth" @keydown="onOutlinePanelResizeKeydown" />
+            <ResizeHandle v-if="!outlinePanelCollapsed" class="outline-resizer" unit="px" :value="outlinePanelWidth"
+              :min="outlinePanelMinWidth" :max="outlinePanelMaxWidth" :step="10" :reset-value="outlinePanelDefaultWidth" :collapse-below="120"
+              aria-label="调整阅读侧栏宽度；拖窄可收起，双击恢复默认宽度，按 Enter 收起" :aria-valuetext="`${outlinePanelWidth}px`"
+              title="拖动调整宽度；拖窄可收起；双击恢复默认宽度"
+              @resize="setOutlinePanelWidth" @dragging="setOutlinePanelResizing" @collapse="toggleOutlinePanel" />
             <div class="panel-heading panel-switcher">
               <div class="panel-tabs" role="tablist" aria-label="阅读侧栏">
             <button type="button" :class="{ active: leftPanelTab === 'files' }" @click="leftPanelTab = 'files'">文件 <span>{{ currentDirectoryFiles.length }}</span></button>
@@ -8316,11 +8273,8 @@ async function requestFullscreen() {
                     </div>
                     <button class="command-trigger reader-command-trigger" type="button" aria-label="搜索文档、标题、内容" title="搜索：Ctrl/Cmd + K；快速打开：Ctrl/Cmd + P" @click="openSearch('all')"><AppIcon name="search" :size="16" /><span>搜索文档、标题、内容</span><kbd>⌘ K</kbd></button>
                   </div>
-                  <div class="top-actions reader-top-actions">
-                    <IconButton icon="focus" label="专注阅读" :active="store.mode === 'focus'" @click="toggleFocusMode" />
-                    <IconButton icon="palette" label="切换主题" @click="view = 'themes'" />
-                    <IconButton :icon="fullscreenActive ? 'fullscreen-exit' : 'fullscreen'" :active="fullscreenActive" :label="fullscreenActive ? '退出全屏' : '全屏'" @click="requestFullscreen" />
-                  </div>
+                  <WorkspaceActions class="reader-top-actions" :focused="store.mode === 'focus'" :fullscreen="fullscreenActive"
+                    @focus="toggleFocusMode" @themes="view = 'themes'" @fullscreen="requestFullscreen" />
                 </div>
                 <div v-else class="reader-editing-meta">
                   <span class="section-kicker">写作模式</span>
@@ -8521,7 +8475,8 @@ async function requestFullscreen() {
           <button type="button" @click="copySelection">复制纯文本</button>
           <IconButton icon="close" size="sm" label="关闭选区工具栏" @keydown.enter.stop @click="dismissSelectionToolbar" />
         </div>
-        <Modal :open="wordCountOpen && !!store.currentDocument" title="字数统计" wrap-class-name="reader-detail-modal app-dialog-wrap" :width="500" :after-close="restoreReaderModalFocus" :wrap-props="{ onKeydownCapture: (event: KeyboardEvent) => wordCountOpen && submitDialogOnEnter(event, () => wordCountOpen = false) }" @cancel="wordCountOpen = false">
+        <AppModal :open="wordCountOpen && !!store.currentDocument" title="字数统计" wrap-class-name="reader-detail-modal" :width="500"
+          :after-close="restoreReaderModalFocus" :enter-action="() => wordCountOpen = false" @cancel="wordCountOpen = false">
           <template v-if="store.currentDocument">
             <p class="reader-detail-name">{{ displayTitle(store.currentDocument.title) }}</p>
             <dl class="file-properties-list">
@@ -8533,7 +8488,7 @@ async function requestFullscreen() {
             </dl>
           </template>
           <template #footer><Button type="secondary" @click="wordCountOpen = false">完成</Button></template>
-        </Modal>
+        </AppModal>
       </section>
 
       <ThemeCenter v-else-if="view === 'themes'" :themes="store.themes" :active-theme-id="store.activeThemeId" :active-theme="store.activeTheme" @apply="applyReaderTheme" @install="store.installTheme" @notify="notify" />
@@ -8648,69 +8603,61 @@ async function requestFullscreen() {
       </template>
     </WebPreviewDock>
 
-    <div v-if="quickOpenOpen" class="overlay search-overlay" @click.self="closeQuickOpen">
-      <div ref="quickOpenDialog" class="search-dialog quick-open-dialog" role="dialog" aria-modal="true" aria-label="快速打开文件" tabindex="-1" @keydown="onModalKeydown($event, 'quick-open')">
-        <div class="search-input-row">
-          <AppIcon name="search" :size="17" />
-          <Input v-model="quickOpenQuery" class="quick-open-input" allow-clear :input-attrs="{ autofocus: true, 'aria-label': '按文件名或路径快速打开' }" placeholder="按文件名或文件夹路径快速打开…" @keydown.esc="closeQuickOpen" />
-          <kbd>ESC</kbd>
-        </div>
-        <div class="search-scope-row quick-open-meta">
-          <strong>快速打开</strong>
-          <span>{{ quickOpenResults.length }} 个文件</span>
-          <small>Ctrl/Cmd + P · 支持模糊路径</small>
-        </div>
-        <div v-if="quickOpenResults.length" class="search-results quick-open-results">
-          <button v-for="(result, index) in quickOpenResults" :key="result.path" type="button" :class="{ selected: quickOpenIndex === index }" @click="chooseQuickOpenResult(result)">
-            <span class="result-kind">{{ result.documentId ? '已打开' : '文件' }}</span>
-            <span><b>{{ result.name }}</b><small class="quick-open-path">{{ result.path }}</small></span>
-            <AppIcon name="external" :size="14" />
-          </button>
-        </div>
-        <div v-else class="empty-search">{{ quickOpenQuery ? '没有匹配的 Markdown 文档' : '输入文件名或文件夹路径；当前文件夹与已打开文档均可快速打开。' }}</div>
+    <SearchDialog v-if="quickOpenOpen" ref="quickOpenDialog" v-model:query="quickOpenQuery" v-model:selected-index="quickOpenIndex"
+      panel-class="quick-open-dialog" label="快速打开文件" input-class="quick-open-input" input-label="按文件名或路径快速打开"
+      placeholder="按文件名或文件夹路径快速打开…" :result-count="quickOpenResults.length"
+      @close="closeQuickOpen" @choose="chooseQuickOpenResult(quickOpenResults[$event])">
+      <div class="search-scope-row quick-open-meta">
+        <strong>快速打开</strong>
+        <span>{{ quickOpenResults.length }} 个文件</span>
+        <small>Ctrl/Cmd + P · 支持模糊路径</small>
       </div>
-    </div>
+      <div v-if="quickOpenResults.length" class="search-results quick-open-results">
+        <button v-for="(result, index) in quickOpenResults" :key="result.path" type="button" :class="{ selected: quickOpenIndex === index }" @click="chooseQuickOpenResult(result)">
+          <span class="result-kind">{{ result.documentId ? '已打开' : '文件' }}</span>
+          <span><b>{{ result.name }}</b><small class="quick-open-path">{{ result.path }}</small></span>
+          <AppIcon name="external" :size="14" />
+        </button>
+      </div>
+      <div v-else class="empty-search">{{ quickOpenQuery ? '没有匹配的 Markdown 文档' : '输入文件名或文件夹路径；当前文件夹与已打开文档均可快速打开。' }}</div>
+    </SearchDialog>
 
-    <div v-if="searchOpen" class="overlay search-overlay" @click.self="closeSearch">
-      <div ref="searchDialog" class="search-dialog global-search-dialog" role="dialog" aria-modal="true" aria-label="搜索文档" tabindex="-1" @keydown="onModalKeydown($event, 'search')">
-        <div class="search-input-row">
-          <AppIcon name="search" :size="17" />
-          <Input v-model="query" class="global-search-input" allow-clear :input-attrs="{ autofocus: true, 'aria-label': '搜索内容' }" :placeholder="searchScope === 'current' ? '搜索当前文档…' : '搜索文档、标题、内容…'" @keydown.esc="closeSearch" />
-          <kbd>ESC</kbd>
+    <SearchDialog v-if="searchOpen" ref="searchDialog" v-model:query="query" v-model:selected-index="searchIndex"
+      panel-class="global-search-dialog" label="搜索文档" input-class="global-search-input" input-label="搜索内容"
+      :placeholder="searchScope === 'current' ? '搜索当前文档…' : '搜索文档、标题、内容…'" :result-count="searchResults.length"
+      @close="closeSearch" @choose="chooseSearchResult(searchResults[$event].document.id, searchResults[$event].region.id)">
+      <div class="search-scope-row">
+        <div class="search-scope-tabs" role="group" aria-label="搜索范围与替换">
+          <Button type="text" :class="{ active: searchScope === 'all' }" :aria-pressed="searchScope === 'all'" @click="searchScope = 'all'">全部文档</Button>
+          <Button type="text" :class="{ active: searchScope === 'current' }" :aria-pressed="searchScope === 'current'" :disabled="!store.currentDocument" @click="searchScope = 'current'">当前文档</Button>
+          <Button type="text" :class="{ active: replaceOpen }" :aria-expanded="replaceOpen" @click="replaceOpen = !replaceOpen">查找替换</Button>
         </div>
-        <div class="search-scope-row">
-          <div class="search-scope-tabs" role="group" aria-label="搜索范围与替换">
-            <Button type="text" :class="{ active: searchScope === 'all' }" :aria-pressed="searchScope === 'all'" @click="searchScope = 'all'">全部文档</Button>
-            <Button type="text" :class="{ active: searchScope === 'current' }" :aria-pressed="searchScope === 'current'" :disabled="!store.currentDocument" @click="searchScope = 'current'">当前文档</Button>
-            <Button type="text" :class="{ active: replaceOpen }" :aria-expanded="replaceOpen" @click="replaceOpen = !replaceOpen">查找替换</Button>
-          </div>
-          <span class="search-count" aria-live="polite">{{ searchResults.reduce((total, result) => total + result.matchCount, 0) }} 个匹配</span>
-          <small>Ctrl/Cmd + F 搜当前文档</small>
-        </div>
-        <div v-if="replaceOpen" class="replace-row">
-          <Input v-model="replaceValue" class="global-replace-input" allow-clear placeholder="替换为…" :input-attrs="{ 'aria-label': '替换内容' }" />
-          <Checkbox v-model:checked="searchRegex">正则</Checkbox>
-          <Button type="primary" :disabled="!searchPattern || !!searchPatternError" @click="replaceSearchMatches">全部替换</Button>
-        </div>
-        <p v-if="searchPatternError" class="search-error">正则表达式无效</p>
-        <div v-if="searchResults.length || searchSemanticMatches.length" class="search-results">
-          <button v-for="(result, index) in searchResults" :key="`${result.document.id}-${result.region.id}`" type="button" :class="{ selected: searchIndex === index }" @click="chooseSearchResult(result.document.id, result.region.id)">
-            <span class="result-kind">{{ result.region.type }}</span>
-            <span><b>{{ displayTitle(result.document.title) }}</b><small>{{ result.region.textContent.slice(0, 100) }} · {{ result.matchCount }} 处匹配</small></span>
+        <span class="search-count" aria-live="polite">{{ searchResults.reduce((total, result) => total + result.matchCount, 0) }} 个匹配</span>
+        <small>Ctrl/Cmd + F 搜当前文档</small>
+      </div>
+      <div v-if="replaceOpen" class="replace-row">
+        <Input v-model="replaceValue" class="global-replace-input" allow-clear placeholder="替换为…" :input-attrs="{ 'aria-label': '替换内容' }" />
+        <Checkbox v-model:checked="searchRegex">正则</Checkbox>
+        <Button type="primary" :disabled="!searchPattern || !!searchPatternError" @click="replaceSearchMatches">全部替换</Button>
+      </div>
+      <p v-if="searchPatternError" class="search-error">正则表达式无效</p>
+      <div v-if="searchResults.length || searchSemanticMatches.length" class="search-results">
+        <button v-for="(result, index) in searchResults" :key="`${result.document.id}-${result.region.id}`" type="button" :class="{ selected: searchIndex === index }" @click="chooseSearchResult(result.document.id, result.region.id)">
+          <span class="result-kind">{{ result.region.type }}</span>
+          <span><b>{{ displayTitle(result.document.title) }}</b><small>{{ result.region.textContent.slice(0, 100) }} · {{ result.matchCount }} 处匹配</small></span>
+          <AppIcon name="external" :size="14" />
+        </button>
+        <template v-if="searchSemanticMatches.length">
+          <span class="search-semantic-divider" role="separator">语义匹配</span>
+          <button v-for="match in searchSemanticMatches" :key="`semantic-${match.document.id}-${match.region.id}`" type="button" @click="chooseSearchResult(match.document.id, match.region.id)">
+            <span class="result-kind result-kind-semantic">语义</span>
+            <span><b>{{ displayTitle(match.document.title) }}</b><small>{{ match.snippet.slice(0, 100) }}</small></span>
             <AppIcon name="external" :size="14" />
           </button>
-          <template v-if="searchSemanticMatches.length">
-            <span class="search-semantic-divider" role="separator">语义匹配</span>
-            <button v-for="match in searchSemanticMatches" :key="`semantic-${match.document.id}-${match.region.id}`" type="button" @click="chooseSearchResult(match.document.id, match.region.id)">
-              <span class="result-kind result-kind-semantic">语义</span>
-              <span><b>{{ displayTitle(match.document.title) }}</b><small>{{ match.snippet.slice(0, 100) }}</small></span>
-              <AppIcon name="external" :size="14" />
-            </button>
-          </template>
-        </div>
-        <div v-else class="empty-search">{{ query ? '没有找到相关内容' : searchScope === 'current' ? '输入关键词，搜索当前文档' : '输入关键词，搜索你的阅读空间' }}</div>
+        </template>
       </div>
-    </div>
+      <div v-else class="empty-search">{{ query ? '没有找到相关内容' : searchScope === 'current' ? '输入关键词，搜索当前文档' : '输入关键词，搜索你的阅读空间' }}</div>
+    </SearchDialog>
 
     <div v-if="tableBuilderOpen" class="overlay editor-dialog-overlay" @click.self="tableBuilderOpen = false"><div class="editor-dialog" role="dialog" aria-modal="true" aria-label="插入表格"><span class="section-kicker">表格工具</span><h2>插入可编辑表格</h2><div class="setting-form-grid"><label ref="tableBuilderRowsField" class="setting-input">行数<InputNumber v-model:value="tableBuilder.rows" :min="2" :max="20" @press-enter="submitOnEnter($event, confirmInsertEditorTable)" /></label><label class="setting-input">列数<InputNumber v-model:value="tableBuilder.columns" :min="1" :max="12" @press-enter="submitOnEnter($event, confirmInsertEditorTable)" /></label><div class="setting-input"><span>对齐</span><Select v-model:value="tableBuilder.alignment" label="对齐"><Option value="left">左对齐</Option><Option value="center">居中</Option><Option value="right">右对齐</Option></Select></div></div><div class="note-actions"><Button class="ghost-button" type="secondary" @click="tableBuilderOpen = false">取消</Button><Button class="primary-button" type="primary" @click="confirmInsertEditorTable">插入表格</Button></div></div></div>
       <dialog v-if="tableEditor" ref="tableEditorDialog" class="editor-dialog table-editor-dialog" aria-label="编辑表格" @cancel.prevent="closeTableEditor" @keydown="onTableEditorDialogKeydown">

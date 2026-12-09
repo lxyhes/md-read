@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, h, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, h, ref } from 'vue'
 import type MarkdownEditorComponent from './MarkdownEditor.vue'
 import ContentSkeleton from './ContentSkeleton.vue'
 import EditorOutline from './EditorOutline.vue'
 import MarkdownContent from './MarkdownContent.vue'
+import ResizeHandle from './ResizeHandle.vue'
 import TreeDiagram from './TreeDiagram.vue'
 import { useEditorPreviewWindow } from '../useEditorPreviewWindow'
 import type { HeadingItem, ReaderDocument, ThemeManifest } from '../types'
@@ -55,9 +56,6 @@ const previewRegions = computed(() => props.document?.regions ?? [])
 const { virtual, range, syncScroll, scrollToRegion } = useEditorPreviewWindow(preview, previewRegions)
 const splitRatio = defineModel<number>('splitRatio', { default: 58 })
 const resizing = ref(false)
-let cleanupResize: (() => void) | undefined
-
-function resizeTo(ratio: number) { splitRatio.value = Math.min(70, Math.max(36, ratio)) }
 
 function followPreviewFragment(event: MouseEvent) {
   if (!virtual.value || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey
@@ -71,49 +69,11 @@ function followPreviewFragment(event: MouseEvent) {
   void scrollToRegion(region.id, fragment)
 }
 
-function resizeWithKeyboard(event: KeyboardEvent) {
-  switch (event.key) {
-    case 'Home': resizeTo(36); break
-    case 'End': resizeTo(70); break
-    case 'ArrowLeft': resizeTo(splitRatio.value - 2); break
-    case 'ArrowRight': resizeTo(splitRatio.value + 2); break
-    default: return
-  }
-  event.preventDefault()
-  event.stopPropagation()
+function editorResizeTrack(handle: HTMLElement) {
+  const bounds = handle.parentElement?.getBoundingClientRect()
+  return { width: bounds?.width ?? 0, origin: bounds?.left }
 }
 
-function stopResize() {
-  cleanupResize?.()
-  cleanupResize = undefined
-  resizing.value = false
-}
-
-function startResize(event: PointerEvent) {
-  const workspace = (event.currentTarget as HTMLElement).parentElement
-  const bounds = workspace?.getBoundingClientRect()
-  if (!bounds?.width || event.button !== 0 || !event.isPrimary) return
-  event.preventDefault()
-  stopResize()
-  const pointerId = event.pointerId
-  const update = (move: PointerEvent) => {
-    if (move.pointerId === pointerId) resizeTo((move.clientX - bounds.left) * 100 / bounds.width)
-  }
-  const finish = (end: PointerEvent) => { if (end.pointerId === pointerId) stopResize() }
-  resizing.value = true
-  window.addEventListener('pointermove', update)
-  window.addEventListener('pointerup', finish)
-  window.addEventListener('pointercancel', finish)
-  cleanupResize = () => {
-    window.removeEventListener('pointermove', update)
-    window.removeEventListener('pointerup', finish)
-    window.removeEventListener('pointercancel', finish)
-  }
-  update(event)
-}
-
-watch(() => props.mode, mode => { if (mode !== 'split') stopResize() })
-onBeforeUnmount(stopResize)
 defineExpose({ get input() { return input.value }, scrollToPreviewRegion: scrollToRegion })
 </script>
 
@@ -136,9 +96,10 @@ defineExpose({ get input() { return input.value }, scrollToPreviewRegion: scroll
             @refresh-directory-tree="emit('refresh-directory-tree')" />
           <slot name="input-extras" />
         </section>
-        <div v-if="mode === 'split'" class="editor-split-divider" role="separator" tabindex="0" aria-orientation="vertical"
-          :aria-valuemin="36" :aria-valuemax="70" :aria-valuenow="Math.round(splitRatio)" aria-label="调整源码与预览宽度"
-          @pointerdown="startResize" @keydown="resizeWithKeyboard"><span /></div>
+        <ResizeHandle v-if="mode === 'split'" class="editor-split-divider" :value="splitRatio" :min="36" :max="70"
+          :track="editorResizeTrack" aria-label="调整源码与预览宽度" @resize="splitRatio = $event" @dragging="resizing = $event">
+          <span />
+        </ResizeHandle>
         <section v-if="mode === 'split' || mode === 'preview'" class="editor-preview-pane" aria-label="实时阅读预览">
           <div class="editor-pane-heading">
             <span class="editor-pane-title"><i class="editor-pane-dot editor-pane-dot-preview" />阅读预览</span>

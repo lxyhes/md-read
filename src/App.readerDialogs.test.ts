@@ -86,6 +86,40 @@ async function chooseFileMenuAction(label: string, entryPath = path) {
   action.click()
 }
 
+it('opens any ancestor as the tree root and expands the original folder', async () => {
+  const drive = 'E:/'
+  const notes = 'E:/notes'
+  const listEntries = vi.mocked(listFileSystemEntries).getMockImplementation()!
+  vi.mocked(listFileSystemEntries).mockImplementation(directory => directory === drive
+    ? Promise.resolve([{ path: notes, name: 'notes', isDirectory: true }])
+    : listEntries(directory))
+  const root = () => host.querySelector('.filesystem-tree [data-filesystem-path]')?.getAttribute('data-filesystem-path')
+  const ancestors = () => [...document.querySelectorAll<HTMLButtonElement>('.file-context-ancestor')]
+
+  await chooseFileMenuAction('显示上级目录', folderPath)
+  await vi.waitFor(() => expect(root()).toBe(notes))
+
+  await chooseFileMenuAction('选择上级目录…', folderPath)
+  await vi.waitFor(() => expect(ancestors().map(button => button.title)).toEqual([notes, drive]))
+  expect(document.activeElement).toBe(ancestors()[0])
+  ancestors()[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  const picker = await findButton('.file-context-menu button', '选择上级目录…')
+  expect(document.activeElement).toBe(picker)
+  picker.click()
+  await vi.waitFor(() => expect(ancestors()).toHaveLength(2))
+  ancestors()[1].click()
+  await vi.waitFor(() => {
+    expect(root()).toBe(drive)
+    expect(host.querySelector(`[data-filesystem-path="${folderPath}"]`)?.getAttribute('aria-expanded')).toBe('true')
+  })
+
+  await chooseFileMenuAction('选择上级目录…', folderPath)
+  await vi.waitFor(() => expect(ancestors()).toHaveLength(2))
+  ancestors()[0].click()
+  await vi.waitFor(() => expect(root()).toBe(notes))
+  expect(store.currentDocument?.path).toBe(path)
+})
+
 it.each([
   { entryPath: path, directory: 'E:/notes' },
   { entryPath: folderPath, directory: folderPath },

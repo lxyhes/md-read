@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
+import ResizeHandle from './ResizeHandle.vue'
 
 defineProps<{ columns?: 1 | 2 }>()
 const emit = defineEmits<{ 'resize-content': [width: number] }>()
@@ -13,43 +14,13 @@ const maxWidth = 75
 const clampWidth = (width: number) => Math.min(maxWidth, Math.max(minWidth, width))
 const savedWidth = Number(localStorage.getItem(widthKey) ?? defaultWidth)
 const width = ref(Number.isFinite(savedWidth) ? clampWidth(savedWidth) : defaultWidth)
-const drag = ref<{ pointerId: number; x: number; width: number; totalWidth: number } | null>(null)
 
 function saveWidth() {
   localStorage.setItem(widthKey, String(width.value))
 }
-function startResize(event: PointerEvent) {
-  const totalWidth = panel.value?.parentElement?.clientWidth
-  if (event.button !== 0 || !event.isPrimary || drag.value || !totalWidth) return
-  const handle = event.currentTarget as HTMLElement
-  handle.focus()
-  handle.setPointerCapture(event.pointerId)
-  drag.value = { pointerId: event.pointerId, x: event.clientX, width: width.value, totalWidth }
-}
-function resize(event: PointerEvent) {
-  const start = drag.value
-  if (start?.pointerId !== event.pointerId) return
-  width.value = clampWidth(start.width + (start.x - event.clientX) * 100 / start.totalWidth)
-}
-function stopResize(event: PointerEvent) {
-  if (drag.value?.pointerId !== event.pointerId) return
-  drag.value = null
-  saveWidth()
-}
-function resetWidth() {
-  width.value = defaultWidth
-  saveWidth()
-}
-function resizeWithKeyboard(event: KeyboardEvent) {
-  switch (event.key) {
-    case 'ArrowLeft': width.value = clampWidth(width.value + 2); break
-    case 'ArrowRight': width.value = clampWidth(width.value - 2); break
-    case 'Home': width.value = minWidth; break
-    case 'End': width.value = maxWidth; break
-    default: return
-  }
-  event.preventDefault()
-  saveWidth()
+
+function previewResizeTrack() {
+  return { width: panel.value?.parentElement?.clientWidth ?? 0 }
 }
 
 onMounted(() => {
@@ -59,32 +30,14 @@ onMounted(() => {
 
 onUnmounted(() => {
   gridObserver?.disconnect()
-  if (drag.value) saveWidth()
 })
 </script>
 
 <template>
   <aside ref="panel" class="web-preview-dock" :style="{ flexBasis: `${width}%` }" aria-label="网页预览区">
-    <div
-      class="web-preview-divider"
-      :class="{ 'is-dragging': drag }"
-      role="separator"
-      tabindex="0"
-      aria-orientation="vertical"
-      aria-label="调整网页预览宽度"
-      :aria-valuemin="minWidth"
-      :aria-valuemax="maxWidth"
-      :aria-valuenow="Math.round(width)"
-      :aria-valuetext="`${Math.round(width)}%`"
-      title="左右拖动调整宽度，双击恢复默认"
-      @pointerdown="startResize"
-      @pointermove="resize"
-      @pointerup="stopResize"
-      @pointercancel="stopResize"
-      @lostpointercapture="stopResize"
-      @dblclick="resetWidth"
-      @keydown="resizeWithKeyboard"
-    />
+    <ResizeHandle class="web-preview-divider" :value="width" :min="minWidth" :max="maxWidth" :reset-value="defaultWidth"
+      reverse :track="previewResizeTrack" aria-label="调整网页预览宽度" :aria-valuetext="`${Math.round(width)}%`"
+      title="左右拖动调整宽度，双击恢复默认" @resize="width = $event" @commit="saveWidth" />
     <slot name="toolbar" />
     <div ref="grid" class="web-preview-grid" :class="{ 'is-split': columns === 2 }"><slot /></div>
   </aside>

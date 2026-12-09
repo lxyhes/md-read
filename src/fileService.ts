@@ -240,7 +240,7 @@ export async function listDirectoryFiles(path: string): Promise<WorkspaceFile[]>
 export async function listFileSystemEntries(path: string): Promise<FileSystemEntry[]> {
   if (!isTauri()) throw new Error('浏览器预览无法读取系统文件树，请使用桌面端打开')
   const directory = path.replace(/\\/g, '/').replace(/\/+$/, '') || '/'
-  const entries = await readDir(directory)
+  const entries = await readDir(/^[A-Za-z]:$/.test(directory) ? `${directory}/` : directory)
   const files = await Promise.all(entries
     .map(async (entry) => {
       const entryPath = directory === '/' ? `/${entry.name}` : `${directory}/${entry.name}`

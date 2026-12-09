@@ -9,7 +9,7 @@ export function relativeDocumentTreePath(path: string, currentPath: string): str
 
 export function parentFilesystemPath(path: string): string | null {
   const normalized = path.replace(/\\/g, '/').replace(/\/+$/, '') || '/'
-  if (normalized === '/') return null
+  if (normalized === '/' || /^\/\/[^/]+(?:\/[^/]+)?$/.test(normalized)) return null
   const separator = normalized.lastIndexOf('/')
   if (separator < 0) return null
   const parent = normalized.slice(0, separator)

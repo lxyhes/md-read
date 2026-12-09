@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { openMarkdownFolderAt, watchDirectoryPath } from './fileService'
+import { listFileSystemEntries, openMarkdownFolderAt, watchDirectoryPath } from './fileService'
 
 const watch = vi.hoisted(() => vi.fn())
 const readTextFile = vi.hoisted(() => vi.fn())
@@ -10,6 +10,12 @@ vi.mock('@tauri-apps/plugin-fs', async importOriginal => ({ ...await importOrigi
 afterEach(() => {
   vi.useRealTimers()
   vi.clearAllMocks()
+})
+
+it('reads the absolute directory when listing a Windows drive root', async () => {
+  readDir.mockResolvedValueOnce([])
+  await listFileSystemEntries('E:/')
+  expect(readDir).toHaveBeenCalledExactlyOnceWith('E:/')
 })
 
 it('reads folder imports in bounded batches and preserves traversal order', async () => {

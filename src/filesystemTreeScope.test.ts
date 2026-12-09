@@ -27,4 +27,6 @@ it('finds the parent directory without moving above a filesystem root', () => {
   expect(parentFilesystemPath('/notes')).toBe('/')
   expect(parentFilesystemPath('E:/')).toBeNull()
   expect(parentFilesystemPath('/')).toBeNull()
+  expect(parentFilesystemPath('\\\\server\\share\\notes')).toBe('//server/share')
+  expect(parentFilesystemPath('//server/share')).toBeNull()
 })
