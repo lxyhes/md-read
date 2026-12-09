@@ -18,14 +18,10 @@ const headingKeys = computed(() => {
   })
 })
 const minDepth = computed(() => Math.min(6, ...headings.value.map(heading => heading.depth)))
-const headingPositions = computed(() => {
-  const positions = new Map(props.document?.regions.map(region => [region.id, region.sourceStart]))
-  return headings.value.map(heading => ({ id: heading.id, position: positions.get(heading.regionId) }))
-})
 const activeId = computed(() => {
   let active = headings.value[0]?.id
-  for (const { id, position } of headingPositions.value) {
-    if (position !== undefined && position <= props.cursor) active = id
+  for (const { id, sourceLineStart } of headings.value) {
+    if (sourceLineStart <= props.cursor) active = id
   }
   return active
 })

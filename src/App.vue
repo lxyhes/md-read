@@ -21,6 +21,7 @@ import { useReaderStore } from './stores/reader'
 import ReaderMarkdown, { type ReaderMarkdownActions } from './components/ReaderMarkdown.vue'
 import MarkdownContent from './components/MarkdownContent.vue'
 import SecondDocumentPane from './components/SecondDocumentPane.vue'
+import ReaderOutline from './components/ReaderOutline.vue'
 import DocumentPaneDivider from './components/DocumentPaneDivider.vue'
 import DocumentEditorSurface from './components/DocumentEditorSurface.vue'
 import EditorFindPanel from './components/EditorFindPanel.vue'
@@ -60,6 +61,7 @@ import { escapeHtml, isQuarkImageUrl, renderMathMl } from './markdown/shared'
 import { makeImplicitMarkdownHeadingsExplicit, parseMarkdown } from './parser'
 import { getDocumentStatistics } from './documentStats'
 import { buildRegionLayout, findVirtualIndex, virtualRegionThreshold } from './readerRegionLayout'
+import { createReaderOutlineNavigation, readerOutlineTopMargin } from './readerOutlineNavigation'
 import { asciiDiagramToMermaid, asciiTreeToTree, markdownToTree } from './asciiDiagram'
 import type { AsciiTreeNode } from './asciiDiagram'
 import { formatClipboardImage, formatClipboardJson, formatClipboardToMarkdown, htmlToMarkdown, isWordClipboardHtml, normalizeMixedOrderedListSource, promoteClipboardImageLinks, suggestPastedMarkdownName, type ClipboardFormat } from './pasteMarkdown'
@@ -650,7 +652,7 @@ const virtualScrollTop = ref(0)
 const virtualViewportHeight = ref(0)
 let readerScrollTargetId: string | null = null
 let readerTargetTimer: number | null = null
-let outlineArrival: { document: ReaderDocument; viewport: HTMLElement; top: number; regionId: string } | null = null
+const readerOutlineNavigation = createReaderOutlineNavigation()
 let readerStepWheelAt = -Infinity
 let readerZoomWheelAt = -Infinity
 let stopNativeFileDrop: (() => void) | null = null
@@ -891,67 +893,6 @@ const headingIdByRegion = computed(() => {
   return result
 })
 const collapsedOutlineHeadingIds = ref<Set<string>>(new Set())
-const outlineTreeRows = computed(() => {
-  const headings = store.currentDocument?.headings ?? []
-  const parents: HeadingItem[] = []
-  return headings.map((heading, index) => {
-    while (parents.length && parents[parents.length - 1].depth >= heading.depth) parents.pop()
-    const level = parents.length
-    const parentId = parents[level - 1]?.id ?? null
-    parents.push(heading)
-    return {
-      heading,
-      level,
-      parentId,
-      hasChildren: headings[index + 1]?.depth > heading.depth,
-    }
-  })
-})
-const outlineCharacterColors = ['#74bfad', '#e6a7b0', '#edb77b', '#a4bd80', '#b2a0de', '#ce9c85', '#8eb8e8', '#e3cb78', '#86c6ce']
-const outlineCharacterShapeCount = 12
-const outlineCharacterFaceCount = 5
-const outlineChapterCharacters = computed(() => {
-  const rows = outlineTreeRows.value
-  const roots = rows.filter(row => row.level === 0)
-  const sections = roots.length === 1 && roots[0].heading.depth === 1 && roots[0].hasChildren
-    ? rows.filter(row => row.level === 1)
-    : roots
-  return new Map(sections.map((row, index) => {
-    const shape = index % outlineCharacterShapeCount
-    const group = Math.floor(index / outlineCharacterShapeCount)
-    const colorIndex = (shape * 2 + group) % outlineCharacterColors.length
-    const face = (shape * 2 + colorIndex * 2 + Math.floor(group / outlineCharacterColors.length)) % outlineCharacterFaceCount
-    return [row.heading.id, { shape, color: outlineCharacterColors[colorIndex], face }]
-  }))
-})
-const outlineChapterByHeading = computed(() => {
-  const chapters = new Map<string, string>()
-  for (const { heading, parentId } of outlineTreeRows.value) {
-    const chapterId = outlineChapterCharacters.value.has(heading.id) ? heading.id : chapters.get(parentId ?? '')
-    if (chapterId) chapters.set(heading.id, chapterId)
-  }
-  return chapters
-})
-const activeOutlineChapterId = computed(() => outlineChapterByHeading.value.get(store.activeHeadingId ?? ''))
-const outlineRows = computed(() => {
-  const needle = outlineQuery.value.trim().toLowerCase()
-  const rows = outlineTreeRows.value.map(row => ({
-    ...row,
-    character: outlineChapterCharacters.value.get(row.heading.id),
-    insideChapter: outlineChapterByHeading.value.has(row.heading.id) && !outlineChapterCharacters.value.has(row.heading.id),
-    collapsed: collapsedOutlineHeadingIds.value.has(row.heading.id),
-  }))
-  if (needle) return rows.filter(({ heading }) => heading.text.toLowerCase().includes(needle)).map((row) => ({ ...row, collapsed: false }))
-
-  const visibleRows: typeof rows = []
-  let collapsedDepth = Infinity
-  for (const row of rows) {
-    if (row.heading.depth > collapsedDepth) continue
-    visibleRows.push(row)
-    collapsedDepth = row.collapsed && row.hasChildren ? row.heading.depth : Infinity
-  }
-  return visibleRows
-})
 const readerScrollPercent = ref(0)
 const readerAtTop = computed(() => readerScrollPercent.value <= 0.01)
 const readerAtBottom = computed(() => readerScrollPercent.value >= 0.99)
@@ -980,7 +921,7 @@ const readerWebPreviewColumns = computed(() => {
 })
 const readerHtmlPreview = ref('')
 const readerHtmlFrame = ref<HTMLIFrameElement | null>(null)
-let pendingHtmlHeading: { documentId: string; regionId: string } | undefined
+let pendingHtmlHeading: { documentId: string; regionId: string; fromOutline: boolean } | undefined
 const readerHtmlPreviewError = ref('')
 const readerHtmlPreviewLoading = ref(false)
 const readerHtmlReturnScrollPercent = ref(0)
@@ -1470,18 +1411,6 @@ function countMatches(value: string, pattern: RegExp) {
     if (!match[0]) matcher.lastIndex += 1
   }
   return count
-}
-
-function toggleOutlineHeading(headingId: string) {
-  const next = new Set(collapsedOutlineHeadingIds.value)
-  if (next.has(headingId)) next.delete(headingId)
-  else next.add(headingId)
-  collapsedOutlineHeadingIds.value = next
-}
-
-function setOutlineExpansion(expanded: boolean) {
-  const parentIds = expanded ? [] : outlineTreeRows.value.filter(row => row.hasChildren).map(row => row.heading.id)
-  collapsedOutlineHeadingIds.value = new Set(parentIds)
 }
 
 function rememberModalFocus() {
@@ -2039,23 +1968,11 @@ async function jumpToEditorHeading(item: HeadingItem) {
   editorPreviewSource.value = editorSource.value
   const matching = editorHeadings.value.filter(matchesHeading)
   const heading = matching.find(heading => heading.id === item.id) ?? matching[occurrence]
-  const region = editorPreviewDocument.value?.regions.find(region => region.id === heading?.regionId)
-  if (!region) return
-  const source = editorSource.value
-  const headingOffset = matching.length === 1
-    ? source.search(new RegExp(`^#{${item.depth}}[ \\t]+${escapeRegExp(item.text)}[ \\t]*\\r?$`, 'm'))
-    : -1
-  const offset = headingOffset >= 0 ? headingOffset : region.sourceStart
+  if (!heading) return
+  const offset = heading.sourceLineStart
   editorCursorOffset.value = offset
-  if (editorMode.value !== 'preview') {
-    editorTextarea.value?.focus()
-    editorTextarea.value?.setSelectionRange(
-      offset,
-      offset,
-      advancedSettings.value.typewriterMode ? 'center' : 'start',
-    )
-  }
-  await primaryEditorSurface.value?.scrollToPreviewRegion(region.id)
+  if (editorMode.value !== 'preview') editorTextarea.value?.jumpToHeading(offset)
+  await primaryEditorSurface.value?.scrollToPreviewRegion(heading.regionId)
 }
 
 function isRealDocumentPath(path: string) {
@@ -3544,7 +3461,7 @@ async function exportHtmlSource(document: ReaderDocument, styled = true, include
 async function showReaderHtmlPreview() {
   const document = store.currentDocument
   if (!document) return
-  outlineArrival = null
+  readerOutlineNavigation.clear()
   const request = ++readerHtmlPreviewRequest
   if (readerDisplayMode.value !== 'html') readerHtmlReturnScrollPercent.value = currentViewportPercent()
   readerDisplayMode.value = 'html'
@@ -3565,7 +3482,7 @@ function setReaderDisplayMode(mode: 'markdown' | 'mindmap' | 'split') {
   const previousMode = readerDisplayMode.value
   if (previousMode === mode) return
   const viewport = readerViewport.value
-  outlineArrival = null
+  readerOutlineNavigation.clear()
   let readingPath: string | undefined
   if (previousMode === 'markdown' && mode === 'mindmap' && viewport && store.currentDocumentId) {
     const trackingPending = scrollFrame !== null || readerHighlightTimer !== null
@@ -5942,7 +5859,7 @@ watch([sidebarFilter, sidebarGlob], async () => {
   await revealFilesystemTarget(root, filesystemTreeTarget.value)
 })
 watch(() => store.mode, (mode) => { if (mode !== 'focus') stopFocusTimer() })
-watch(() => store.currentDocument?.path, (path) => { fileSyncState.value = 'idle'; readerScrollTargetId = null; outlineArrival = null; outlineQuery.value = ''; selectedFilePaths.value = []; invalidateRegionLayout(); void refreshFileTree(); if (path) { rememberFolder(directoryOf(path)); void syncFilesystemTreeTarget(path) } }, { immediate: true })
+watch(() => store.currentDocument?.path, (path) => { fileSyncState.value = 'idle'; readerScrollTargetId = null; readerOutlineNavigation.clear(); outlineQuery.value = ''; selectedFilePaths.value = []; invalidateRegionLayout(); void refreshFileTree(); if (path) { rememberFolder(directoryOf(path)); void syncFilesystemTreeTarget(path) } }, { immediate: true })
 watch(currentDirectory, () => { void syncDirectoryWatcher() }, { immediate: true })
 watch(currentDirectoryFiles, (files) => {
   const available = new Set(files.filter(isBatchDeletableFile).map((file) => filePathKey(file.path)))
@@ -6172,7 +6089,7 @@ function moveReaderRegion(delta: number) {
   if (nextIndex === current) return
   const next = regions[nextIndex]
   cancelReaderHighlight()
-  outlineArrival = null
+  readerOutlineNavigation.clear()
   if (store.mode === 'focus') store.setFocusedRegion(next.id)
   else if (store.mode === 'region-focus') store.focusRegion(next.id)
   else store.activeRegionId = next.id
@@ -7021,9 +6938,7 @@ function onReaderScroll() {
   })
 }
 function commitReaderScroll(element: HTMLElement, documentId: string, percent: number) {
-  if (outlineArrival && (outlineArrival.document !== store.currentDocument
-    || outlineArrival.viewport !== element || outlineArrival.top !== element.scrollTop)) outlineArrival = null
-  const regionId = outlineArrival?.regionId ?? regionAtScrollPosition(element, documentId)
+  const regionId = readerOutlineNavigation.landedRegion(element, store.currentDocument) ?? regionAtScrollPosition(element, documentId)
   const isFocusMode = store.mode === 'region-focus' || store.mode === 'focus'
   const isNavigating = readerScrollTargetId !== null && regionId !== readerScrollTargetId
   const effectiveRegionId = isNavigating ? readerScrollTargetId : regionId
@@ -7365,20 +7280,24 @@ async function deleteViewerDiagram() {
 }
 async function scrollToHeading(regionId: string, fromOutline = false) {
   cancelReaderHighlight()
-  outlineArrival = null
+  readerOutlineNavigation.clear()
   if (readerDisplayMode.value === 'html') {
     const documentId = store.currentDocumentId
     const headingId = headingIdForRegion(regionId)
     if (documentId && headingId && !readerHtmlPreviewError.value) {
       const frameDocument = readerHtmlFrame.value?.contentDocument
       if (readerHtmlPreviewLoading.value || !readerHtmlFrame.value || frameDocument?.URL === 'about:blank') {
-        pendingHtmlHeading = { documentId, regionId }
+        pendingHtmlHeading = { documentId, regionId, fromOutline }
         return
       }
       const heading = frameDocument?.querySelector(`[data-preview-heading="${CSS.escape(headingId)}"]`)
       if (heading) {
         syncActiveHeading(regionId, true)
-        heading.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        const scrolling = frameDocument?.scrollingElement
+        if (fromOutline && scrolling) {
+          const top = scrolling.scrollTop + heading.getBoundingClientRect().top - readerOutlineTopMargin
+          scrolling.scrollTo({ top: Math.max(0, top), behavior: 'instant' })
+        } else heading.scrollIntoView({ behavior: 'smooth', block: 'start' })
         return
       }
     }
@@ -7396,7 +7315,7 @@ async function scrollToHeading(regionId: string, fromOutline = false) {
   const viewport = readerViewport.value
   if (!viewport) return
   const selector = `.reader-markdown .virtual-regions > [data-region-id="${CSS.escape(regionId)}"]`
-  const trackingOffset = readerTrackingOffset(viewport.clientHeight)
+  const alignmentOffset = fromOutline ? readerOutlineTopMargin : readerTrackingOffset(viewport.clientHeight)
   const virtualized = virtualizedReader.value
   let element = viewport.querySelector<HTMLElement>(selector)
   armReaderTarget(regionId)
@@ -7404,7 +7323,7 @@ async function scrollToHeading(regionId: string, fromOutline = false) {
     const index = virtualLayout.value.regions.findIndex((region) => region.id === regionId)
     if (index < 0) return
     // Use the estimate to mount the target, then align to its real position.
-    viewport.scrollTo({ top: Math.max(0, virtualLayout.value.offsets[index] - trackingOffset), behavior: 'instant' })
+    viewport.scrollTo({ top: Math.max(0, virtualLayout.value.offsets[index] - alignmentOffset), behavior: 'instant' })
     virtualScrollTop.value = viewport.scrollTop
     await nextTick()
     if (readerViewport.value !== viewport || readerScrollTargetId !== regionId) return
@@ -7412,31 +7331,30 @@ async function scrollToHeading(regionId: string, fromOutline = false) {
   }
   if (!element) return
   const targetRect = element.getBoundingClientRect()
-  const viewportRect = viewport.getBoundingClientRect()
-  // Put the reading line inside the block so pixel rounding cannot select its predecessor.
-  const inset = Math.min(4, targetRect.height / 2)
-  const top = viewport.scrollTop + targetRect.top - viewportRect.top - trackingOffset + inset
   const maxScroll = Math.max(0, viewport.scrollHeight - viewport.clientHeight)
-  viewport.scrollTo({ top: Math.min(maxScroll, Math.max(0, top)), behavior: fromOutline || virtualized ? 'instant' : 'smooth' })
   const document = store.currentDocument
   if (fromOutline && document) {
-    // A clamped jump can leave the reading line over the previous heading and emit no scroll event.
-    outlineArrival = { document, viewport, top: viewport.scrollTop, regionId }
+    readerOutlineNavigation.jump(viewport, document, regionId, targetRect.top)
     virtualScrollTop.value = viewport.scrollTop
     readerScrollPercent.value = maxScroll ? viewport.scrollTop / maxScroll : 0
     commitReaderScroll(viewport, document.id, readerScrollPercent.value)
+    return
   }
+  // Put the reading line inside the block so pixel rounding cannot select its predecessor.
+  const inset = Math.min(4, targetRect.height / 2)
+  const top = viewport.scrollTop + targetRect.top - viewport.getBoundingClientRect().top - alignmentOffset + inset
+  viewport.scrollTo({ top: Math.min(maxScroll, Math.max(0, top)), behavior: virtualized ? 'instant' : 'smooth' })
 }
 function onReaderHtmlLoad() {
   const pending = pendingHtmlHeading
   if (readerHtmlFrame.value?.contentDocument?.URL === 'about:blank') return
   pendingHtmlHeading = undefined
   if (pending && pending.documentId === store.currentDocumentId && readerDisplayMode.value === 'html') {
-    scrollToHeading(pending.regionId)
+    scrollToHeading(pending.regionId, pending.fromOutline)
   }
 }
 function jumpToCurrentHeading() {
-  if (currentHeading.value) scrollToHeading(currentHeading.value.regionId)
+  if (currentHeading.value) scrollToHeading(currentHeading.value.regionId, true)
   else scrollToTop()
 }
 function scrollToTop() {
@@ -8309,36 +8227,9 @@ async function requestFullscreen() {
                 </div>
               </div>
             </div>
-            <div v-else class="outline-view">
-              <div class="outline-toolbar">
-                <Input v-model="outlineQuery" class="outline-search" allow-clear placeholder="筛选…" :input-attrs="{ 'aria-label': '筛选章节' }"><template #prefix><AppIcon name="search" :size="13" /></template></Input>
-                <div v-if="store.currentDocument?.headings.length" class="outline-actions" role="group" aria-label="大纲展开控制">
-                  <button type="button" aria-label="展开全部章节" title="展开全部章节" @click="setOutlineExpansion(true)">
-                    <span class="outline-batch-mark" aria-hidden="true"><AppIcon name="chevron-down" :size="9" /><AppIcon name="chevron-down" :size="9" /></span>
-                  </button>
-                  <button type="button" aria-label="折叠全部章节" title="折叠全部章节" @click="setOutlineExpansion(false)">
-                    <span class="outline-batch-mark" aria-hidden="true"><AppIcon name="chevron-up" :size="9" /><AppIcon name="chevron-up" :size="9" /></span>
-                  </button>
-                </div>
-              </div>
-              <nav class="outline-list" aria-label="当前文档大纲">
-                <div v-for="row in outlineRows" :key="row.heading.id" class="outline-row"
-                  :class="{ 'outline-root': row.level === 0, 'outline-subchapter': row.insideChapter, active: store.activeHeadingId === row.heading.id }" :style="{ '--outline-level': row.level }">
-                  <button v-if="row.hasChildren" class="outline-toggle" type="button" :aria-expanded="!row.collapsed" :aria-label="`${row.collapsed ? '展开' : '折叠'} ${row.heading.text}`" @click="toggleOutlineHeading(row.heading.id)">
-                    <span class="outline-toggle-mark" aria-hidden="true" />
-                  </button>
-                  <span v-else class="outline-toggle-spacer" aria-hidden="true" />
-                  <button class="outline-heading-button" :data-outline-id="row.heading.id" type="button"
-                    :class="{ active: store.activeHeadingId === row.heading.id, 'has-character': row.character !== undefined, 'active-chapter': activeOutlineChapterId === row.heading.id }"
-                    :aria-current="store.activeHeadingId === row.heading.id ? 'location' : undefined" @click="scrollToHeading(row.heading.regionId, true)">
-                    <span v-if="row.character" class="outline-character" :data-shape="row.character.shape" :data-face="row.character.face"
-                      :style="{ '--character-hue': row.character.color }" aria-hidden="true" />
-                    <span class="outline-heading-label">{{ row.heading.text }}</span>
-                  </button>
-                </div>
-                <p v-if="!outlineRows.length" class="outline-empty">没有匹配的章节</p>
-              </nav>
-            </div>
+            <ReaderOutline v-else :headings="store.currentDocument?.headings ?? []" :active-heading-id="store.activeHeadingId"
+              v-model:query="outlineQuery" v-model:collapsed-ids="collapsedOutlineHeadingIds"
+              label="当前文档大纲" @jump="regionId => scrollToHeading(regionId, true)" />
             </template>
           </aside>
           <div class="reader-main-column" :class="{ 'has-document-editor': editorOpen || comparisonDraft }">
@@ -8515,7 +8406,7 @@ async function requestFullscreen() {
                     <div v-if="editorEmojiPickerOpen" class="editor-emoji-menu editor-symbol-menu" role="dialog" aria-label="表情与符号"><div class="editor-symbol-heading"><strong>表情与符号</strong><button type="button" aria-label="关闭表情与符号" @click="editorEmojiPickerOpen = false"><AppIcon name="close" :size="13" /></button></div><div class="editor-symbol-grid"><button v-for="symbol in editorSymbolChoices" :key="symbol" type="button" :aria-label="`插入 ${symbol}`" @click="insertEditorSymbol(symbol)">{{ symbol }}</button></div></div>
                 </template>
               </DocumentEditorSurface>
-              <nav v-if="!editorOpen && store.mode === 'clean' && (store.currentDocument?.headings.length ?? 0) > 0" class="reading-progress-rail" aria-label="阅读进度导航"><span class="reading-progress-rail-caption">{{ Math.round((currentProgress?.scrollPercent ?? 0) * 100) }}%</span><div class="reading-progress-rail-track"><span class="reading-progress-rail-fill" :style="{ height: `${(currentProgress?.scrollPercent ?? 0) * 100}%` }" /><button v-for="(heading, index) in store.currentDocument?.headings" :key="heading.id" type="button" class="reading-progress-marker" :class="{ active: store.activeHeadingId === heading.id }" :style="{ top: headingRailPosition(index) }" :aria-label="`跳转到 ${heading.text}`" :title="heading.text" @click.stop="scrollToHeading(heading.regionId)"><i /><span>{{ heading.text }}</span></button></div></nav>
+              <nav v-if="!editorOpen && store.mode === 'clean' && (store.currentDocument?.headings.length ?? 0) > 0" class="reading-progress-rail" aria-label="阅读进度导航"><span class="reading-progress-rail-caption">{{ Math.round((currentProgress?.scrollPercent ?? 0) * 100) }}%</span><div class="reading-progress-rail-track"><span class="reading-progress-rail-fill" :style="{ height: `${(currentProgress?.scrollPercent ?? 0) * 100}%` }" /><button v-for="(heading, index) in store.currentDocument?.headings" :key="heading.id" type="button" class="reading-progress-marker" :class="{ active: store.activeHeadingId === heading.id }" :style="{ top: headingRailPosition(index) }" :aria-label="`跳转到 ${heading.text}`" :title="heading.text" @click.stop="scrollToHeading(heading.regionId, true)"><i /><span>{{ heading.text }}</span></button></div></nav>
               <div v-if="!editorOpen" class="reader-content" :class="[`reader-display-${readerDisplayMode}`, { 'is-course-outline': compactCourseOutline }]">
                 <div v-if="readerDisplayMode === 'html'" class="reader-html-preview">
                   <ContentSkeleton v-if="readerHtmlPreviewLoading" class="reader-html-preview-skeleton" label="正在生成网页预览" layout="text" :rows="9" />

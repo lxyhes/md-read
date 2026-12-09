@@ -20,6 +20,7 @@ afterEach(() => {
   document.removeEventListener('selectionchange', ignoreSynchronousSelectionChange, true)
   document.body.replaceChildren()
   localStorage.clear()
+  vi.unstubAllGlobals()
   vi.resetAllMocks()
 })
 
@@ -100,6 +101,75 @@ it('saves a selected SQL language on the opening fence of a CRLF document', asyn
       metadata: { language: 'sql' }, textContent: body,
     })
   })
+})
+
+it.each([
+  { eol: '\n', typewriterMode: false },
+  { eol: '\r\n', typewriterMode: false },
+  { eol: '\n', typewriterMode: true },
+])('aligns an edit outline jump to the top with $eol line endings and typewriter mode $typewriterMode', async ({ eol, typewriterMode }) => {
+  document.addEventListener('selectionchange', ignoreSynchronousSelectionChange, true)
+  localStorage.setItem('moyue:advanced-settings', JSON.stringify({ typewriterMode }))
+  const pinia = createPinia()
+  const store = useReaderStore(pinia)
+  vi.spyOn(store, 'bootstrap').mockResolvedValue()
+  const chapter = '四、构建企业产品咨询智能体 07:01'
+  const source = [
+    '6）上传文档实现精准检索 05:58', '',
+    '- 1) 上传文档', '- 2) 检查结果', '',
+    '![上一节截图](previous.png)', '', chapter, '',
+    '1. 创建智能体并命名 07:16',
+  ].join(eol)
+  await store.addOpenedFiles([{ path: 'timestamped-outline.md', source }], { persist: false })
+  const host = document.body.appendChild(document.createElement('div'))
+  const app = createApp(App).use(pinia)
+  app.mount(host)
+  unmount = () => app.unmount()
+  const button = (label: string) => [...host.querySelectorAll('button')].find(item => item.textContent?.trim() === label)
+  await vi.waitFor(() => expect(button('编辑')).toBeDefined())
+  button('编辑')!.click()
+  const editor = await vi.waitFor(() => {
+    const element = host.querySelector<HTMLElement>('.reader-column .cm-editor')
+    expect(element).not.toBeNull()
+    return EditorView.findFromDOM(element!)!
+  })
+  const target = [...host.querySelectorAll<HTMLButtonElement>('#editor-draft-outline button')]
+    .find(item => item.textContent === chapter)!
+  const resizeCallbacks = new Set<() => void>()
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private notify: () => void) {}
+    observe(element: Element) { if (element === editor.contentDOM) resizeCallbacks.add(this.notify) }
+    disconnect() { resizeCallbacks.delete(this.notify) }
+  })
+  const scroller = editor.scrollDOM
+  Object.defineProperties(scroller, { clientHeight: { value: 600 }, scrollHeight: { value: 2000 } })
+  scroller.getBoundingClientRect = () => new DOMRect(0, 100, 900, 600)
+  let titleTop = 216
+  const anchorY = () => titleTop - scroller.scrollTop
+  vi.spyOn(editor, 'coordsAtPos').mockImplementation(() => new DOMRect(0, 100 + anchorY(), 10, 24))
+  vi.spyOn(scroller, 'scrollTo').mockImplementation((options?: ScrollToOptions | number) => {
+    if (typeof options === 'object' && options.top !== undefined) scroller.scrollTop = options.top
+  })
+  scroller.scrollTop = 120
+  target.click()
+
+  const anchor = editor.state.selection.main.head
+  expect(editor.state.doc.lineAt(anchor).text.trim()).toBe(chapter)
+  expect(anchor).toBe(source.indexOf(chapter))
+  await vi.waitFor(() => expect(anchorY()).toBe(16), { timeout: 500 })
+
+  // A later paint measures the image above the selected title at its full height.
+  titleTop += 420
+  resizeCallbacks.forEach(notify => notify())
+  await vi.waitFor(() => expect(anchorY()).toBe(16), { timeout: 500 })
+
+  scroller.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 50 }))
+  scroller.scrollTop += 50
+  const manualPosition = scroller.scrollTop
+  titleTop += 70
+  resizeCallbacks.forEach(notify => notify())
+  await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+  expect(scroller.scrollTop).toBe(manualPosition)
 })
 
 it('creates a JSON block in prose and pastes raw JSON inside a fence', async () => {

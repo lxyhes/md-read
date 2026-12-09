@@ -87,9 +87,7 @@ it('indents skipped heading depths by their actual nesting and collapses the mat
     const viewportScroll = vi.spyOn(viewport, 'scrollTo')
     secondChapter.click()
     await nextTick()
-    // Heading jumps align to the reading line via the viewport, not to the very
-    // top of the block with scrollIntoView(block:'start').
-    expect(viewportScroll).toHaveBeenCalledWith({ top: 700, behavior: 'instant' })
+    expect(viewportScroll).toHaveBeenCalledWith({ top: 884, behavior: 'instant' })
     expect(regionScroll).not.toHaveBeenCalled()
     expect(secondChapter.getAttribute('aria-current')).toBe('location')
 
@@ -247,16 +245,13 @@ it('aligns an offscreen chapter to its rendered position after mounting it', asy
       return index < 0 ? new DOMRect() : new DOMRect(0, 100 + index * 68 + 48 - viewport.scrollTop, 900, 60)
     })
     try {
-      // The estimated offset puts the reading line inside the preceding
-      // subsection. Once mounted, the heading's DOM position is authoritative.
+      // Estimated heights leave the target below the top margin until it is mounted and measured.
       targetButton.click()
       await vi.waitFor(() => {
         const targetBlock = viewport.querySelector<HTMLElement>(targetSelector)
         expect(targetBlock).not.toBeNull()
-        const { top, bottom } = targetBlock!.getBoundingClientRect()
-        expect(top).toBeLessThanOrEqual(304)
-        expect(bottom).toBeGreaterThan(304)
-        expect(viewport.scrollTop).toBeGreaterThanOrEqual(realTargetTop - 204)
+        expect(targetBlock!.getBoundingClientRect().top).toBe(116)
+        expect(viewport.scrollTop).toBe(realTargetTop - 16)
       }, { timeout: 500 })
 
       viewport.dispatchEvent(new Event('pointerdown'))
@@ -331,6 +326,51 @@ it.each(['Markdown', '并排'])('keeps an explicitly selected timestamped chapte
     viewport.scrollTop = 390
     viewport.dispatchEvent(new Event('scroll'))
     await vi.waitFor(() => expect(outline(previous.id).getAttribute('aria-current')).toBe('location'))
+  } finally {
+    app.unmount()
+    host.remove()
+    localStorage.clear()
+  }
+})
+
+it('keeps top alignment for an outline click made while HTML preview is loading', async () => {
+  const pinia = createPinia()
+  const store = useReaderStore(pinia)
+  vi.spyOn(store, 'bootstrap').mockResolvedValue()
+  await store.addOpenedFiles([{ path: 'html-outline.md', source: '# Intro\n\n## Target' }], { persist: false })
+  const host = document.body.appendChild(document.createElement('div'))
+  const app = createApp(App).use(pinia)
+  app.mount(host)
+  try {
+    const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('button')]
+      .find(button => button.textContent?.trim() === label)
+    await vi.waitFor(() => expect(button('HTML')).toBeDefined())
+    button('大纲')!.click()
+    button('HTML')!.click()
+    const frame = await vi.waitFor(() => {
+      const preview = host.querySelector<HTMLIFrameElement>('iframe[title="HTML 网页预览"]')
+      expect(preview).not.toBeNull()
+      return preview!
+    })
+    const target = store.currentDocument!.headings[1]
+    const outline = host.querySelector<HTMLButtonElement>(`[data-outline-id="${target.id}"]`)!
+    const frameDocument = document.implementation.createHTMLDocument()
+    Object.defineProperty(frame, 'contentDocument', { value: frameDocument })
+    Object.defineProperty(frameDocument, 'URL', { configurable: true, value: 'about:blank' })
+    outline.click()
+
+    const targetElement = frameDocument.body.appendChild(frameDocument.createElement('h2'))
+    targetElement.dataset.previewHeading = target.id
+    targetElement.getBoundingClientRect = () => new DOMRect(0, 720, 600, 32)
+    const scrolling = frameDocument.documentElement
+    Object.defineProperty(frameDocument, 'scrollingElement', { value: scrolling })
+    const scroll = vi.spyOn(scrolling, 'scrollTo')
+    Object.defineProperty(frameDocument, 'URL', { value: 'about:srcdoc' })
+    frame.dispatchEvent(new Event('load'))
+    await nextTick()
+
+    expect(scroll).toHaveBeenCalledWith({ top: 704, behavior: 'instant' })
+    expect(outline.getAttribute('aria-current')).toBe('location')
   } finally {
     app.unmount()
     host.remove()

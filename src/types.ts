@@ -19,6 +19,7 @@ export interface HeadingItem {
   text: string
   depth: number
   regionId: string
+  sourceLineStart: number
 }
 
 export interface ReaderRegion {

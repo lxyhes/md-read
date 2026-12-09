@@ -40,6 +40,8 @@ let selectionPointerDown = false
 let selectionDragFrozen = false
 let selectionScrollTop: number | null = null
 let typewriterFrame: number | null = null
+let outlineJump: { anchor: number } | null = null
+let outlineResizeObserver: ResizeObserver | undefined
 const cursorLine = ref(1)
 const treeAnchorTop = ref<number | null>(null)
 const directoryTreeSource = computed(() => props.directoryTreeSource ?? props.modelValue)
@@ -58,8 +60,53 @@ const treeAnchorMeasure = {
 }
 watch([cursorLine, activeDirectoryTree], () => view?.requestMeasure(treeAnchorMeasure))
 
+const outlineTopMargin = 16
+const outlineMeasure = {
+  read(editor: EditorView) {
+    const jump = outlineJump
+    if (!jump) return null
+    const scroller = editor.scrollDOM
+    const caret = editor.coordsAtPos(jump.anchor, 1)
+    const top = caret?.top ?? editor.documentTop + editor.lineBlockAt(jump.anchor).top
+    const position = scroller.scrollTop + top - scroller.getBoundingClientRect().top - outlineTopMargin
+    const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight)
+    return { jump, top: Math.min(maxScroll, Math.max(0, position)) }
+  },
+  write(position: { jump: { anchor: number }; top: number } | null, editor: EditorView) {
+    const scroller = editor.scrollDOM
+    if (position && position.jump === outlineJump && Math.abs(scroller.scrollTop - position.top) >= 1) {
+      scroller.scrollTo({ top: position.top, behavior: 'instant' })
+    }
+  },
+}
+
+function cancelOutlineJump() {
+  outlineJump = null
+  outlineResizeObserver?.disconnect()
+}
+
+function jumpToHeading(offset: number) {
+  if (!view) return
+  resetSelectionDrag()
+  const anchor = Math.min(offset, view.state.doc.length)
+  view.focus()
+  view.dispatch({
+    selection: { anchor },
+    effects: EditorView.scrollIntoView(anchor, { y: 'start', yMargin: outlineTopMargin }),
+    userEvent: 'select.outline',
+  })
+  outlineJump = { anchor }
+  view.requestMeasure(outlineMeasure)
+  // Images above the target can resize the rendered document after the initial reveal.
+  if (typeof ResizeObserver !== 'undefined') {
+    outlineResizeObserver ??= new ResizeObserver(() => view?.requestMeasure(outlineMeasure))
+    outlineResizeObserver.observe(view.contentDOM)
+  }
+}
+
 function jumpToDirectoryLine(number: number) {
   if (!view || directoryTreeSource.value !== props.modelValue || number > view.state.doc.lines) return
+  cancelOutlineJump()
   const line = view.state.doc.line(number)
   const offset = line.from + line.text.trimEnd().length
   view.focus()
@@ -68,6 +115,7 @@ function jumpToDirectoryLine(number: number) {
 
 function jumpToDocumentEdge(edge: 'start' | 'end') {
   if (!view) return
+  cancelOutlineJump()
   const anchor = edge === 'start' ? 0 : view.state.doc.length
   resetSelectionDrag()
   view.dispatch({
@@ -212,6 +260,7 @@ onMounted(() => {
       cut(event) { emit('cut', event); return event.defaultPrevented },
     }),
     EditorView.updateListener.of(update => {
+      if (update.docChanged || (update.selectionSet && !update.transactions.some(transaction => transaction.isUserEvent('select.outline')))) cancelOutlineJump()
       if (update.docChanged) { publishing = true; try { emit('update:modelValue', update.state.doc.toString()) } finally { publishing = false } }
       if (update.docChanged || update.selectionSet) {
         cancelTypewriterCenter()
@@ -270,12 +319,16 @@ function onEditorScroll() {
   if (activeDirectoryTree.value) view?.requestMeasure(treeAnchorMeasure)
 }
 watch(() => props.modelValue, value => { if (!publishing && view?.state.doc.toString() !== value) replaceSource(value) })
-watch(() => [props.live, props.spellcheck], () => view?.dispatch({ effects: appearance.reconfigure(extensions()) }))
+watch(() => [props.live, props.spellcheck], () => {
+  cancelOutlineJump()
+  view?.dispatch({ effects: appearance.reconfigure(extensions()) })
+})
 watch(() => props.typewriter, () => {
   cancelTypewriterCenter()
   centerCaret()
 })
 onBeforeUnmount(() => {
+  cancelOutlineJump()
   cancelTypewriterCenter()
   host.value?.removeEventListener('focusin', onFocus)
   host.value?.removeEventListener('mousedown', onSelectionMouseDown, true)
@@ -295,8 +348,10 @@ defineExpose({
   set scrollTop(value: number) { if (view) view.scrollDOM.scrollTop = value },
   get clientHeight() { return view?.scrollDOM.clientHeight ?? 0 },
   focus: () => view?.focus(),
+  jumpToHeading,
   setSelectionRange(start: number, end: number, align: 'nearest' | 'start' | 'center' = 'nearest') {
     if (!view) return
+    cancelOutlineJump()
     const anchor = Math.min(start, view.state.doc.length)
     view.dispatch({
       selection: { anchor, head: Math.min(end, view.state.doc.length) },
@@ -374,7 +429,8 @@ defineExpose({
     <p v-if="fallback" role="alert" class="editor-fallback-notice">{{ failed ? '编辑器加载失败，原文未改变。请复制原文或退出编辑后重试。' : '实时渲染加载失败，已切换到源码编辑；草稿内容未改变。' }}</p>
     <textarea v-if="failed" :value="modelValue" class="editor-fallback-source" readonly aria-label="编辑器加载失败时的原文" />
     <div class="editor-code-frame">
-      <div ref="host" class="editor-code-host" :hidden="failed" />
+      <div ref="host" class="editor-code-host" :hidden="failed" @wheel.capture.passive="cancelOutlineJump"
+        @pointerdown.capture="cancelOutlineJump" @keydown.capture="cancelOutlineJump" />
       <EditorDirectoryNavigator v-if="activeDirectoryTree && treeAnchorTop !== null"
         :key="activeDirectoryTree.startLine" :tree="activeDirectoryTree" :line="cursorLine"
         class="editor-directory-anchor" :style="{ '--tree-anchor-top': `${treeAnchorTop}px` }"

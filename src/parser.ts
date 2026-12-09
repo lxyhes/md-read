@@ -249,6 +249,9 @@ export function parseMarkdown(path: string, source: string, resolveUrl: Markdown
   const documentId = `doc_${hashText(path)}`
   const regions: ReaderRegion[] = []
   const headings: HeadingItem[] = []
+  const sourceLineBreaks = source.matchAll(/\r\n?|\n/g)
+  let normalizedLineEnd = normalizedSource.indexOf('\n')
+  let sourceLineStart = 0
   let documentTitle = ''
   const children = tree.children ?? []
   const hasWechatMedia = renderHtml && children.some(node => /^https?:\/\/(?:wx\.qlogo\.cn|mmbiz[\w.-]*\.qpic\.cn)\//i.test(imageNode(node)?.url ?? ''))
@@ -257,7 +260,7 @@ export function parseMarkdown(path: string, source: string, resolveUrl: Markdown
     children.filter((node) => node.type === 'heading').map((node, index) => ({ id: `moyue-heading-${index + 1}`, text: nodeText(node), depth: node.depth ?? 1 })),
   ) : undefined
 
-  children.flatMap((node) => expandProseCodeBlock(node, source)).forEach((node) => {
+  children.flatMap((node) => expandProseCodeBlock(node, normalizedSource)).forEach((node) => {
     if (node.type === 'yaml' || node.type === 'toml' || node.type === 'footnoteDefinition') return
     const type = regionType(node)
     const diagramCode = type === 'mermaid' ? mermaidCode(node) ?? '' : null
@@ -289,12 +292,17 @@ export function parseMarkdown(path: string, source: string, resolveUrl: Markdown
       html, metadata, asciiTree: type === 'code' ? codeTree(node) ?? undefined : undefined
     }
     regions.push(region)
-    if (type === 'heading') {
-      if (!documentTitle) documentTitle = textContent
-      headings.push({ id: `heading_${hashText(`${id}:${textContent}`)}`, text: textContent, depth: node.depth ?? 1, regionId: id })
-    } else if (node.children?.length === 1 && node.children[0]?.type === 'strong' && isTimestampedParagraph(node)) {
-      headings.push({ id: `heading_${hashText(`${id}:${textContent}`)}`, text: textContent, depth: 2, regionId: id })
+    if (type === 'heading' && !documentTitle) documentTitle = textContent
+    const depth = type === 'heading' ? node.depth ?? 1
+      : node.children?.length === 1 && node.children[0]?.type === 'strong' && isTimestampedParagraph(node) ? 2 : null
+    if (depth === null) return
+    // Normalization changes character offsets but preserves the order of source lines.
+    while (normalizedLineEnd >= 0 && normalizedLineEnd < start) {
+      const lineBreak = sourceLineBreaks.next().value
+      if (lineBreak) sourceLineStart = lineBreak.index + lineBreak[0].length
+      normalizedLineEnd = normalizedSource.indexOf('\n', normalizedLineEnd + 1)
     }
+    headings.push({ id: `heading_${hashText(`${id}:${textContent}`)}`, text: textContent, depth, regionId: id, sourceLineStart })
   })
 
   const footnotesHtml = context && renderFootnotes(context, resolveUrl)

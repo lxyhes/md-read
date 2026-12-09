@@ -128,13 +128,9 @@ function jump(heading: HeadingItem) {
   previewSource.value = source.value
   const latest = preview.value
   const target = latest?.headings.find(item => item.id === heading.id) ?? latest?.headings.find(item => item.text === heading.text && item.depth === heading.depth)
-  const region = latest?.regions.find(item => item.id === target?.regionId)
-  if (!region) return
-  if (mode.value !== 'preview') {
-    editor.value?.setSelectionRange(region.sourceStart, region.sourceStart, props.typewriter ? 'center' : 'start')
-    editor.value?.focus()
-  }
-  void surface.value?.scrollToPreviewRegion(region.id)
+  if (!target) return
+  if (mode.value !== 'preview') editor.value?.jumpToHeading(target.sourceLineStart)
+  void surface.value?.scrollToPreviewRegion(target.regionId)
 }
 
 function onKeydown(event: KeyboardEvent) {

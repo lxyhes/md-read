@@ -17,6 +17,9 @@ vi.mock('./components/MarkdownEditor.vue', async () => {
       props: ['modelValue'],
       methods: {
         focus() {},
+        jumpToHeading(this: { $el: HTMLTextAreaElement }, offset: number) {
+          this.$el.setSelectionRange(offset, offset)
+        },
         setSelectionRange(this: { $el: HTMLTextAreaElement }, start: number, end: number) {
           this.$el.setSelectionRange(start, end)
         },

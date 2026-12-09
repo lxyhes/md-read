@@ -3,7 +3,9 @@ import { computed, nextTick, onActivated, onDeactivated, ref, useId, watch } fro
 import type { AiWebModel } from '../aiWebModels'
 import type { ReaderDocument, ThemeManifest } from '../types'
 import { findDocumentHeading } from '../documentLinks'
+import { createReaderOutlineNavigation } from '../readerOutlineNavigation'
 import ReaderMarkdown, { type ReaderMarkdownActions } from './ReaderMarkdown.vue'
+import ReaderOutline from './ReaderOutline.vue'
 import AppIcon from './AppIcon.vue'
 
 const props = defineProps<{
@@ -53,15 +55,22 @@ function documentLabel(document: ReaderDocument) {
 const viewport = ref<HTMLElement | null>(null)
 const activeRegionId = ref<string | null>(null)
 const activeHeadingRegionId = ref<string | null>(null)
+const activeHeadingId = computed(() => document.value?.headings.find(heading =>
+  heading.regionId === (activeHeadingRegionId.value ?? document.value?.headings[0]?.regionId))?.id)
 const outlineOpen = ref(false)
 const outlineId = useId()
-const outlineDepth = computed(() => Math.min(6, ...document.value?.headings.map(heading => heading.depth) ?? []))
+const outlineNavigation = createReaderOutlineNavigation()
 const scrollPositions = new Map<string, number>()
 let paneActive = true
 
 function rememberScroll() {
   if (!paneActive || !document.value || !viewport.value) return
   scrollPositions.set(document.value.id, viewport.value.scrollTop)
+  const landedRegion = outlineNavigation.landedRegion(viewport.value, document.value)
+  if (landedRegion) {
+    activeHeadingRegionId.value = landedRegion
+    return
+  }
   const scrollPadding = Number.parseFloat(getComputedStyle(viewport.value).scrollPaddingTop) || 0
   const top = viewport.value.getBoundingClientRect().top + scrollPadding + 24
   const regions = new Map([...viewport.value.querySelectorAll<HTMLElement>('[data-region-id]')].map(element => [element.dataset.regionId, element]))
@@ -91,19 +100,27 @@ watch(() => props.currentDocumentId, (id, previous) => {
 watch(() => document.value?.id, async (id, previous) => {
   if (previous && viewport.value && paneActive) scrollPositions.set(previous, viewport.value.scrollTop)
   if (id) selectedId.value = id
+  outlineNavigation.clear()
   activeRegionId.value = null
   activeHeadingRegionId.value = null
   await nextTick()
   if (viewport.value) viewport.value.scrollTop = id ? scrollPositions.get(id) ?? 0 : 0
 })
 
-function scrollToRegion(regionId: string) {
-  const target = [...viewport.value?.querySelectorAll<HTMLElement>('[data-region-id]') ?? []].find(element => element.dataset.regionId === regionId)
-  if (target) {
+function scrollToRegion(regionId: string, fromOutline = false) {
+  const element = viewport.value
+  const current = document.value
+  const target = element?.querySelector<HTMLElement>(`[data-region-id="${CSS.escape(regionId)}"]`)
+  if (!target || !element || !current) { emit('notify', '未找到对应章节'); return }
+  if (fromOutline) {
+    outlineNavigation.jump(element, current, regionId, target.getBoundingClientRect().top)
+    rememberScroll()
+  } else {
+    outlineNavigation.clear()
     target.scrollIntoView({ block: 'start', behavior: 'smooth' })
-    activeRegionId.value = regionId
-    activeHeadingRegionId.value = regionId
-  } else emit('notify', '未找到对应章节')
+  }
+  activeRegionId.value = regionId
+  activeHeadingRegionId.value = regionId
 }
 
 function openLink(url: string) {
@@ -148,10 +165,8 @@ function onKeydown(event: KeyboardEvent) {
       </div>
       <div v-show="outlineOpen && !editing" :id="outlineId" class="second-document-outline">
         <div class="second-document-outline-header"><strong>大纲</strong><small>{{ document.headings.length }} 个章节</small></div>
-        <nav v-if="document.headings.length" :key="document.id" aria-label="对照文档大纲">
-          <button v-for="heading in document.headings" :key="heading.id" type="button" :style="{ paddingInlineStart: `${12 + (heading.depth - outlineDepth) * 12}px` }" :aria-current="(activeHeadingRegionId ?? document.headings[0]?.regionId) === heading.regionId ? 'location' : undefined" @click="scrollToRegion(heading.regionId)">{{ heading.text }}</button>
-        </nav>
-        <p v-else>这篇文档还没有标题。</p>
+        <ReaderOutline :key="document.id" :headings="document.headings" :active-heading-id="activeHeadingId"
+          label="对照文档大纲" @jump="regionId => scrollToRegion(regionId, true)" />
       </div>
     </div>
   </section>
@@ -174,12 +189,7 @@ function onKeydown(event: KeyboardEvent) {
 .second-document-outline { display: flex; flex: 0 0 clamp(9rem, 30%, 16rem); flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; border-inline-start: 1px solid var(--border); background: var(--surface); }
 .second-document-outline-header { display: flex; flex: 0 0 auto; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 8px; padding: 12px; border-bottom: 1px solid var(--border); color: var(--ink); font: 13px/1.5 var(--ui-font); }
 .second-document-outline-header small { color: var(--muted); font-size: 11px; }
-.second-document-outline nav { display: flex; flex-direction: column; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 8px; scrollbar-width: thin; }
-.second-document-outline nav button { flex: 0 0 auto; padding: 7px 12px; border-radius: 4px; background: transparent; color: var(--muted); font: 12px/1.5 var(--ui-font); text-align: left; overflow-wrap: anywhere; }
-.second-document-outline nav button:hover, .second-document-outline nav button[aria-current="location"] { color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, transparent); }
-.second-document-outline nav button[aria-current="location"] { border-inline-start: 2px solid var(--accent); font-weight: 600; }
-.second-document-outline :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.second-document-outline p { margin: 0; padding: 12px; color: var(--muted); font: 12px/1.5 var(--ui-font); }
+.second-document-outline > .outline-view { padding-inline: 8px; }
 .second-document-pane .reader-content { width: min(var(--reader-width), calc(100% - 56px)); padding: 28px 0 80px; }
 .second-document-pane :deep(.region-block) { opacity: 1 !important; filter: none !important; }
 .second-document-pane :deep(.region-block) { scroll-margin-top: 20px; }
