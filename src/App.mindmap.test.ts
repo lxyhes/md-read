@@ -14,6 +14,181 @@ vi.mock(import('./components/WebPreviewPanel.vue'), async importOriginal => ({
   }),
 }))
 
+it('edits, sorts and deletes Markdown sections from the mindmap', async () => {
+  const pinia = createPinia()
+  const store = useReaderStore(pinia)
+  vi.spyOn(store, 'bootstrap').mockResolvedValue()
+  const source = '# 文档\r\n\r\n## 第一章 00:00\r\n\r\n第一章正文\r\n\r\n## 第二章'
+  await store.addOpenedFiles([{ path: 'map-edit.md', source }], { persist: false })
+  const host = document.body.appendChild(document.createElement('div'))
+  const app = createApp(App).use(pinia)
+  app.mount(host)
+
+  const button = (label: string, root: ParentNode = host) =>
+    [...root.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent?.trim() === label)!
+  const node = (path: string) => host.querySelector<HTMLElement>(`[data-mindmap-node="${path}"]`)!
+  const waitForSource = (expected: string) => vi.waitFor(() => {
+    expect(store.currentDocument?.source).toBe(expected)
+    expect(button('新增子节点').disabled).toBe(false)
+  })
+  const saveName = async (name: string) => {
+    const input = await vi.waitFor(() => {
+      const field = document.querySelector<HTMLInputElement>('input[aria-label="节点名称"]')
+      expect(field).not.toBeNull()
+      return field!
+    })
+    input.value = name
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await nextTick()
+    button('保存', document).click()
+  }
+
+  try {
+    await vi.waitFor(() => expect(button('思维导图')).toBeDefined())
+    button('思维导图').click()
+    await nextTick()
+    const layout = host.querySelector<HTMLSelectElement>('[aria-label="导图布局"]')!
+    layout.value = 'modules'
+    layout.dispatchEvent(new Event('change', { bubbles: true }))
+    await nextTick()
+    host.querySelector<HTMLButtonElement>('[aria-label="章节快跳"] button')!.click()
+    const summary = await vi.waitFor(() => {
+      expect(button('新增子节点').disabled).toBe(false)
+      const leaf = host.querySelector<HTMLButtonElement>('.mindmap-modules .tree-summary-leaf')
+      expect(leaf).not.toBeNull()
+      return leaf!
+    })
+    summary.click()
+    await nextTick()
+    expect(host.querySelector('.reader-mindmap-edit-controls')).toBeNull()
+    layout.value = 'balanced'
+    layout.dispatchEvent(new Event('change', { bubbles: true }))
+    await nextTick()
+    expect(button('编辑节点')).toBeUndefined()
+    node('0.0').click()
+    await nextTick()
+    button('改名').click()
+    await saveName('重命名章节')
+    const renamed = source.replace('第一章 00:00', '重命名章节 00:00')
+    await waitForSource(renamed)
+    expect(node('0.0').classList.contains('is-mindmap-selected')).toBe(true)
+
+    button('新增子节点').click()
+    await saveName('新子章节')
+    const withChild = renamed.replace('## 第二章', '### 新子章节\r\n\r\n## 第二章')
+    await waitForSource(withChild)
+    expect(host.querySelector('.is-mindmap-selected')?.textContent?.trim()).toBe('新子章节')
+
+    const transfer = new DataTransfer()
+    const drag = (target: HTMLElement, type: string) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientY: 1 })
+      Object.defineProperty(event, 'dataTransfer', { value: transfer })
+      return target.dispatchEvent(event)
+    }
+    expect(node('0.0').getAttribute('draggable')).toBe('true')
+    expect(node('0.0').classList.contains('is-mindmap-selected')).toBe(false)
+    drag(node('0.0'), 'dragstart')
+    expect(drag(node('0.1'), 'dragover')).toBe(false)
+    expect(node('0.1').getAttribute('data-mindmap-drop')).toBe('after')
+    drag(node('0.1'), 'drop')
+    const reordered = '# 文档\r\n\r\n## 第二章\r\n\r\n## 重命名章节 00:00\r\n\r\n第一章正文\r\n\r\n### 新子章节'
+    await waitForSource(reordered)
+    expect(node('0.1').classList.contains('is-mindmap-selected')).toBe(true)
+
+    button('删除节点').click()
+    await vi.waitFor(() => expect(button('确认删除', document)).toBeDefined())
+    expect(store.currentDocument?.source).toBe(reordered)
+    button('确认删除', document).click()
+    await waitForSource('# 文档\r\n\r\n## 第二章\r\n\r\n')
+  } finally {
+    app.unmount()
+    host.remove()
+    localStorage.clear()
+  }
+})
+
+it('spreads a large expand-all across frames and stops mounting when collapsed', async () => {
+  const pinia = createPinia()
+  const store = useReaderStore(pinia)
+  vi.spyOn(store, 'bootstrap').mockResolvedValue()
+  const sections = Array.from({ length: 512 }, (_, index) => `### 节点 ${index}\n\n内容 ${index}`)
+  const total = sections.length * 2
+  await store.addOpenedFiles([{ path: 'wide.md', source: ['# 文档', '## 章节', ...sections].join('\n\n') }], { persist: false })
+  const host = document.body.appendChild(document.createElement('div'))
+  const app = createApp(App).use(pinia)
+  let updatedNodes = 0
+  app.mixin({
+    updated() {
+      if (this.$el instanceof HTMLElement && this.$el.matches('.tree-item, .tree-diagram')) updatedNodes += 1
+    },
+  })
+  app.mount(host)
+
+  try {
+    const tab = await vi.waitFor(() => {
+      const button = [...host.querySelectorAll('button')].find(item => item.textContent?.trim() === '思维导图')
+      expect(button).toBeDefined()
+      return button!
+    })
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
+    tab.click()
+    await nextTick()
+    vi.advanceTimersToNextFrame()
+    await nextTick()
+
+    const chapter = host.querySelector('[data-mindmap-node="0.0"]')!
+    const toggle = chapter.parentElement!.querySelector<HTMLButtonElement>('.tree-expand-all')!
+    const count = () => chapter.closest('.tree-item')!.querySelectorAll('[data-mindmap-node]').length - 1
+    const start = performance.now()
+    toggle.click()
+    await nextTick()
+    const firstCount = count()
+    expect(firstCount, `initial mount took ${Math.round(performance.now() - start)} ms`).toBeLessThanOrEqual(12)
+    expect(firstCount).toBeGreaterThan(0)
+    expect(toggle.classList.contains('is-expanded')).toBe(true)
+
+    vi.advanceTimersToNextFrame()
+    await nextTick()
+    expect(count()).toBeGreaterThan(firstCount)
+    expect(count() - firstCount).toBeLessThanOrEqual(12)
+    toggle.click()
+    await nextTick()
+    vi.advanceTimersToNextFrame()
+    await nextTick()
+    expect(count()).toBe(0)
+
+    toggle.click()
+    await nextTick()
+    const search = host.querySelector<HTMLInputElement>('input[aria-label="搜索节点"]')!
+    search.value = '内容 511'
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+    await nextTick()
+    search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    await nextTick()
+    expect(host.querySelector('.is-mindmap-selected')?.getAttribute('data-mindmap-node')).toBe('0.0.511.0')
+
+    for (let frame = 0; frame < Math.ceil(total / 12) + 2 && count() < total; frame += 1) {
+      const before = count()
+      vi.advanceTimersToNextFrame()
+      await nextTick()
+      expect(count() - before).toBeLessThanOrEqual(12)
+    }
+    expect(count()).toBe(total)
+
+    updatedNodes = 0
+    host.querySelector<HTMLButtonElement>('[data-mindmap-node="0.0.0"]')!.click()
+    await nextTick()
+    expect(host.querySelector('.is-mindmap-selected')?.getAttribute('data-mindmap-node')).toBe('0.0.0')
+    expect(updatedNodes).toBeGreaterThan(0)
+    expect(updatedNodes).toBeLessThanOrEqual(8)
+  } finally {
+    app.unmount()
+    vi.useRealTimers()
+    host.remove()
+    localStorage.clear()
+  }
+})
+
 it.each([
   ['思维导图', '.reader-mindmap-scroll', '.tree-root', 'pointerup'],
   ['并排', '.reader-split-mindmap-scroll', '.tree-root', 'pointercancel'],
@@ -94,6 +269,7 @@ it.each([
     expect(viewport.querySelector('[data-mindmap-node="0.0.0.0"]')).not.toBeNull()
     scroll.mockClear()
     capture.mockClear()
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
 
     const origin = viewport.querySelector(originSelector)!
     expect(pointer(origin, 'pointerdown', 100, 100, { shiftKey: origin === node })).toBe(false)
@@ -102,10 +278,14 @@ it.each([
     pointer(viewport, 'pointermove', 15, 25, { pointerId: 2 })
     expect(scroll).not.toHaveBeenCalled()
     pointer(viewport, 'pointermove', 70, 55)
-    expect(scroll).toHaveBeenLastCalledWith({ left: 30, top: 45, behavior: 'instant' })
+    pointer(viewport, 'pointermove', 77, 66)
+    expect(scroll).not.toHaveBeenCalled()
+    vi.advanceTimersToNextFrame()
+    expect(scroll).toHaveBeenCalledExactlyOnceWith({ left: 23, top: 34, behavior: 'instant' })
     pointer(viewport, 'pointermove', 80, 70)
-    expect(scroll).toHaveBeenLastCalledWith({ left: -10, top: -15, behavior: 'instant' })
     pointer(viewport, endEvent, 80, 70)
+    expect(scroll).toHaveBeenLastCalledWith({ left: -3, top: -4, behavior: 'instant' })
+    vi.advanceTimersToNextFrame()
     expect(viewport.hasAttribute('data-mindmap-panning')).toBe(false)
     pointer(viewport, 'pointermove', 15, 25)
     expect(scroll).toHaveBeenCalledTimes(2)
@@ -136,6 +316,7 @@ it.each([
     expect(expand.getAttribute('aria-expanded')).toBe(keyboardExpansion)
   } finally {
     app.unmount()
+    vi.useRealTimers()
     host.remove()
     localStorage.clear()
   }
@@ -256,6 +437,33 @@ it('keeps document tabs and view controls usable when switching documents in the
     expect(rightPopover.style.getPropertyValue('--summary-left')).toBe(`${canvasLeft + 8}px`)
     expect(rightPopover.style.getPropertyValue('--summary-width')).toBe('404px')
 
+    const layout = host.querySelector<HTMLSelectElement>('[aria-label="导图布局"]')!
+    layout.value = 'modules'
+    layout.dispatchEvent(new Event('change', { bubbles: true }))
+    await vi.waitFor(() => expect(host.querySelector('.mindmap-modules')).not.toBeNull())
+    host.querySelector<HTMLButtonElement>('[aria-label="章节快跳"] button')!.click()
+    const moduleSummary = await vi.waitFor(() => {
+      const summary = host.querySelector<HTMLButtonElement>('.mindmap-modules .tree-summary-leaf')
+      expect(summary).not.toBeNull()
+      return summary!
+    })
+    const nodeToolbar = host.querySelector('[aria-label="节点编辑"]')!
+    expect(nodeToolbar.querySelector('.reader-mindmap-edit-target')?.textContent).toBe('章节')
+    canvasRight = window.innerWidth - 48
+    const moduleBounds = vi.spyOn(moduleSummary, 'getBoundingClientRect')
+      .mockReturnValue(new DOMRect(canvasRight - 103, 100, 100, 40))
+    moduleSummary.click()
+    await nextTick()
+    expect(nodeToolbar.querySelector('.reader-mindmap-edit-controls')).toBeNull()
+    const modulePopover = document.querySelector<HTMLElement>('.tree-summary-popover')!
+    expect(modulePopover.style.getPropertyValue('--summary-left')).toBe(`${canvasRight - 8 - 320}px`)
+    expect(modulePopover.style.getPropertyValue('--summary-width')).toBe('320px')
+
+    moduleBounds.mockReturnValue(new DOMRect(canvasLeft + 12, 100, 100, 40))
+    canvas.dispatchEvent(new Event('scroll'))
+    expect(modulePopover.style.getPropertyValue('--summary-left')).toBe(`${canvasLeft + 122}px`)
+    expect(modulePopover.style.getPropertyValue('--summary-width')).toBe('560px')
+
     mode('Markdown').click()
     await nextTick()
     expect(mode('Markdown').getAttribute('aria-selected')).toBe('true')
@@ -293,7 +501,8 @@ it.each(['思维导图', '并排'])('opens the shared image viewer from %s', asy
     await nextTick()
     if (tab === '思维导图') {
       const canvas = host.querySelector('.reader-mindmap-scroll')!
-      const motion = host.querySelector<HTMLButtonElement>('.reader-mindmap-options [aria-pressed]')!
+      const motion = [...host.querySelectorAll<HTMLButtonElement>('.reader-mindmap-options [aria-pressed]')]
+        .find(button => button.textContent?.trim() === '路径淡入')!
       expect(canvas).toBe(host.querySelector('.reader-viewport'))
       expect(canvas.classList.contains('has-mindmap-path-motion')).toBe(true)
       expect(motion.getAttribute('aria-pressed')).toBe('true')
@@ -443,6 +652,251 @@ it('shows a lead image in the split map before opening any node and can jump to 
   }
 })
 
+it('groups timed chapters and reads across clusters in source order', async () => {
+  const pinia = createPinia()
+  const store = useReaderStore(pinia)
+  vi.spyOn(store, 'bootstrap').mockResolvedValue()
+  const source = '## 一、开场和设备调试　00:00\n\n### 设备清单\n\n## 二、课程安排 [00:52](https://example.test/video?t=52)\n\n## 三、当天目标 01:16\n\n## 四、现场诊断 04:25\n\n## 五、副业公式 05:51\n\n## 六、验证方法 08:01'
+  await store.addOpenedFiles([{ path: 'course.md', source }], { persist: false })
+  const host = document.body.appendChild(document.createElement('div'))
+  const app = createApp(App).use(pinia)
+  app.mount(host)
+  try {
+    const button = (label: string) => [...host.querySelectorAll('button')].find(node => node.textContent?.trim() === label)!
+    await vi.waitFor(() => expect(button('思维导图')).toBeDefined())
+    button('思维导图').click()
+    await nextTick()
+
+    const tree = host.querySelector('.tree-diagram.is-clustered')!
+    expect(tree.querySelector('.tree-root')?.textContent?.trim()).toBe('course')
+    const clusters = [...tree.querySelectorAll('.tree-chapter-cluster')]
+    expect(clusters.map(group => group.querySelectorAll(':scope > .tree-item').length)).toEqual([2, 2, 2])
+    expect(clusters.map(group => group.querySelector('.tree-cluster-time')?.textContent)).toEqual(['00:00–00:52', '01:16–04:25', '05:51–08:01'])
+    const chapters = [...tree.querySelectorAll<HTMLElement>('.tree-root-children > .tree-item [data-mindmap-node]')]
+    expect(chapters.map(node => node.textContent?.trim())).toEqual(['一、开场和设备调试', '二、课程安排', '三、当天目标', '四、现场诊断', '五、副业公式', '六、验证方法'])
+    expect(tree.querySelector('.tree-timestamp')?.textContent).toBe('00:00')
+    const link = tree.querySelector('.tree-timestamp-link')
+    expect(link?.textContent).toBe('00:52')
+    expect(link?.getAttribute('href')).toBe('https://example.test/video?t=52')
+    expect(tree.querySelector('.tree-connection-canvas')).toBeNull()
+    chapters[0].parentElement!.querySelector<HTMLButtonElement>('.tree-expand-step')!.click()
+    await nextTick()
+    expect(tree.querySelector('[data-mindmap-node="0.0.0"]')?.textContent).toContain('设备清单')
+
+    chapters[1].click()
+    await nextTick()
+    host.querySelector<HTMLButtonElement>('[aria-label="下一章"]')!.click()
+    await nextTick()
+    expect(clusters[1].querySelector('.is-mindmap-selected')?.getAttribute('data-mindmap-node')).toBe('0.2')
+
+    const layout = host.querySelector<HTMLSelectElement>('[aria-label="导图布局"]')!
+    layout.value = 'balanced'
+    layout.dispatchEvent(new Event('change', { bubbles: true }))
+    await nextTick()
+    expect(tree.classList.contains('is-balanced')).toBe(true)
+    expect(tree.querySelector('.tree-branches-left [data-mindmap-node="0.1"]')).not.toBeNull()
+    await vi.waitFor(() => expect(tree.querySelector('[data-mindmap-node="0.0.0"]')).not.toBeNull())
+    expect(store.currentDocument?.source).toBe(source)
+  } finally {
+    app.unmount()
+    host.remove()
+    localStorage.clear()
+  }
+})
+
+it('selects the radial layout and follows the next chapter onto another page', async () => {
+  const pinia = createPinia()
+  const store = useReaderStore(pinia)
+  vi.spyOn(store, 'bootstrap').mockResolvedValue()
+  const source = ['# 文档', ...Array.from({ length: 8 }, (_, index) => `## 章节 ${index + 1}`)].join('\n\n')
+  await store.addOpenedFiles([{ path: 'radial.md', source }], { persist: false })
+  const host = document.body.appendChild(document.createElement('div'))
+  const app = createApp(App).use(pinia)
+  app.mount(host)
+  try {
+    const tab = await vi.waitFor(() => {
+      const button = [...host.querySelectorAll<HTMLButtonElement>('.reader-display-switch button')]
+        .find(item => item.textContent?.trim() === '思维导图')
+      expect(button).toBeDefined()
+      return button!
+    })
+    tab.click()
+    await nextTick()
+    const layout = host.querySelector<HTMLSelectElement>('[aria-label="导图布局"]')!
+    expect([...layout.options].map(option => option.textContent)).toEqual(['主题簇地图', '放射总览', '左右布局', '知识关系图（试用）', '模块导图'])
+    layout.value = 'radial'
+    layout.dispatchEvent(new Event('change', { bubbles: true }))
+    const pageNodes = () => [...host.querySelectorAll<HTMLElement>('.is-radial [data-radial-slot] [data-mindmap-node]')]
+    await vi.waitFor(() => expect(pageNodes().map(node => node.dataset.mindmapNode)).toEqual(['0.0', '0.1', '0.2', '0.3', '0.4', '0.5']))
+    await vi.waitFor(() => expect(host.querySelectorAll('.tree-radial-connections path')).toHaveLength(6))
+    pageNodes()[5].click()
+    await nextTick()
+    host.querySelector<HTMLButtonElement>('[aria-label="下一章"]')!.click()
+    await vi.waitFor(() => expect(pageNodes().map(node => node.dataset.mindmapNode)).toEqual(['0.6', '0.7']))
+    expect(host.querySelector('.tree-radial-pages > [aria-live]')?.textContent?.trim()).toBe('2 / 2')
+    expect(host.querySelector('.is-mindmap-selected')?.getAttribute('data-mindmap-node')).toBe('0.6')
+    host.querySelector<HTMLButtonElement>('[aria-label="上一页分支"]')!.click()
+    await vi.waitFor(() => expect(pageNodes()).toHaveLength(6))
+    expect(store.currentDocument?.source).toBe(source)
+  } finally {
+    app.unmount()
+    host.remove()
+    localStorage.clear()
+  }
+})
+
+it('opens a concept relation and reveals its source from the knowledge map', async () => {
+  const pinia = createPinia()
+  const store = useReaderStore(pinia)
+  vi.spyOn(store, 'bootstrap').mockResolvedValue()
+  const source = '# 工作方法\n\n## 验证流程：用户访谈 → 小范围试做\n\n在用户访谈里核对真实需求，再安排小范围试做。'
+  await store.addOpenedFiles([{ path: 'knowledge.md', source }], { persist: false })
+  const host = document.body.appendChild(document.createElement('div'))
+  const app = createApp(App).use(pinia)
+  app.mount(host)
+  try {
+    const tab = await vi.waitFor(() => {
+      const button = [...host.querySelectorAll<HTMLButtonElement>('.reader-display-switch button')]
+        .find(item => item.textContent?.trim() === '思维导图')
+      expect(button).toBeDefined()
+      return button!
+    })
+    tab.click()
+    await nextTick()
+    const layout = host.querySelector<HTMLSelectElement>('[aria-label="导图布局"]')!
+    layout.value = 'knowledge'
+    layout.dispatchEvent(new Event('change', { bubbles: true }))
+    await nextTick()
+    expect(host.querySelector('[aria-label="下一章"]')).toBeNull()
+    host.querySelector<HTMLButtonElement>('[data-knowledge-concept="用户访谈"]')!.click()
+    await nextTick()
+    const detail = host.querySelector('.knowledge-map-detail')!
+    const relation = [...detail.querySelectorAll('li button')].find(button => button.textContent?.includes('指向')) as HTMLButtonElement
+    expect(relation).toBeDefined()
+    relation.click()
+    await nextTick()
+    expect(detail.querySelector('blockquote')?.textContent).toContain('用户访谈 → 小范围试做')
+    detail.querySelector<HTMLButtonElement>('.knowledge-map-evidence button')!.click()
+    await vi.waitFor(() => {
+      expect(host.querySelector('.reader-display-split .knowledge-map')).not.toBeNull()
+      expect(store.activeHeadingId).toBe(store.currentDocument!.headings[1].id)
+      expect(host.querySelector('.reader-display-split .knowledge-map-evidence blockquote')?.textContent).toContain('用户访谈 → 小范围试做')
+    })
+    expect(store.currentDocument?.source).toBe(source)
+  } finally {
+    app.unmount()
+    host.remove()
+    localStorage.clear()
+  }
+})
+
+it('keeps the cluster overview compact and reveals a later chapter when reading forward', async () => {
+  const pinia = createPinia()
+  const store = useReaderStore(pinia)
+  vi.spyOn(store, 'bootstrap').mockResolvedValue()
+  const source = ['# 课程', ...Array.from({ length: 18 }, (_, index) => `## 章节 ${index + 1} 00:${String(index).padStart(2, '0')}`)].join('\n\n')
+  await store.addOpenedFiles([{ path: 'long-course.md', source }], { persist: false })
+  const host = document.body.appendChild(document.createElement('div'))
+  const app = createApp(App).use(pinia)
+  app.mount(host)
+  try {
+    const tab = await vi.waitFor(() => {
+      const button = [...host.querySelectorAll<HTMLButtonElement>('.reader-display-switch button')]
+        .find(item => item.textContent?.trim() === '思维导图')
+      expect(button).toBeDefined()
+      return button!
+    })
+    tab.click()
+    await nextTick()
+    const clusters = [...host.querySelectorAll('.tree-chapter-cluster')]
+    const count = (index: number) => clusters[index].querySelectorAll(':scope > .tree-item').length
+    expect(clusters.map((_, index) => count(index))).toEqual([3, 3, 3])
+    clusters[0].querySelector<HTMLButtonElement>('[data-mindmap-node="0.2"]')!.click()
+    await nextTick()
+    host.querySelector<HTMLButtonElement>('[aria-label="下一章"]')!.click()
+    await nextTick()
+    expect(clusters[0].querySelector('.is-mindmap-selected')?.getAttribute('data-mindmap-node')).toBe('0.3')
+    await vi.waitFor(() => expect(count(0)).toBe(6))
+
+    const more = clusters[1].querySelector<HTMLButtonElement>('.tree-cluster-more button')!
+    more.click()
+    await vi.waitFor(() => expect(count(1)).toBe(6))
+    expect(count(2)).toBe(3)
+    more.click()
+    await nextTick()
+    expect(count(1)).toBe(3)
+    expect(count(0)).toBe(6)
+  } finally {
+    app.unmount()
+    host.remove()
+    localStorage.clear()
+  }
+})
+
+it('opens a large document by module, jumps globally, and links the source view on demand', async () => {
+  const pinia = createPinia()
+  const store = useReaderStore(pinia)
+  vi.spyOn(store, 'bootstrap').mockResolvedValue()
+  const source = ['# 大文档', ...Array.from({ length: 86 }, (_, index) => `## 主题 ${index + 1}`)].join('\n\n')
+  await store.addOpenedFiles([{ path: 'large-map.md', source }], { persist: false })
+  const host = document.body.appendChild(document.createElement('div'))
+  const app = createApp(App).use(pinia)
+  app.mount(host)
+  try {
+    const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent?.trim() === label)!
+    const onCanvas = () => [...host.querySelectorAll('[data-mindmap-node]')].filter(node => node.getAttribute('data-mindmap-node') !== '0')
+    const currentNode = () => host.querySelector('.is-mindmap-selected')?.getAttribute('data-mindmap-node')
+    await vi.waitFor(() => expect(button('思维导图')).toBeDefined())
+    button('思维导图').click()
+    await vi.waitFor(() => expect(onCanvas()).toHaveLength(7))
+    expect(host.querySelector<HTMLSelectElement>('[aria-label="导图布局"]')?.value).toBe('modules')
+    const modeGroup = host.querySelector('[aria-label="模块显示方式"]')!
+    expect([...modeGroup.querySelectorAll('button')].map(item => item.textContent?.trim())).toEqual(['模块聚合', '分段浏览', '矩阵'])
+    expect(button('双向联动').getAttribute('aria-pressed')).toBe('false')
+    expect(host.querySelectorAll('[aria-label="模块和章节范围"] button')).toHaveLength(5)
+
+    host.querySelector<HTMLButtonElement>('[aria-label="导图小地图"] [aria-label="定位第 37–54 章"]')!.click()
+    await vi.waitFor(() => expect(currentNode()).toBe('0.36'))
+    const search = host.querySelector<HTMLInputElement>('.mindmap-modules-index input')!
+    const canvas = host.querySelector<HTMLElement>('.reader-mindmap-scroll')!
+    const capture = vi.fn()
+    canvas.setPointerCapture = capture
+    const pressSearch = new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'mouse', pointerId: 1 })
+    expect(search.dispatchEvent(pressSearch)).toBe(true)
+    expect(capture).not.toHaveBeenCalled()
+    search.value = '主题 77'
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+    await nextTick()
+    const match = host.querySelector<HTMLButtonElement>('[aria-label="章节快跳"] button')!
+    expect(match.textContent?.trim()).toBe('主题 77')
+    match.click()
+    await vi.waitFor(() => expect(currentNode()).toBe('0.76'))
+    expect(host.querySelector('.mindmap-modules-footer > span')?.textContent).toContain('73–86')
+    button('矩阵').click()
+    await vi.waitFor(() => expect(onCanvas()).toHaveLength(14))
+    expect(host.querySelector('.tree-diagram.is-module-matrix')).not.toBeNull()
+    button('分段浏览').click()
+    await nextTick()
+    expect(host.querySelector('.mindmap-modules-footer > span')?.textContent).toContain('61–80')
+
+    button('双向联动').click()
+    await vi.waitFor(() => expect(host.querySelector('.reader-display-split .mindmap-modules')).not.toBeNull())
+    expect(button('双向联动').getAttribute('aria-pressed')).toBe('true')
+    store.activeHeadingId = store.currentDocument!.headings[44].id
+    await vi.waitFor(() => expect(currentNode()).toBe('0.43'))
+    button('双向联动').click()
+    await nextTick()
+    store.activeHeadingId = store.currentDocument!.headings[21].id
+    await nextTick()
+    expect(currentNode()).toBe('0.43')
+    expect(store.currentDocument?.source).toBe(source)
+  } finally {
+    app.unmount()
+    host.remove()
+    localStorage.clear()
+  }
+})
+
 it('locates the document start, intro, timestamped chapter and chapter summary in split view', async () => {
   const pinia = createPinia()
   const store = useReaderStore(pinia)
@@ -462,6 +916,8 @@ it('locates the document start, intro, timestamped chapter and chapter summary i
       .find(button => button.textContent?.trim() === '定位原文')!
     const node = (path: string) => host.querySelector<HTMLButtonElement>(`[data-mindmap-node="${path}"]`)!
     const viewport = host.querySelector<HTMLElement>('.reader-viewport')!
+    Object.defineProperties(viewport, { clientHeight: { value: 600 }, scrollHeight: { value: 2000 } })
+    vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 900, 600))
     const scroll = vi.spyOn(viewport, 'scrollTo')
     for (const path of ['0', '0.0', '0.1']) {
       scroll.mockClear()
@@ -469,15 +925,23 @@ it('locates the document start, intro, timestamped chapter and chapter summary i
       await nextTick()
       expect(locate.disabled).toBe(false)
       locate.click()
-      expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'smooth' }))
+      expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'instant' }))
     }
     node('0.1').parentElement!.querySelector<HTMLButtonElement>('.tree-expand-step')!.click()
     await nextTick()
+    const summaryRegion = [...viewport.querySelectorAll<HTMLElement>('.virtual-regions > [data-region-id]')]
+      .find(region => region.textContent?.trim() === '会议原文。')!
+    vi.spyOn(summaryRegion, 'getBoundingClientRect')
+      .mockImplementation(() => new DOMRect(0, 1000 - viewport.scrollTop, 400, 40))
+    scroll.mockClear()
     node('0.1.0').click()
     await nextTick()
+    expect(scroll).toHaveBeenCalledWith({ top: 884, behavior: 'instant' })
+    expect(store.activeRegionId).toBe(summaryRegion.dataset.regionId)
     expect(locate.disabled).toBe(false)
+    scroll.mockClear()
     locate.click()
-    expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'smooth' }))
+    expect(scroll).toHaveBeenCalledWith({ top: 884, behavior: 'instant' })
   } finally {
     app.unmount()
     host.remove()

@@ -667,7 +667,7 @@ function normalizeArticleSections(value: string) {
   return normalizeMarkdown(result.join('\n'))
 }
 
-function normalizeTimestampedHeadings(value: string) {
+export function normalizeTimestampedHeadings(value: string) {
   let inFence = false
   const tableLines = markdownTableLineIndexes(value)
   return value.split('\n').map((line, index) => {

@@ -364,11 +364,8 @@
 
 /* ===== 代码块 / 表格 / 链接 / 任务项的手账化 ===== */
 
-/* 代码块：剪贴画式卡片 + 手绘不规则圆角，语言标签像贴在角上的便签 */
+/* 代码块：外框统一裁切工具栏和代码内容。 */
 .app-shell.theme-sketch-notebook .reader-content .code-frame pre {
-  border: 1px solid var(--notebook-panel-line) !important;
-  border-radius: 12px 8px 13px 9px / 9px 11px 8px 12px !important;
-  box-shadow: 3px 3px var(--notebook-panel-shadow) !important;
   background: var(--code-bg) !important;
 }
 .app-shell.theme-sketch-notebook .reader-content .code-frame::before {

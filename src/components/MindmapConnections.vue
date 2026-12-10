@@ -37,7 +37,7 @@ watch([canvas, () => props.children], ([svg], _, onCleanup) => {
   })
 }, { flush: 'post' })
 
-const lines = computed(() => {
+const branchPaths = computed(() => {
   const { width, height, rows } = geometry.value
   if (!rows.length) return
   const center = height / 2
@@ -62,9 +62,17 @@ const lines = computed(() => {
     summary: /^(?:内容|导读)：/.test(props.children[index]?.label ?? ''),
     index,
   }))
-  const target = props.selectedChild === undefined ? undefined : rows[props.selectedChild]
-  const active = target === undefined ? '' : pathFor(target, props.selectedChild ?? 0)
-  if (branches.length <= batchThreshold) return { stem, branches, active, batch: null }
+  return { stem, branches }
+})
+
+const activePath = computed(() => props.selectedChild === undefined
+  ? undefined
+  : branchPaths.value?.branches[props.selectedChild]?.path)
+
+const lines = computed(() => {
+  if (!branchPaths.value) return
+  const { stem, branches } = branchPaths.value
+  if (branches.length <= batchThreshold) return { stem, branches, batch: null }
   const paths = new Map<number, string[]>()
   for (const branch of branches) {
     const style = branch.summary ? 0 : (branch.index % 4) + 1
@@ -76,7 +84,7 @@ const lines = computed(() => {
     halo: branches.map(branch => branch.path).join(' '),
     strokes: [...paths].map(([style, group]) => ({ style, path: group.join(' ') })),
   }
-  return { stem, branches: [], active, batch }
+  return { stem, branches: [], batch }
 })
 </script>
 
@@ -97,14 +105,13 @@ const lines = computed(() => {
           :key="branch.index"
           class="tree-connection-branch"
           :class="[`branch-tone-${(branch.index % 4) + 1}`, { 'is-summary-connection': branch.summary }]"
-          :style="{ '--branch-index': branch.index }"
           pathLength="1"
           stroke-dasharray="1"
           :d="branch.path"
         />
-        <g v-if="lines.active" :key="selectedChild">
-          <path class="tree-connection-halo is-active-halo" :d="lines.active" />
-          <path class="tree-connection-active" pathLength="1" stroke-dasharray="1" :d="lines.active" />
+        <g v-if="activePath" :key="selectedChild">
+          <path class="tree-connection-halo is-active-halo" :d="activePath" />
+          <path class="tree-connection-active" pathLength="1" stroke-dasharray="1" :d="activePath" />
         </g>
       </template>
     </svg>

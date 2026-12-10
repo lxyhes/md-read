@@ -1,21 +1,23 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useId, watch } from 'vue'
-import type { AsciiTreeNode } from '../asciiDiagram'
+import { computed, inject, nextTick, provide, ref, shallowRef, useId, watch } from 'vue'
+import { mindmapTrailingTimestamp, type AsciiTreeNode } from '../asciiDiagram'
 import type { MarkdownUrlResolver } from '../markdown/shared'
 import { writeTextToClipboard } from '../nativeClipboard'
 import AppIcon from './AppIcon.vue'
 import MarkdownContent from './MarkdownContent.vue'
 import MindmapConnections from './MindmapConnections.vue'
+import { createMindmapRenderQueue, mindmapRenderQueueKey } from './mindmapRenderQueue'
 import TextSelectionSurface from './TextSelectionSurface.vue'
 
 type BranchExpansion = { open: boolean }
 type MindmapNavigation = {
   selected: string
   focused: string
+  selection: ReadonlyMap<string, number | null>
   expanded: ReadonlySet<string>
   setExpanded: (path: string, open: boolean, all: boolean) => void
 }
-const props = defineProps<{ node: AsciiTreeNode; root?: boolean; depth?: number; compact?: boolean; directory?: boolean; horizontal?: boolean; balanced?: boolean; resolveUrl?: MarkdownUrlResolver; expandRequest?: BranchExpansion; nodePath?: string; navigation?: MindmapNavigation; copyText?: string }>()
+const props = defineProps<{ node: AsciiTreeNode; root?: boolean; rootTitle?: string; modulePositions?: readonly number[]; moduleRange?: string; moduleMatrix?: boolean; depth?: number; compact?: boolean; directory?: boolean; horizontal?: boolean; balanced?: boolean; clustered?: boolean; radial?: boolean; resolveUrl?: MarkdownUrlResolver; expandRequest?: BranchExpansion; nodePath?: string; navigation?: MindmapNavigation; copyText?: string }>()
 const emit = defineEmits<{ 'open-link': [url: string]; 'open-image': [image: HTMLImageElement]; 'select-node': [path: string]; 'jump-to-source': [regionId: string] }>()
 const branchDepth = props.depth ?? 0
 const localExpanded = ref(props.expandRequest?.open ?? Boolean(props.root || (!props.horizontal && !props.compact && branchDepth <= 1)))
@@ -24,7 +26,8 @@ const expanded = computed(() => props.nodePath && props.navigation
   : localExpanded.value)
 const expandRequest = ref(props.expandRequest)
 const branchDetails = ref<HTMLDetailsElement | null>(null)
-const selected = computed(() => Boolean(props.nodePath && props.navigation?.selected === props.nodePath))
+const selection = computed(() => props.nodePath ? props.navigation?.selection.get(props.nodePath) : undefined)
+const selected = computed(() => selection.value === null)
 const outsideFocus = computed(() => {
   const path = props.nodePath
   const focused = props.navigation?.focused
@@ -41,22 +44,184 @@ const rootIntro = computed(() => {
 })
 const firstBranch = computed(() => rootIntro.value ? 1 : 0)
 const rootBranches = computed(() => rootIntro.value ? props.node.children.slice(1) : props.node.children)
-const selectedChild = computed(() => {
-  const path = props.nodePath
-  const target = props.navigation?.selected
-  if (path && target?.startsWith(path + '.')) return Number(target.slice(path.length + 1).split('.')[0])
+const selectedChild = computed(() => selection.value ?? undefined)
+const moduleOverview = computed(() => props.modulePositions !== undefined)
+const radialPageSize = 6
+const radialSlots = [[], [1], [1, 4], [0, 2, 4], [0, 2, 3, 5], [0, 1, 2, 3, 5], [0, 1, 2, 3, 4, 5]]
+const radialPage = ref(0)
+const radialPageCount = computed(() => Math.max(1, Math.ceil(rootBranches.value.length / radialPageSize)))
+watch([() => props.radial, selectedChild, selected, radialPageCount], ([radial, index, rootSelected, count], [wasRadial]) => {
+  if (!radial) return
+  if (rootSelected) radialPage.value = 0
+  else if (index !== undefined && index >= firstBranch.value) radialPage.value = Math.floor((index - firstBranch.value) / radialPageSize)
+  else if (!wasRadial) radialPage.value = 0
+  radialPage.value = Math.min(radialPage.value, count - 1)
+}, { immediate: true })
+const initialClusterChapters = 3
+const expandedClusters = ref<string[]>([])
+const chapterClusters = computed(() => {
+  if (!props.root || !props.clustered) return []
+  const chapters = rootBranches.value
+  const count = Math.min(3, chapters.length)
+  return Array.from({ length: count }, (_, column) => {
+    const start = Math.ceil(column * chapters.length / count)
+    const end = Math.ceil((column + 1) * chapters.length / count)
+    const range = end === start + 1 ? String(end) : `${start + 1}–${end}`
+    const first = chapters[start].label
+    const firstMatch = mindmapTrailingTimestamp(first)
+    const lastMatch = mindmapTrailingTimestamp(chapters[end - 1].label)
+    const firstTime = firstMatch?.[1] ?? firstMatch?.[2] ?? ''
+    const lastTime = lastMatch?.[1] ?? lastMatch?.[2] ?? ''
+    const time = firstTime && lastTime && firstTime !== lastTime ? `${firstTime}–${lastTime}` : firstTime || lastTime
+    const title = first.slice(0, firstMatch?.index).replace(/^(?:[一二三四五六七八九十百零\d]+[、.])\s*/, '').trim()
+    return { key: `cluster-${column}`, side: 'right', start, end, title: title || `第 ${range} 章`, time: time || `第 ${range} 章` }
+  })
+})
+const visiblePositions = computed(() => {
+  if (props.modulePositions) return props.modulePositions.map(index => index - firstBranch.value)
+  if (props.radial) {
+    const start = radialPage.value * radialPageSize
+    return Array.from({ length: Math.min(radialPageSize, rootBranches.value.length - start) }, (_, index) => start + index)
+  }
+  const clusters = chapterClusters.value
+  if (!clusters.length) return undefined
+  const positions: number[] = []
+  for (let row = 0; row < initialClusterChapters; row += 1) {
+    for (const { start, end } of clusters) {
+      if (start + row < end) positions.push(start + row)
+    }
+  }
+  for (const key of expandedClusters.value) {
+    const cluster = clusters.find(item => item.key === key)
+    if (!cluster) continue
+    for (let index = cluster.start + initialClusterChapters; index < cluster.end; index += 1) positions.push(index)
+  }
+  return positions
+})
+watch([selectedChild, chapterClusters], ([selectedIndex, clusters]) => {
+  if (selectedIndex === undefined) return
+  const index = selectedIndex - firstBranch.value
+  const cluster = clusters.find(item => index >= item.start + initialClusterChapters && index < item.end)
+  if (cluster && !expandedClusters.value.includes(cluster.key)) expandedClusters.value.push(cluster.key)
+}, { immediate: true })
+const renderQueue = props.root && props.horizontal && props.navigation
+  ? createMindmapRenderQueue()
+  : inject(mindmapRenderQueueKey, undefined)
+if (props.root && renderQueue) {
+  provide(mindmapRenderQueueKey, renderQueue)
+  watch([() => props.node, () => props.navigation?.selected], () => renderQueue.setAnchor())
+}
+
+const renderedCount = ref(0)
+if (renderQueue) {
+  watch([expanded, rootBranches, visiblePositions], ([open, children, positions], [wasOpen, previousChildren, previousPositions], onCleanup) => {
+    const total = positions?.length ?? children.length
+    const start = !props.radial && !moduleOverview.value && open && wasOpen && children === previousChildren && positions && previousPositions
+      ? Math.min(renderedCount.value, total) : 0
+    renderedCount.value = start
+    if (open && start < total) {
+      onCleanup(renderQueue.renderChildren(total - start, count => { renderedCount.value = start + count }))
+    }
+  }, { immediate: true })
+}
+const childrenReady = computed(() => !renderQueue || renderedCount.value >= (moduleOverview.value
+  ? visiblePositions.value?.length ?? 0 : rootBranches.value.length))
+const renderedBranches = computed(() => {
+  const children = rootBranches.value
+  const positions = visiblePositions.value
+  const total = positions?.length ?? children.length
+  const count = renderQueue ? Math.min(renderedCount.value, total) : total
+  const offset = firstBranch.value
+  const branches = Array.from({ length: count }, (_, position) => {
+    const index = positions?.[position] ?? position
+    return { node: children[index], index: index + offset }
+  })
+  if (count === children.length) return branches
+  // Search and keyboard navigation need the target in the DOM before the queue drains.
+  const target = selectedChild.value
+  if (target !== undefined && target >= offset && target < children.length + offset
+    && (!(props.radial || moduleOverview.value) || positions?.includes(target - offset))
+    && !branches.some(branch => branch.index === target)) {
+    branches.push({ node: children[target - offset], index: target })
+  }
+  return branches
 })
 const rootBranchGroups = computed(() => {
+  if (props.radial) {
+    const positions = visiblePositions.value ?? []
+    return renderedBranches.value.map(branch => ({
+      key: `radial-${branch.index}`, side: '', title: '', time: '', branches: [branch], nodes: [], open: false, remaining: 0,
+      radialSlot: radialSlots[positions.length][branch.index - firstBranch.value - radialPage.value * radialPageSize],
+    }))
+  }
+  if (props.clustered) {
+    const offset = firstBranch.value
+    return chapterClusters.value.map(cluster => {
+      const branches = renderedBranches.value
+        .filter(branch => branch.index >= cluster.start + offset && branch.index < cluster.end + offset)
+        .sort((a, b) => a.index - b.index)
+      const open = expandedClusters.value.includes(cluster.key)
+      return { ...cluster, branches, nodes: [], open, remaining: Math.max(0, cluster.end - cluster.start - initialClusterChapters), radialSlot: undefined }
+    })
+  }
   const right: { node: AsciiTreeNode; index: number }[] = []
   const left: typeof right = []
-  rootBranches.value.forEach((node, position) => {
+  renderedBranches.value.forEach(branch => {
+    const position = branch.index - firstBranch.value
     const side = props.balanced && position % 2 ? left : right
-    side.push({ node, index: position + firstBranch.value })
+    side.push(branch)
   })
+  if (moduleOverview.value) right.sort((a, b) => a.index - b.index)
   return [{ side: 'right', branches: right }, { side: 'left', branches: left }]
     .filter(group => group.branches.length)
-    .map(group => ({ ...group, nodes: group.branches.map(branch => branch.node) }))
+    .map(group => ({ ...group, key: group.side, title: '', time: '', open: false, remaining: 0, nodes: group.branches.map(branch => branch.node), radialSlot: undefined }))
 })
+const radialCanvas = ref<SVGSVGElement>()
+const radialLines = shallowRef<{ index: number; path: string }[]>([])
+if (props.root) {
+  watch([radialCanvas, rootBranchGroups], ([svg], _, onCleanup) => {
+    const diagram = svg?.parentElement
+    const center = diagram?.querySelector<HTMLElement>(':scope > .tree-root-column > .tree-root-row')
+    if (!svg || !diagram || !center) {
+      radialLines.value = []
+      return
+    }
+    const cards = [...diagram.querySelectorAll<HTMLElement>(':scope > [data-radial-slot]')].flatMap(group => {
+      const card = group.querySelector<HTMLElement>(':scope > .tree-item > :is(.tree-node-row, .tree-leaf-row)')
+      return card ? [{ group, card }] : []
+    })
+    let frame = 0
+    const measure = () => {
+      frame = 0
+      const canvas = svg.getBoundingClientRect()
+      const root = center.getBoundingClientRect()
+      radialLines.value = cards.map(({ card, group }) => {
+        const bounds = card.getBoundingClientRect()
+        const upper = Number(group.dataset.radialSlot) < 3
+        const x = root.left + root.width / 2 - canvas.left
+        const y = (upper ? root.top : root.bottom) - canvas.top
+        const endX = bounds.left + bounds.width / 2 - canvas.left
+        const endY = (upper ? bounds.bottom : bounds.top) - canvas.top
+        const midY = (y + endY) / 2
+        return { index: Number(group.dataset.radialIndex), path: `M ${x} ${y} C ${x} ${midY}, ${endX} ${midY}, ${endX} ${endY}` }
+      })
+    }
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(measure) }
+    radialLines.value = []
+    schedule()
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(schedule)
+    observer?.observe(diagram)
+    observer?.observe(center)
+    for (const { group, card } of cards) {
+      observer?.observe(group)
+      observer?.observe(card)
+    }
+    onCleanup(() => {
+      if (frame) cancelAnimationFrame(frame)
+      observer?.disconnect()
+    })
+  }, { flush: 'post' })
+}
 const selectNode = () => { if (props.nodePath) emit('select-node', props.nodePath) }
 const canExpandAll = computed(() => !props.directory && (props.horizontal || props.compact)
   && props.node.children.some(child => child.children.length > 0))
@@ -91,14 +256,20 @@ const codeExcerpt = computed(() => {
 })
 const summaryText = (label: string) => label.replace(/^(?:内容|导读)：/, '')
 const nodeLinkLabel = (label: string) => `打开章节链接：${label}`
-const linkText = computed(() => props.node.href ? props.node.linkText || '↗' : '')
+const timeMatch = computed(() => props.clustered && props.node.detail === undefined ? mindmapTrailingTimestamp(props.node.label) : null)
+const timestamp = computed(() => timeMatch.value?.[1] ?? timeMatch.value?.[2] ?? '')
+const linkText = computed(() => props.node.href ? timestamp.value || props.node.linkText || '↗' : '')
 const linkStart = computed(() => linkText.value && linkText.value !== '↗' ? props.node.label.indexOf(linkText.value) : -1)
-const nodeLabel = computed(() => linkStart.value >= 0
-  ? `${props.node.label.slice(0, linkStart.value)}${props.node.label.slice(linkStart.value + linkText.value.length)}`.trim()
-  : props.node.label)
+const nodeLabel = computed(() => {
+  if (timeMatch.value?.index) return props.node.label.slice(0, timeMatch.value.index).trim()
+  if (linkStart.value >= 0) {
+    return `${props.node.label.slice(0, linkStart.value)}${props.node.label.slice(linkStart.value + linkText.value.length)}`.trim()
+  }
+  return props.node.label
+})
 const rootLabel = computed(() => {
   if (props.directory) return props.node.label
-  const name = props.node.label.replace(/\.(?:md|markdown)$/i, '').trim()
+  const name = (props.rootTitle ?? props.node.label).replace(/\.(?:md|markdown|qmd)$/i, '').trim()
   return name || props.node.label
 })
 const copyStatus = ref('')
@@ -115,7 +286,7 @@ async function copyDirectoryTree() {
   }
 }
 const toggleBranch = (event: MouseEvent) => {
-  const restorePosition = captureNodePosition(event)
+  const restorePosition = anchorExpansion(event.currentTarget)
   const open = !expanded.value
   if (props.nodePath && props.navigation) props.navigation.setExpanded(props.nodePath, open, false)
   else {
@@ -125,8 +296,9 @@ const toggleBranch = (event: MouseEvent) => {
   restorePosition?.()
 }
 const toggleAll = (event: MouseEvent) => {
-  const restorePosition = captureNodePosition(event)
+  const restorePosition = anchorExpansion(event.currentTarget)
   const open = !bulkOpen.value
+  if (props.root && props.clustered) expandedClusters.value = open ? chapterClusters.value.map(cluster => cluster.key) : []
   if (props.nodePath && props.navigation) props.navigation.setExpanded(props.nodePath, open, true)
   else applyExpandRequest({ open })
   restorePosition?.()
@@ -134,20 +306,29 @@ const toggleAll = (event: MouseEvent) => {
 const resetBulkOnNativeClose = () => {
   if (branchDetails.value && !branchDetails.value.open && bulkOpen.value) expandRequest.value = undefined
 }
-const captureNodePosition = (event: MouseEvent) => {
-  const button = event.currentTarget
+const anchorExpansion = (button: EventTarget | null) => {
   if (!props.horizontal || !(button instanceof HTMLElement)) return
   const canvas = button.closest<HTMLElement>('.reader-mindmap-scroll, .reader-split-mindmap-scroll')
   if (!canvas) return
-  const before = button.getBoundingClientRect()
-  return () => nextTick(() => {
-    const after = button.getBoundingClientRect()
-    const left = after.left - before.left
-    const top = after.top - before.top
-    if (Math.abs(left) >= 1 || Math.abs(top) >= 1) {
-      canvas.scrollBy({ left, top, behavior: 'instant' })
-    }
-  })
+  const capture = () => {
+    if (!canvas.contains(button) || canvas.hasAttribute('data-mindmap-panning')) return
+    const before = button.getBoundingClientRect()
+    return () => nextTick(() => {
+      if (!canvas.contains(button)) return
+      const after = button.getBoundingClientRect()
+      const left = after.left - before.left
+      const top = after.top - before.top
+      if (Math.abs(left) >= 1 || Math.abs(top) >= 1) {
+        canvas.scrollBy({ left, top, behavior: 'instant' })
+      }
+    })
+  }
+  renderQueue?.setAnchor(capture)
+  return capture()
+}
+function toggleCluster(key: string, open: boolean) {
+  if (open) expandedClusters.value = expandedClusters.value.filter(item => item !== key)
+  else expandedClusters.value.push(key)
 }
 const openLink = (event: MouseEvent) => {
   const link = event.target instanceof Element ? event.target.closest('a[href]') : null
@@ -175,7 +356,13 @@ const positionSummary = (canvas: HTMLElement | null, event?: Event) => {
     right: Math.min(window.innerWidth, canvasRect?.right ?? Infinity, readerRect?.right ?? Infinity) - padding,
     bottom: Math.min(window.innerHeight, canvasRect?.bottom ?? Infinity, readerRect?.bottom ?? Infinity) - padding,
   }
-  const width = Math.max(0, Math.min(560, bounds.right - bounds.left))
+  const targetRect = target.getBoundingClientRect()
+  const gap = 10
+  const rightStart = targetRect.right + gap
+  const openOnRight = Boolean(target.closest('.mindmap-modules'))
+  const maxWidth = Math.max(0, Math.min(560, bounds.right - bounds.left))
+  const rightSpace = bounds.right - Math.max(bounds.left, rightStart)
+  const width = openOnRight ? Math.min(maxWidth, Math.max(320, rightSpace)) : maxWidth
   const maxHeight = Math.max(0, Math.min(640, window.innerHeight * 0.72, bounds.bottom - bounds.top))
   panel.style.visibility = width && maxHeight ? '' : 'hidden'
   if (!width || !maxHeight) return
@@ -183,17 +370,20 @@ const positionSummary = (canvas: HTMLElement | null, event?: Event) => {
   panel.style.setProperty('--summary-width', `${width}px`)
   panel.style.setProperty('--summary-max-height', `${maxHeight}px`)
   const popoverHeight = Math.min(maxHeight, panel.getBoundingClientRect().height)
-  const targetRect = target.getBoundingClientRect()
-  const gap = 10
-  const preferLeft = targetRect.left + targetRect.width / 2 < (bounds.left + bounds.right) / 2
-  const fitsLeft = targetRect.left - gap - width >= bounds.left
-  const fitsRight = targetRect.right + gap + width <= bounds.right
-  let left = preferLeft ? targetRect.left : targetRect.right - width
-  const below = bounds.bottom - targetRect.bottom >= targetRect.top - bounds.top
-  let top = below ? targetRect.bottom + gap : targetRect.top - gap - popoverHeight
-  if (fitsLeft || fitsRight) {
-    left = fitsLeft && (preferLeft || !fitsRight) ? targetRect.left - gap - width : targetRect.right + gap
-    top = targetRect.top
+  let left = rightStart
+  let top = targetRect.top
+  if (!openOnRight) {
+    const preferLeft = targetRect.left + targetRect.width / 2 < (bounds.left + bounds.right) / 2
+    const leftStart = targetRect.left - gap - width
+    const fitsLeft = leftStart >= bounds.left
+    const fitsRight = rightStart + width <= bounds.right
+    if (fitsLeft || fitsRight) {
+      left = fitsLeft && (preferLeft || !fitsRight) ? leftStart : rightStart
+    } else {
+      left = preferLeft ? targetRect.left : targetRect.right - width
+      const below = bounds.bottom - targetRect.bottom >= targetRect.top - bounds.top
+      top = below ? targetRect.bottom + gap : targetRect.top - gap - popoverHeight
+    }
   }
   panel.style.setProperty('--summary-left', `${Math.max(bounds.left, Math.min(left, bounds.right - width))}px`)
   panel.style.setProperty('--summary-top', `${Math.max(bounds.top, Math.min(top, bounds.bottom - popoverHeight))}px`)
@@ -241,35 +431,54 @@ watch(summaryOpen, (open, _, onCleanup) => {
 </script>
 
 <template>
-  <div v-if="root" class="tree-diagram" :class="{ 'is-compact': compact, 'is-directory': directory, 'is-horizontal': horizontal, 'is-balanced': balanced }">
-    <div class="tree-root-column" :class="{ 'has-intro': rootIntro && expanded }">
-      <div class="tree-root-row" :class="{ 'has-branch-toggle': navigation, 'has-expand-all': canExpandAll, 'has-copy': copyText }">
-        <button class="tree-root" :class="{ collapsed: !expanded, 'is-mindmap-selected': selected }" type="button" :data-mindmap-node="nodePath" :title="node.label" :aria-label="node.label" :aria-expanded="navigation ? undefined : expanded" @click="navigation ? selectNode() : toggleBranch($event)">
+  <div v-if="root" class="tree-diagram" :class="{ 'is-compact': compact, 'is-directory': directory, 'is-horizontal': horizontal, 'is-balanced': balanced, 'is-clustered': clustered, 'is-radial': radial, 'is-module': moduleOverview, 'is-module-matrix': moduleMatrix }"
+    :style="clustered ? { '--cluster-count': Math.max(1, chapterClusters.length) } : undefined">
+    <div class="tree-root-column" :class="{ 'has-intro': !moduleOverview && rootIntro && expanded }">
+      <div class="tree-root-row" :class="{ 'has-branch-toggle': navigation && !moduleOverview, 'has-expand-all': canExpandAll && !moduleOverview, 'has-copy': copyText }">
+        <button class="tree-root" :class="{ collapsed: !expanded, 'is-mindmap-selected': selected }" type="button" :data-mindmap-node="nodePath" :title="rootTitle ? rootLabel : node.label" :aria-label="rootTitle ? rootLabel : node.label" :aria-expanded="navigation && !moduleOverview ? undefined : expanded" @click="navigation && !moduleOverview ? selectNode() : toggleBranch($event)">
           <AppIcon v-if="directory" name="chevron-right" :size="14" />
           <AppIcon v-if="directory" name="folder" :size="16" />
           <span class="tree-node-label">{{ rootLabel }}</span>
+          <small v-if="moduleRange" class="tree-module-range">第 {{ moduleRange }} 章</small>
         </button>
-        <button v-if="navigation && node.children.length" class="tree-expand-step" type="button" :title="stepAction" :aria-label="`${stepAction}：${rootLabel}`" :aria-expanded="expanded" @click="toggleBranch">{{ expanded ? '−' : '+' }}</button>
-        <button v-if="canExpandAll" class="tree-expand-all" :class="{ 'is-expanded': bulkOpen }" type="button" :title="bulkAction" :aria-label="`${bulkAction}：${rootLabel}`" @click="toggleAll"><AppIcon name="chevrons-right" :size="16" /></button>
+        <button v-if="!moduleOverview && navigation && node.children.length" class="tree-expand-step" type="button" :title="stepAction" :aria-label="`${stepAction}：${rootLabel}`" :aria-expanded="expanded" @click="toggleBranch">{{ expanded ? '−' : '+' }}</button>
+        <button v-if="!moduleOverview && canExpandAll" class="tree-expand-all" :class="{ 'is-expanded': bulkOpen }" type="button" :title="bulkAction" :aria-label="`${bulkAction}：${rootLabel}`" @click="toggleAll"><AppIcon name="chevrons-right" :size="16" /></button>
         <button v-if="copyText" class="code-copy tree-copy" type="button" :title="`复制目录树：${rootLabel}`" @click.stop="copyDirectoryTree">
           <AppIcon :name="copyStatus === '已复制' ? 'check' : 'copy'" :size="14" />
           <span aria-live="polite">{{ copyStatus || '复制目录树' }}</span>
         </button>
       </div>
-      <ul v-if="rootIntro && expanded" class="tree-root-intro" :class="{ 'is-intro-selected': selectedChild === 0 }" role="list" aria-label="导读">
-        <TreeDiagram :node="rootIntro" :depth="branchDepth + 1" horizontal :resolve-url="resolveUrl" :node-path="childPath(0)" :navigation="navigation" @select-node="emit('select-node', $event)" @open-link="emit('open-link', $event)" @open-image="emit('open-image', $event)" @jump-to-source="emit('jump-to-source', $event)" />
+      <ul v-if="!moduleOverview && rootIntro && expanded" class="tree-root-intro" :class="{ 'is-intro-selected': selectedChild === 0 }" role="list" aria-label="导读">
+        <TreeDiagram :node="rootIntro" :depth="branchDepth + 1" horizontal :clustered="clustered || radial" :resolve-url="resolveUrl" :node-path="childPath(0)" :navigation="navigation" @select-node="emit('select-node', $event)" @open-link="emit('open-link', $event)" @open-image="emit('open-image', $event)" @jump-to-source="emit('jump-to-source', $event)" />
       </ul>
     </div>
     <template v-if="directory || expanded">
-      <ul v-for="group in rootBranchGroups" v-show="expanded" :key="group.side" class="tree-children tree-root-children" :class="{ 'tree-branches-left': group.side === 'left' }" role="list">
-        <TreeDiagram v-for="{ node: child, index } in group.branches" :key="`${child.label}-${index}`" :node="child" :depth="branchDepth + 1" :compact="compact" :directory="directory" :horizontal="horizontal" :resolve-url="resolveUrl" :expand-request="expandRequest" :node-path="childPath(index)" :navigation="navigation" @select-node="emit('select-node', $event)" @open-link="emit('open-link', $event)" @open-image="emit('open-image', $event)" @jump-to-source="emit('jump-to-source', $event)" />
-        <MindmapConnections v-if="horizontal" :children="group.nodes" :selected-child="group.branches.findIndex(branch => branch.index === selectedChild)" />
+      <ul v-for="group in rootBranchGroups" v-show="expanded" :key="group.key" class="tree-children tree-root-children"
+        :class="{ 'tree-branches-left': group.side === 'left', 'tree-chapter-cluster': clustered }" role="list" :aria-label="group.title || undefined"
+        :data-radial-slot="group.radialSlot" :data-radial-index="radial ? group.branches[0]?.index : undefined">
+        <li v-if="clustered" class="tree-cluster-heading" role="presentation">
+          <span>{{ group.title }}</span><span v-if="group.time" class="tree-cluster-time">{{ group.time }}</span>
+        </li>
+        <TreeDiagram v-for="{ node: child, index } in group.branches" :key="`${child.label}-${index}`" :node="child" :depth="branchDepth + 1" :compact="compact" :directory="directory" :horizontal="horizontal" :clustered="clustered || radial" :resolve-url="resolveUrl" :expand-request="expandRequest" :node-path="childPath(index)" :navigation="navigation" @select-node="emit('select-node', $event)" @open-link="emit('open-link', $event)" @open-image="emit('open-image', $event)" @jump-to-source="emit('jump-to-source', $event)" />
+        <li v-if="group.remaining" class="tree-cluster-more">
+          <button type="button" class="text-button" :aria-expanded="group.open" :aria-label="`${group.open ? '收起更多章节' : `显示其余 ${group.remaining} 章`}：${group.title}`"
+            @click="toggleCluster(group.key, group.open)">{{ group.open ? '收起更多章节' : `显示其余 ${group.remaining} 章` }}</button>
+        </li>
+        <MindmapConnections v-if="horizontal && !clustered && !radial && !moduleMatrix && childrenReady" :children="group.nodes" :selected-child="group.branches.findIndex(branch => branch.index === selectedChild)" />
       </ul>
+      <svg v-if="radial" ref="radialCanvas" class="tree-radial-connections" aria-hidden="true" focusable="false">
+        <path v-for="line in radialLines" :key="line.index" :class="{ 'is-active': line.index === selectedChild }" :d="line.path" />
+      </svg>
+      <nav v-if="radial && radialPageCount > 1" class="tree-radial-pages" aria-label="放射总览分页">
+        <button type="button" class="text-button" aria-label="上一页分支" :disabled="radialPage === 0" @click="radialPage -= 1"><AppIcon name="chevron-left" :size="16" /></button>
+        <span aria-live="polite">{{ radialPage + 1 }} / {{ radialPageCount }}</span>
+        <button type="button" class="text-button" aria-label="下一页分支" :disabled="radialPage + 1 >= radialPageCount" @click="radialPage += 1"><AppIcon name="chevron-right" :size="16" /></button>
+      </nav>
     </template>
   </div>
   <li v-else class="tree-item" :class="{ 'is-mindmap-dimmed': outsideFocus }">
     <div v-if="node.children.length || node.blockPreview" class="tree-node-row" :class="{ 'has-block-preview': node.blockPreview }">
-      <button v-if="navigation" class="tree-branch-label" :class="{ 'is-mindmap-selected': selected }" type="button" :data-mindmap-node="nodePath" :title="nodeLabel" @click="selectNode">
+      <button v-if="navigation" class="tree-branch-label" :class="{ 'is-mindmap-selected': selected }" type="button" draggable="true" :data-mindmap-node="nodePath" :title="nodeLabel" @click="selectNode">
         <span class="tree-node-label">{{ nodeLabel }}</span>
       </button>
       <button v-else-if="horizontal" class="tree-branch-toggle" type="button" :title="stepAction" :aria-expanded="expanded" @click="toggleBranch">
@@ -289,6 +498,7 @@ watch(summaryOpen, (open, _, onCleanup) => {
       <button v-if="navigation && node.children.length" class="tree-expand-step" type="button" :title="stepAction" :aria-label="`${stepAction}：${nodeLabel}`" :aria-expanded="expanded" @click="toggleBranch">{{ expanded ? '−' : '+' }}</button>
       <button v-if="canExpandAll" class="tree-expand-all" :class="{ 'is-expanded': bulkOpen }" type="button" :title="bulkAction" :aria-label="`${bulkAction}：${nodeLabel}`" @click="toggleAll"><AppIcon name="chevrons-right" :size="16" /></button>
       <a v-if="node.href" class="tree-timestamp-link" :href="node.href" target="_blank" rel="noreferrer" :aria-label="nodeLinkLabel(node.label)" :title="node.href" @click="openLink">{{ linkText }}</a>
+      <span v-else-if="timestamp" class="tree-timestamp">{{ timestamp }}</span>
       <div v-if="node.blockPreview" class="tree-block-preview" :data-preview-type="node.blockPreview.type">
         <div class="tree-block-preview-bar">
           <span>{{ node.blockPreview.type === 'code' ? node.blockPreview.metadata?.language || blockPreviewLabel : blockPreviewLabel }}</span>
@@ -304,7 +514,7 @@ watch(summaryOpen, (open, _, onCleanup) => {
         <span class="tree-leaf-text">{{ summaryText(nodeLabel) }}</span>
         <span class="tree-leaf-more">{{ summaryOpen ? '收起全文' : '查看全文' }}<AppIcon name="chevron-right" :size="11" /></span>
       </button>
-      <span v-else class="tree-leaf" :class="{ 'is-mindmap-selected': selected }" :data-mindmap-node="nodePath" :title="node.label" :tabindex="nodePath ? 0 : undefined" :role="nodePath ? 'button' : undefined" @click="selectNode" @keydown.enter.prevent="selectNode" @keydown.space.prevent="selectNode">
+      <span v-else class="tree-leaf" :class="{ 'is-mindmap-selected': selected }" :draggable="navigation ? true : undefined" :data-mindmap-node="nodePath" :title="node.label" :tabindex="nodePath ? 0 : undefined" :role="nodePath ? 'button' : undefined" @click="selectNode" @keydown.enter.prevent="selectNode" @keydown.space.prevent="selectNode">
         <template v-if="directory">
           <AppIcon name="file" :size="16" />
           <span class="tree-node-label">{{ nodeLabel }}</span>
@@ -312,14 +522,15 @@ watch(summaryOpen, (open, _, onCleanup) => {
         <template v-else>{{ nodeLabel }}</template>
       </span>
       <a v-if="node.href" class="tree-timestamp-link" :href="node.href" target="_blank" rel="noreferrer" :aria-label="nodeLinkLabel(node.label)" :title="node.href" @click="openLink">{{ linkText }}</a>
+      <span v-else-if="timestamp" class="tree-timestamp">{{ timestamp }}</span>
     </div>
     <div v-if="node.introImage" class="tree-intro-image">
       <MarkdownContent :html="node.introImage.html" preview-images @click.capture="openLink" @open-image="emit('open-image', $event)" />
       <button type="button" class="text-button" aria-label="定位原图" @click="emit('jump-to-source', node.introImage!.id)">定位原图</button>
     </div>
     <ul v-if="(horizontal || navigation) && expanded && node.children.length" class="tree-children" :class="{ 'tree-horizontal-children': horizontal, 'tree-compact-children': compact }" role="list">
-      <TreeDiagram v-for="(child, index) in node.children" :key="`${child.label}-${index}`" :node="child" :depth="branchDepth + 1" :horizontal="horizontal" :compact="compact" :resolve-url="resolveUrl" :expand-request="expandRequest" :node-path="childPath(index)" :navigation="navigation" @select-node="emit('select-node', $event)" @open-link="emit('open-link', $event)" @open-image="emit('open-image', $event)" @jump-to-source="emit('jump-to-source', $event)" />
-      <MindmapConnections v-if="horizontal" :children="node.children" :selected-child="selectedChild" />
+      <TreeDiagram v-for="{ node: child, index } in renderedBranches" :key="`${child.label}-${index}`" :node="child" :depth="branchDepth + 1" :horizontal="horizontal" :clustered="clustered" :compact="compact" :resolve-url="resolveUrl" :expand-request="expandRequest" :node-path="childPath(index)" :navigation="navigation" @select-node="emit('select-node', $event)" @open-link="emit('open-link', $event)" @open-image="emit('open-image', $event)" @jump-to-source="emit('jump-to-source', $event)" />
+      <MindmapConnections v-if="horizontal && !clustered && childrenReady" :children="node.children" :selected-child="selectedChild" />
     </ul>
     <Teleport to="body">
       <div v-if="isSummaryLeaf && summaryOpen" :id="summaryId" ref="summaryPopover" class="tree-summary-popover" :class="{ 'is-canvas-bounded': navigation }" role="dialog" aria-label="完整内容" tabindex="-1" @keydown.esc="onSummaryKeydown" @focusout="onSummaryFocusout">

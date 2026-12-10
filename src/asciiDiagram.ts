@@ -30,6 +30,11 @@ export type AsciiTreeNode = {
 
 type MarkdownHeading = { depth: number; label: string; href?: string; linkText?: string; line: number }
 
+export function mindmapTrailingTimestamp(label: string) {
+  const match = /(?:\s(\d{1,2}:\d{2}(?::\d{2})?)|\[(\d{1,2}:\d{2}(?::\d{2})?)\])$/.exec(label)
+  return match?.index ? match : null
+}
+
 function decodeMindmapEntities(value: string) {
   return value
     .replace(/&#(?:x([\da-f]{1,6})|(\d{1,7}));/gi, (entity, hex: string | undefined, decimal: string | undefined) => {
@@ -92,11 +97,9 @@ function mindmapSummary(lines: string[]) {
   } : null
 }
 
-/** Build a compact outline tree from Markdown headings and standalone bold section labels. */
-export function markdownToTree(source: string, title: string, regions: readonly ReaderRegion[] = []): AsciiTreeNode | null {
-  const formatted = formatPastedText(source)
-  const lines = formatted.split(/\r?\n/)
-  const tableLines = markdownTableLineIndexes(formatted)
+export function scanMindmapHeadings(source: string, title: string): MarkdownHeading[] {
+  const lines = source.split(/\r?\n/)
+  const tableLines = markdownTableLineIndexes(source)
   const headings: MarkdownHeading[] = []
   let openFence = ''
   for (const [lineIndex, line] of lines.entries()) {
@@ -132,6 +135,14 @@ export function markdownToTree(source: string, title: string, regions: readonly 
     const linkText = linkedTime?.text ?? (href ? label.match(/\[\d{1,2}:\d{2}\]/)?.[0] : undefined)
     if (match && label && label !== title.trim()) headings.push({ depth: match.depth, label, href, linkText, line: lineIndex })
   }
+  return headings
+}
+
+/** Build a compact outline tree from Markdown headings and standalone bold section labels. */
+export function markdownToTree(source: string, title: string, regions: readonly ReaderRegion[] = []): AsciiTreeNode | null {
+  const formatted = formatPastedText(source)
+  const lines = formatted.split(/\r?\n/)
+  const headings = scanMindmapHeadings(formatted, title)
   if (!headings.length) return null
 
   const root: AsciiTreeNode = { label: title || '未命名文档', children: [] }

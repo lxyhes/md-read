@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, getCurrentInstance, h, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, getCurrentInstance, h, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from 'vue'
 import { Alert, ConfigProvider, Popover, theme as antTheme, SelectOption as Option } from 'ant-design-vue'
 import zhCN from 'ant-design-vue/es/locale/zh_CN'
 import Select from './components/AppSelect.vue'
@@ -67,8 +67,11 @@ import { makeImplicitMarkdownHeadingsExplicit, parseMarkdown } from './parser'
 import { getDocumentStatistics } from './documentStats'
 import { buildRegionLayout, findVirtualIndex, virtualRegionThreshold } from './readerRegionLayout'
 import { createReaderOutlineNavigation, readerOutlineTopMargin } from './readerOutlineNavigation'
-import { asciiDiagramToMermaid, asciiTreeToTree, markdownToTree } from './asciiDiagram'
+import { asciiDiagramToMermaid, asciiTreeToTree, markdownToTree, mindmapTrailingTimestamp } from './asciiDiagram'
 import type { AsciiTreeNode } from './asciiDiagram'
+import { canMoveMindmapSection, editMindmapSource, indexMindmapSections, mindmapSectionName, mindmapSibling, type MindmapEdit } from './mindmapEditing'
+import MindmapKnowledge from './components/MindmapKnowledge.vue'
+import MindmapModules from './components/MindmapModules.vue'
 import { formatClipboardImage, formatClipboardJson, formatClipboardToMarkdown, htmlToMarkdown, isWordClipboardHtml, normalizeMixedOrderedListSource, promoteClipboardImageLinks, suggestPastedMarkdownName, type ClipboardFormat } from './pasteMarkdown'
 import { matchQuickOpen } from './quickOpen'
 import { indentSelection, codeIndentInsertion, isFenceBacktickInput, preserveLineEndings, selectedLineRange, removeSelectedLines, toggleHeadingLines, toggleInlineMarkup, toggleLineFormat, type EditorLineFormat } from './editorInput'
@@ -908,6 +911,13 @@ const readerAtTop = computed(() => readerScrollPercent.value <= 0.01)
 const readerAtBottom = computed(() => readerScrollPercent.value >= 0.99)
 const readerDisplayMode = ref<'markdown' | 'mindmap' | 'split' | 'html'>('markdown')
 const mindmapMotion = ref(true)
+const mindmapLayoutOverride = ref<'modules' | 'balanced' | 'clustered' | 'radial' | 'knowledge'>()
+const mindmapModuleLinked = ref(true)
+const mindmapEditBusy = ref(false)
+const mindmapEditDialog = ref<{ kind: 'add' | 'rename' | 'delete'; path: string; name: string; documentId: string; baseSource: string }>()
+const mindmapEditMessage = ref('')
+let mindmapDraggedPath: string | undefined
+let mindmapDropTarget: HTMLElement | undefined
 const mindmapQuery = ref('')
 const mindmapResultsOpen = ref(false)
 const mindmapSearchInput = ref<InstanceType<typeof Input> | null>(null)
@@ -917,7 +927,7 @@ const mindmapReturnPath = ref('')
 const mindmapBranches = ref({ mindmap: new Set(['0']), split: new Set(['0']) })
 const mindmapPanel = ref<HTMLElement | null>(null)
 const splitMindmapViewport = ref<HTMLElement | null>(null)
-type MindmapPan = { pointerId: number; x: number; y: number }
+type MindmapPan = { pointerId: number; x: number; y: number; dx: number; dy: number; frame?: number }
 const mindmapPan = new WeakMap<HTMLElement, MindmapPan>()
 let mindmapClickGuard: AbortController | undefined
 let mindmapSourcePosition: { documentId: string; top: number; left: number } | undefined
@@ -944,6 +954,36 @@ const currentMindmap = computed(() => {
   const document = store.currentDocument
   return document ? markdownToTree(document.source, document.title, document.regions) : null
 })
+const mindmapLayout = computed(() => {
+  if (mindmapLayoutOverride.value) return mindmapLayoutOverride.value
+  const chapters = currentMindmap.value?.children.filter(node => node.detail === undefined) ?? []
+  if (chapters.length > 30) return 'modules'
+  return chapters.filter(node => mindmapTrailingTimestamp(node.label)).length >= 2 ? 'clustered' : 'balanced'
+})
+const mindmapModuleLayout = computed(() => mindmapLayout.value === 'modules')
+const mindmapModuleTitle = computed(() => fileNameOf(store.currentDocument?.path ?? '').replace(/\.(?:md|markdown|qmd)$/i, '') || store.currentDocument?.title || '')
+const mindmapClustered = computed(() => mindmapLayout.value === 'clustered')
+const mindmapRadial = computed(() => mindmapLayout.value === 'radial')
+const mindmapKnowledgeLayout = computed(() => mindmapLayout.value === 'knowledge')
+const mindmapOverview = computed(() => mindmapClustered.value || mindmapRadial.value)
+const mindmapRootTitle = computed(() => {
+  const root = currentMindmap.value
+  const document = store.currentDocument
+  if (!mindmapOverview.value || !root || !document) return undefined
+  const firstChapter = root.children.find(node => node.detail === undefined)
+  const comparable = (label: string) => label.normalize('NFKC').replace(/[\s\u200b-\u200d\uFEFF]/g, '')
+  if (firstChapter && comparable(root.label) === comparable(firstChapter.label)) return fileNameOf(document.path)
+})
+const mindmapSections = computed(() => store.currentDocument ? indexMindmapSections(store.currentDocument, currentMindmap.value) : null)
+const mindmapEditPath = computed(() => mindmapSelectedPath.value || '0')
+const mindmapEditSection = computed(() => mindmapSelectedNode.value?.detail === undefined && mindmapSelectedPath.value
+  ? mindmapSections.value?.get(mindmapEditPath.value) : undefined)
+const mindmapCanAdd = computed(() => mindmapEditPath.value === '0' || (mindmapEditSection.value?.depth ?? 6) < 6)
+const mindmapEditBlocked = computed(() => mindmapEditBusy.value || !store.currentDocument || isEditingDocument(store.currentDocument))
+const mindmapPreviousSibling = computed(() => mindmapEditSection.value && mindmapSections.value
+  ? mindmapSibling(mindmapSections.value, mindmapEditPath.value, -1) : undefined)
+const mindmapNextSibling = computed(() => mindmapEditSection.value && mindmapSections.value
+  ? mindmapSibling(mindmapSections.value, mindmapEditPath.value, 1) : undefined)
 const mindmapNodes = computed(() => {
   const nodes = new Map<string, AsciiTreeNode>()
   function collect(node: AsciiTreeNode, path: string) {
@@ -959,10 +999,31 @@ const mindmapMatches = computed(() => {
 })
 const mindmapMatchIndex = computed(() => mindmapMatches.value.indexOf(mindmapSelectedPath.value))
 const mindmapSelectedNode = computed(() => mindmapNodes.value.get(mindmapSelectedPath.value))
+const mindmapChapterPaths = computed(() => currentMindmap.value?.children.flatMap((node, index) =>
+  node.detail === undefined ? [`0.${index}`] : []) ?? [])
+const mindmapChapterIndex = computed(() => {
+  const chapter = mindmapSelectedPath.value.split('.').slice(0, 2).join('.')
+  return mindmapChapterPaths.value.indexOf(chapter)
+})
 const mindmapExpanded = computed(() => mindmapBranches.value[readerDisplayMode.value === 'split' ? 'split' : 'mindmap'])
+const mindmapSelection = reactive(new Map<string, number | null>())
+watch(mindmapSelectedPath, path => {
+  const next = new Map<string, number | null>()
+  if (path) next.set(path, null)
+  for (let end = path.lastIndexOf('.'); end >= 0; end = path.lastIndexOf('.')) {
+    const parent = path.slice(0, end)
+    next.set(parent, Number(path.slice(end + 1)))
+    path = parent
+  }
+  for (const key of mindmapSelection.keys()) {
+    if (!next.has(key)) mindmapSelection.delete(key)
+  }
+  for (const [key, index] of next) mindmapSelection.set(key, index)
+})
 const mindmapNavigation = computed(() => ({
-  selected: mindmapSelectedPath.value,
-  focused: mindmapFocusedPath.value,
+  get selected() { return mindmapSelectedPath.value },
+  get focused() { return mindmapFocusedPath.value },
+  selection: mindmapSelection,
   expanded: mindmapExpanded.value,
   setExpanded: setMindmapExpanded,
 }))
@@ -975,14 +1036,14 @@ const mindmapPanEvents = {
     clearMindmapPan(viewport)
     if (!viewport.matches('.reader-mindmap-scroll, .reader-split-mindmap-scroll')
       || event.pointerType !== 'mouse' || event.ctrlKey || !(target instanceof Element)
-      || target.closest('a, button:not([data-mindmap-node]), [role="button"]:not([data-mindmap-node]), .tree-block-preview, .tree-intro-image, .tree-summary-popover')) return
+      || target.closest('a, button:not([data-mindmap-node]), [role="button"]:not([data-mindmap-node]), .tree-block-preview, .tree-intro-image, .tree-summary-popover, .mindmap-modules-index')) return
     if (!event.shiftKey && target.closest('[data-mindmap-node]')) return
 
     event.preventDefault()
     viewport.focus({ preventScroll: true })
     viewport.setPointerCapture(event.pointerId)
     viewport.setAttribute('data-mindmap-panning', '')
-    const pan = { pointerId: event.pointerId, x: event.clientX, y: event.clientY }
+    const pan: MindmapPan = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, dx: 0, dy: 0 }
     mindmapPan.set(viewport, pan)
     suppressMindmapReleaseClick(viewport, pan)
   },
@@ -996,9 +1057,11 @@ const mindmapPanEvents = {
       return
     }
 
-    viewport.scrollBy({ left: pan.x - event.clientX, top: pan.y - event.clientY, behavior: 'instant' })
+    pan.dx += pan.x - event.clientX
+    pan.dy += pan.y - event.clientY
     pan.x = event.clientX
     pan.y = event.clientY
+    pan.frame ??= requestAnimationFrame(() => flushMindmapPan(viewport, pan))
   },
   pointercancel: stopMindmapPan,
   lostpointercapture: stopMindmapPan,
@@ -1008,8 +1071,21 @@ function stopMindmapPan(event: PointerEvent) {
   if (mindmapPan.get(viewport)?.pointerId === event.pointerId) clearMindmapPan(viewport)
 }
 function clearMindmapPan(viewport: HTMLElement) {
+  const pan = mindmapPan.get(viewport)
+  if (pan?.frame !== undefined) {
+    cancelAnimationFrame(pan.frame)
+    flushMindmapPan(viewport, pan)
+  }
   mindmapPan.delete(viewport)
   viewport.removeAttribute('data-mindmap-panning')
+}
+function flushMindmapPan(viewport: HTMLElement, pan: MindmapPan) {
+  pan.frame = undefined
+  if ((pan.dx || pan.dy) && viewport.isConnected && viewport.matches('.reader-mindmap-scroll, .reader-split-mindmap-scroll')) {
+    viewport.scrollBy({ left: pan.dx, top: pan.dy, behavior: 'instant' })
+  }
+  pan.dx = 0
+  pan.dy = 0
 }
 function suppressMindmapReleaseClick(viewport: HTMLElement, pan: MindmapPan) {
   mindmapClickGuard?.abort()
@@ -1037,13 +1113,23 @@ function suppressMindmapReleaseClick(viewport: HTMLElement, pan: MindmapPan) {
   }, options)
 }
 function setMindmapExpanded(path: string, open: boolean, all: boolean) {
-  const paths = all
-    ? [...mindmapNodes.value].filter(([key, node]) => node.children.length && (key === path || key.startsWith(path + '.'))).map(([key]) => key)
-    : [path]
-  for (const key of paths) {
-    if (open) mindmapExpanded.value.add(key)
-    else mindmapExpanded.value.delete(key)
+  const expanded = mindmapExpanded.value
+  const update = (key: string) => {
+    if (open) expanded.add(key)
+    else expanded.delete(key)
   }
+  if (!all) {
+    update(path)
+    return
+  }
+  const branch = mindmapNodes.value.get(path)
+  if (!branch) return
+  function updateSubtree(node: AsciiTreeNode, key: string) {
+    if (!node.children.length) return
+    update(key)
+    node.children.forEach((child, index) => updateSubtree(child, `${key}.${index}`))
+  }
+  updateSubtree(branch, path)
 }
 function openMindmapPath(path: string, expanded: Set<string>, openTarget = false) {
   if (openTarget && mindmapNodes.value.get(path)?.children.length) expanded.add(path)
@@ -1068,7 +1154,7 @@ function revealMindmapNode(path: string, focus = false, openTarget = false) {
   void nextTick(() => {
     const element = mindmapPanel.value?.querySelector<HTMLElement>(`[data-mindmap-node="${path}"]`)
     if (!element) return
-    if (!centerSplitMindmapNode(element)) {
+    if (!(path === '0' && scrollClusteredMindmapStart()) && !centerSplitMindmapNode(element)) {
       element.scrollIntoView({ block: 'center', inline: 'center' })
     }
     if (focus) element.focus({ preventScroll: true })
@@ -1077,8 +1163,154 @@ function revealMindmapNode(path: string, focus = false, openTarget = false) {
 function selectMindmapNode(path: string) {
   mindmapSelectedPath.value = path
   const regionId = mindmapNodes.value.get(path)?.regionId
-  if (readerDisplayMode.value === 'split' && regionId) scrollToHeading(regionId)
+  if (readerDisplayMode.value === 'split' && regionId && (!mindmapModuleLayout.value || mindmapModuleLinked.value)) focusHeading(regionId)
 }
+function selectMindmapModuleChapter(path: string) {
+  revealMindmapNode(path, false, true)
+  selectMindmapNode(path)
+}
+function toggleMindmapModuleLink() {
+  if (readerDisplayMode.value !== 'split') {
+    mindmapModuleLinked.value = true
+    setReaderDisplayMode('split')
+  } else {
+    mindmapModuleLinked.value = !mindmapModuleLinked.value
+  }
+}
+watch([mindmapModuleLayout, mindmapModuleLinked, readerDisplayMode, () => store.activeHeadingId], ([modules, linked, mode, headingId]) => {
+  if (!modules || !linked || mode !== 'split' || !headingId) return
+  if (headingIdForRegion(mindmapSelectedNode.value?.regionId ?? null) === headingId) return
+  const regionId = store.currentDocument?.headings.find(heading => heading.id === headingId)?.regionId
+  if (!regionId) return
+  const match = [...mindmapNodes.value].find(([, node]) => node.regionId === regionId)
+  if (match) revealMindmapNode(match[0])
+})
+function beginMindmapEdit(kind: 'add' | 'rename' | 'delete') {
+  const document = store.currentDocument
+  if (!document || mindmapEditBlocked.value) return
+  if (!mindmapSections.value) { notify('当前导图的章节无法与 Markdown 原文逐一对应'); return }
+  const section = mindmapEditSection.value
+  const path = mindmapEditPath.value
+  if (kind === 'add' ? !mindmapCanAdd.value : !section || (kind === 'delete' && path === '0')) return
+  mindmapEditMessage.value = ''
+  mindmapEditDialog.value = {
+    kind, path, documentId: document.id, baseSource: document.source,
+    name: kind !== 'add' && section ? mindmapSectionName(document.source, section) : '',
+  }
+}
+function closeMindmapEdit() {
+  if (!mindmapEditBusy.value) mindmapEditDialog.value = undefined
+}
+async function commitMindmapEdit(edit: MindmapEdit) {
+  const document = store.currentDocument
+  const sections = mindmapSections.value
+  if (!document || !sections || mindmapEditBusy.value || isEditingDocument(document)) return
+  mindmapEditBusy.value = true
+  mindmapEditMessage.value = ''
+  try {
+    const dialog = mindmapEditDialog.value
+    if (dialog && (dialog.documentId !== document.id || dialog.baseSource !== document.source)) {
+      throw new Error('文档已更新，请关闭对话框后重新选择节点')
+    }
+    const result = editMindmapSource(document, sections, edit)
+    if (result.source === document.source) {
+      mindmapEditDialog.value = undefined
+      return
+    }
+    const open = mindmapBranches.value
+    await writeEditorSource(document, result.source, document.source)
+    mindmapEditDialog.value = undefined
+    if (store.currentDocumentId === document.id) {
+      const pathsByStart = new Map([...(mindmapSections.value ?? [])].map(([path, section]) => [section.start, path]))
+      const restore = (paths: ReadonlySet<string>) => {
+        const restored = new Set(['0'])
+        for (const path of paths) {
+          const section = sections.get(path)
+          const start = section && result.mapStart(section.start)
+          const next = start === undefined ? undefined : pathsByStart.get(start)
+          if (next) restored.add(next)
+        }
+        return restored
+      }
+      mindmapBranches.value = { mindmap: restore(open.mindmap), split: restore(open.split) }
+      const selected = result.selectedStart === undefined ? '0' : pathsByStart.get(result.selectedStart) ?? '0'
+      if (readerDisplayMode.value === 'mindmap' || readerDisplayMode.value === 'split') revealMindmapNode(selected, true)
+    }
+    notify('导图已同步到 Markdown')
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '保存导图修改失败'
+    if (mindmapEditDialog.value) mindmapEditMessage.value = message
+    else notify(message)
+  } finally {
+    mindmapEditBusy.value = false
+  }
+}
+function submitMindmapEdit() {
+  const dialog = mindmapEditDialog.value
+  if (dialog) void commitMindmapEdit(dialog)
+}
+function moveMindmapNode(target: string | undefined, after: boolean) {
+  if (target) void commitMindmapEdit({ kind: 'move', path: mindmapEditPath.value, target, after })
+}
+function mindmapDragNode(event: DragEvent) {
+  return event.target instanceof Element ? event.target.closest<HTMLElement>('[data-mindmap-node]') : null
+}
+function clearMindmapDropTarget() {
+  mindmapDropTarget?.removeAttribute('data-mindmap-drop')
+  mindmapDropTarget = undefined
+}
+function endMindmapDrag() {
+  mindmapDraggedPath = undefined
+  clearMindmapDropTarget()
+}
+function startMindmapDrag(event: DragEvent) {
+  const node = mindmapDragNode(event)
+  const path = node?.dataset.mindmapNode
+  if (!node || !path || node.getAttribute('draggable') !== 'true' || !event.dataTransfer) return
+  if (event.shiftKey || node.closest('[data-mindmap-panning]') || mindmapEditBlocked.value || !mindmapSections.value?.has(path)) {
+    event.preventDefault()
+    return
+  }
+  mindmapDraggedPath = path
+  event.dataTransfer.effectAllowed = 'move'
+  event.dataTransfer.setData('application/x-moyue-mindmap', 'move')
+}
+function overMindmapDrag(event: DragEvent) {
+  if (!mindmapDraggedPath) return
+  const node = mindmapDragNode(event)
+  const target = node?.dataset.mindmapNode
+  const sections = mindmapSections.value
+  if (!node || !target || !sections || !canMoveMindmapSection(sections, mindmapDraggedPath, target)) {
+    clearMindmapDropTarget()
+    return
+  }
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+  const rect = node.getBoundingClientRect()
+  const after = event.clientY >= rect.top + rect.height / 2
+  if (mindmapDropTarget !== node) clearMindmapDropTarget()
+  mindmapDropTarget = node
+  node.setAttribute('data-mindmap-drop', after ? 'after' : 'before')
+}
+function dropMindmapNode(event: DragEvent) {
+  const path = mindmapDraggedPath
+  const node = mindmapDropTarget
+  const target = node?.dataset.mindmapNode
+  const after = node?.getAttribute('data-mindmap-drop') === 'after'
+  endMindmapDrag()
+  if (!path || !target || mindmapDragNode(event) !== node) return
+  event.preventDefault()
+  void commitMindmapEdit({ kind: 'move', path, target, after })
+}
+function leaveMindmapDrag(event: DragEvent) {
+  if (!(event.relatedTarget instanceof Node) || !mindmapPanel.value?.contains(event.relatedTarget)) clearMindmapDropTarget()
+}
+watch(() => store.currentDocumentId, () => {
+  mindmapLayoutOverride.value = undefined
+  mindmapModuleLinked.value = true
+  mindmapEditDialog.value = undefined
+  endMindmapDrag()
+})
 function mindmapResultLabel(path: string) {
   const labels = [mindmapNodes.value.get(path)?.label]
   for (let end = path.lastIndexOf('.'); end > 1; end = path.lastIndexOf('.', end - 1)) {
@@ -1121,6 +1353,11 @@ function focusMindmapBranch() {
 function centerMindmapRoot() {
   void nextTick(() => {
     if (readerDisplayMode.value !== 'mindmap' && readerDisplayMode.value !== 'split') return
+    if (mindmapKnowledgeLayout.value || mindmapModuleLayout.value) {
+      (splitMindmapViewport.value ?? readerViewport.value)?.scrollTo({ left: 0, top: 0, behavior: 'instant' })
+      return
+    }
+    if (scrollClusteredMindmapStart()) return
     const root = mindmapPanel.value?.querySelector<HTMLElement>('.tree-root')
     const viewport = readerViewport.value
     if (!root || !viewport) return
@@ -1134,6 +1371,22 @@ function centerMindmapRoot() {
     })
   })
 }
+function scrollClusteredMindmapStart() {
+  if (!mindmapOverview.value) return false
+  const canvas = splitMindmapViewport.value ?? readerViewport.value
+  canvas?.scrollTo({ left: 0, top: 0, behavior: 'instant' })
+  return true
+}
+function changeMindmapLayout(event: Event) {
+  const value = (event.target as HTMLSelectElement).value
+  if (value !== 'modules' && value !== 'balanced' && value !== 'clustered' && value !== 'radial' && value !== 'knowledge') return
+  mindmapLayoutOverride.value = value
+  centerMindmapRoot()
+}
+function stepMindmapChapter(direction: -1 | 1) {
+  const path = mindmapChapterPaths.value[mindmapChapterIndex.value + direction]
+  if (path) revealMindmapNode(path, true)
+}
 function centerMindmap() {
   mindmapFocusedPath.value = ''
   revealMindmapNode('0', true)
@@ -1142,7 +1395,7 @@ function jumpFromMindmapToSource() {
   const regionId = mindmapSelectedNode.value?.regionId
   if (!regionId) return
   mindmapReturnPath.value = mindmapSelectedPath.value
-  scrollToHeading(regionId)
+  focusHeading(regionId)
 }
 function returnToMindmapNode() {
   const path = mindmapReturnPath.value
@@ -8355,23 +8608,25 @@ async function requestFullscreen() {
                   :annotations="currentAnnotationsByRegion" :tree-expansion-request="readerTreeExpansionRequest"
                   :theme-mode="store.activeTheme?.manifest.mode" :theme-key="`${store.mode}-${store.activeThemeId}`"
                   :ai-previews="aiWebPreviews" :actions="readerMarkdownActions" @focus="focusRegion" @open-link="openExternalLink" />
-                <div v-if="readerDisplayMode === 'mindmap' || readerDisplayMode === 'split'" ref="mindmapPanel" class="reader-mindmap">
+                <div v-if="readerDisplayMode === 'mindmap' || readerDisplayMode === 'split'" ref="mindmapPanel" class="reader-mindmap"
+                  @dragstart="startMindmapDrag" @dragover="overMindmapDrag" @drop="dropMindmapNode" @dragend="endMindmapDrag" @dragleave="leaveMindmapDrag">
                   <Teleport defer to="#reader-mindmap-toolbar" :disabled="readerDisplayMode !== 'mindmap'">
-                  <div class="reader-mindmap-heading" @focusout="onMindmapSearchFocusout" @keydown.esc="closeMindmapResults">
+                  <div class="reader-mindmap-heading" :class="{ 'is-module-toolbar': mindmapModuleLayout }" @focusout="onMindmapSearchFocusout" @keydown.esc="closeMindmapResults">
                     <div class="reader-mindmap-title-row">
-                      <h2>章节脉络</h2>
+                      <AppIcon v-if="mindmapModuleLayout" name="components" :size="16" />
+                      <h2>{{ mindmapKnowledgeLayout ? '知识关系图' : mindmapModuleLayout ? '模块导图' : '章节脉络' }}</h2>
                     </div>
-                    <div v-if="currentMindmap?.children.length" class="reader-mindmap-tools" role="group" aria-label="导图导航">
-                      <div class="reader-mindmap-search">
+                    <div v-if="!mindmapKnowledgeLayout && currentMindmap?.children.length" class="reader-mindmap-tools" role="group" aria-label="导图导航">
+                      <div v-if="!mindmapModuleLayout" class="reader-mindmap-search">
                         <Input ref="mindmapSearchInput" v-model="mindmapQuery" size="small" placeholder="搜索节点" :input-attrs="{ 'aria-label': '搜索节点' }" @focus="mindmapResultsOpen = true" @click="mindmapResultsOpen = true" @update:model-value="mindmapResultsOpen = true" @keydown.enter="onMindmapSearchEnter" />
                         <Button size="small" type="text" aria-label="上一个匹配节点" :disabled="!mindmapMatches.length" @click="navigateMindmapMatches(-1)"><AppIcon name="chevron-up" :size="14" /></Button>
                         <Button size="small" type="text" aria-label="下一个匹配节点" :disabled="!mindmapMatches.length" @click="navigateMindmapMatches(1)"><AppIcon name="chevron-down" :size="14" /></Button>
                         <small v-if="mindmapQuery.trim()" role="status">{{ mindmapMatchIndex >= 0 ? `${mindmapMatchIndex + 1} / ${mindmapMatches.length}` : mindmapMatches.length ? `${mindmapMatches.length} 个匹配` : '无匹配节点' }}</small>
                       </div>
                       <div class="reader-mindmap-actions">
-                        <Button size="small" type="text" :disabled="!mindmapSelectedNode?.regionId" @click="jumpFromMindmapToSource">定位原文</Button>
+                        <Button size="small" :type="mindmapModuleLayout ? 'primary' : 'text'" :disabled="!mindmapSelectedNode?.regionId" @click="jumpFromMindmapToSource">定位原文</Button>
                         <Button size="small" type="text" :disabled="!mindmapFocusedPath && (!mindmapSelectedNode || mindmapSelectedPath === '0')" @click="focusMindmapBranch">{{ mindmapFocusedPath ? '退出聚焦' : '聚焦分支' }}</Button>
-                        <Button size="small" type="text" @click="centerMindmap">回到中心</Button>
+                        <Button size="small" type="text" @click="centerMindmap">{{ mindmapOverview ? '回到总览' : '回到中心' }}</Button>
                       </div>
                     </div>
                     <div v-if="mindmapFlowcharts.length" class="reader-mindmap-flows">
@@ -8379,25 +8634,80 @@ async function requestFullscreen() {
                         {{ mindmapFlowcharts.length === 1 ? '播放数据流' : `播放数据流 ${index + 1}${chart.heading ? ` · ${chart.heading}` : ''}` }}
                       </Button>
                     </div>
-                    <div v-if="currentMindmap?.children.length" class="reader-mindmap-options">
-                      <Button v-if="readerDisplayMode === 'mindmap'" type="text" size="small" :aria-pressed="mindmapMotion" @click="mindmapMotion = !mindmapMotion">路径淡入</Button>
-                      <Popover trigger="click" placement="bottomRight" content="在空白处按住左键拖动画布，也可以按住 Shift 从节点标题上拖动。单击标题选中节点，点击加减号展开或收起一层，点击双箭头操作整个分支。">
+                    <div class="reader-mindmap-options">
+                      <template v-if="mindmapOverview && mindmapChapterPaths.length">
+                        <Button type="text" size="small" aria-label="上一章" :disabled="mindmapChapterIndex < 1" @click="stepMindmapChapter(-1)"><AppIcon name="chevron-left" :size="15" /></Button>
+                        <span v-if="mindmapChapterIndex >= 0" class="reader-mindmap-chapter-position" aria-live="polite">{{ mindmapChapterIndex + 1 }} / {{ mindmapChapterPaths.length }}</span>
+                        <Button type="text" size="small" aria-label="下一章" :disabled="mindmapChapterIndex >= mindmapChapterPaths.length - 1" @click="stepMindmapChapter(1)"><AppIcon name="chevron-right" :size="15" /></Button>
+                      </template>
+                      <select v-if="store.currentDocument" class="reader-mindmap-layout" aria-label="导图布局" :value="mindmapLayout" @change="changeMindmapLayout">
+                        <option value="clustered">主题簇地图</option>
+                        <option value="radial">放射总览</option>
+                        <option value="balanced">左右布局</option>
+                        <option value="knowledge">知识关系图（试用）</option>
+                        <option value="modules" :disabled="!mindmapChapterPaths.length">模块导图</option>
+                      </select>
+                      <Button v-if="readerDisplayMode === 'mindmap' && mindmapLayout === 'balanced' && currentMindmap?.children.length" type="text" size="small" :aria-pressed="mindmapMotion" @click="mindmapMotion = !mindmapMotion">路径淡入</Button>
+                      <Popover v-if="!mindmapKnowledgeLayout && currentMindmap?.children.length" trigger="click" placement="bottomRight" content="拖动空白处可移动画布，拖动标题可调整同级顺序，按住 Shift 从标题上拖动可移动画布。单击标题可使用节点操作，点击加减号操作一层，点击双箭头操作整个分支。">
                         <Button type="text" size="small" aria-label="导图操作说明"><AppIcon name="info" :size="16" /></Button>
                       </Popover>
                     </div>
-                    <ul v-if="mindmapResultsOpen && mindmapMatches.length" class="reader-mindmap-results" aria-label="节点搜索结果">
+                    <div v-if="!mindmapKnowledgeLayout" class="reader-mindmap-edit-actions" role="group" aria-label="节点编辑">
+                      <span v-if="mindmapModuleLayout" class="reader-mindmap-edit-label">当前节点</span>
+                      <span class="reader-mindmap-edit-target" :title="mindmapSelectedNode?.label || store.currentDocument?.title">{{ mindmapModuleLayout && mindmapEditPath === '0' ? '整篇文档' : mindmapSelectedNode?.label || store.currentDocument?.title }}</span>
+                      <div v-if="!mindmapModuleLayout || mindmapCanAdd || mindmapEditSection" class="reader-mindmap-edit-controls">
+                        <Button size="small" :disabled="!mindmapCanAdd || mindmapEditBlocked" @click="beginMindmapEdit('add')">新增子节点</Button>
+                        <Button size="small" :disabled="!mindmapEditSection || mindmapEditBlocked" @click="beginMindmapEdit('rename')">改名</Button>
+                        <Button size="small" :disabled="!mindmapPreviousSibling || mindmapEditBlocked" @click="moveMindmapNode(mindmapPreviousSibling, false)">上移</Button>
+                        <Button size="small" :disabled="!mindmapNextSibling || mindmapEditBlocked" @click="moveMindmapNode(mindmapNextSibling, true)">下移</Button>
+                        <Button size="small" status="danger" :disabled="!mindmapEditSection || mindmapEditPath === '0' || mindmapEditBlocked" @click="beginMindmapEdit('delete')">删除节点</Button>
+                      </div>
+                      <small v-if="mindmapSelectedPath && mindmapSelectedNode?.detail === undefined && !mindmapSections" role="status">当前导图的章节无法与 Markdown 原文逐一对应</small>
+                    </div>
+                    <ul v-if="!mindmapModuleLayout && !mindmapKnowledgeLayout && mindmapResultsOpen && mindmapMatches.length" class="reader-mindmap-results" aria-label="节点搜索结果">
                       <li v-for="path in mindmapMatches" :key="path">
                         <button type="button" :aria-current="path === mindmapSelectedPath ? 'true' : undefined" @click="chooseMindmapMatch(path, true)">{{ mindmapResultLabel(path) }}</button>
                       </li>
                     </ul>
                   </div>
                   </Teleport>
-                  <TreeDiagram v-if="currentMindmap && readerDisplayMode === 'mindmap'" :node="currentMindmap" root horizontal balanced node-path="0" :navigation="mindmapNavigation" :resolve-url="resolveMindmapUrl" @select-node="selectMindmapNode" @open-link="openExternalLink" @open-image="openDocumentImage" @jump-to-source="scrollToHeading" />
+                  <div v-if="mindmapModuleLayout && currentMindmap"
+                    :ref="readerDisplayMode === 'split' ? 'splitMindmapViewport' : undefined"
+                    :class="{ 'reader-split-mindmap-scroll': readerDisplayMode === 'split' }" v-on="mindmapPanEvents">
+                    <MindmapModules :node="currentMindmap" :selected="mindmapSelectedPath" :title="mindmapModuleTitle" :split="readerDisplayMode === 'split'" :linked="mindmapModuleLinked" :expanded="mindmapExpanded.has('0')"
+                      @select-chapter="selectMindmapModuleChapter" @toggle-link="toggleMindmapModuleLink" v-slot="{ positions, title, range, matrix }">
+                      <TreeDiagram :node="currentMindmap" root horizontal :root-title="title" :module-positions="positions" :module-range="range" :module-matrix="matrix" node-path="0"
+                        :navigation="mindmapNavigation" :resolve-url="resolveMindmapUrl" @select-node="selectMindmapNode" @open-link="openExternalLink" @open-image="openDocumentImage" @jump-to-source="scrollToHeading" />
+                    </MindmapModules>
+                  </div>
+                  <div v-else-if="mindmapKnowledgeLayout && store.currentDocument"
+                    :ref="readerDisplayMode === 'split' ? 'splitMindmapViewport' : undefined"
+                    :class="{ 'reader-split-mindmap-scroll': readerDisplayMode === 'split' }" v-on="mindmapPanEvents">
+                    <MindmapKnowledge :document="store.currentDocument" @jump-to-source="scrollToHeading" />
+                  </div>
+                  <TreeDiagram v-else-if="currentMindmap && readerDisplayMode === 'mindmap'" :node="currentMindmap" root horizontal :balanced="!mindmapOverview" :clustered="mindmapClustered" :radial="mindmapRadial" :root-title="mindmapRootTitle" node-path="0" :navigation="mindmapNavigation" :resolve-url="resolveMindmapUrl" @select-node="selectMindmapNode" @open-link="openExternalLink" @open-image="openDocumentImage" @jump-to-source="scrollToHeading" />
                   <div v-else-if="currentMindmap" ref="splitMindmapViewport" class="reader-split-mindmap-scroll" role="region" aria-label="并排思维导图" tabindex="0" v-on="mindmapPanEvents">
-                    <TreeDiagram :node="currentMindmap" root horizontal balanced node-path="0" :navigation="mindmapNavigation" :resolve-url="resolveMindmapUrl" @select-node="selectMindmapNode" @open-link="openExternalLink" @open-image="openDocumentImage" @jump-to-source="scrollToHeading" />
+                    <TreeDiagram :node="currentMindmap" root horizontal :balanced="!mindmapOverview" :clustered="mindmapClustered" :radial="mindmapRadial" :root-title="mindmapRootTitle" node-path="0" :navigation="mindmapNavigation" :resolve-url="resolveMindmapUrl" @select-node="selectMindmapNode" @open-link="openExternalLink" @open-image="openDocumentImage" @jump-to-source="scrollToHeading" />
                   </div>
                   <p v-else class="reader-mindmap-empty">请使用 Markdown 标题或独立加粗小标题来生成思维导图。</p>
                 </div>
+                <AppModal :open="!!mindmapEditDialog" :title="mindmapEditDialog?.kind === 'delete' ? '删除节点？' : mindmapEditDialog?.kind === 'rename' ? '修改节点名称' : '新增子节点'"
+                  :width="420" :closable="!mindmapEditBusy" :mask-closable="!mindmapEditBusy" :keyboard="!mindmapEditBusy"
+                  :enter-action="mindmapEditDialog?.kind !== 'delete' ? submitMindmapEdit : undefined" @cancel="closeMindmapEdit">
+                  <p v-if="mindmapEditDialog?.kind === 'delete'">删除「{{ mindmapEditDialog.name }}」会同时删除 Markdown 中的正文和下级章节。</p>
+                  <label v-else-if="mindmapEditDialog" class="setting-input">节点名称
+                    <Input v-model="mindmapEditDialog.name" :disabled="mindmapEditBusy" :input-attrs="{ autofocus: true, 'aria-label': '节点名称' }"
+                      @keydown.enter="submitOnEnter($event, submitMindmapEdit)" />
+                  </label>
+                  <p v-if="mindmapEditMessage" role="alert">{{ mindmapEditMessage }}</p>
+                  <template #footer>
+                    <Button :disabled="mindmapEditBusy" @click="closeMindmapEdit">取消</Button>
+                    <Button type="primary" :status="mindmapEditDialog?.kind === 'delete' ? 'danger' : undefined"
+                      :disabled="mindmapEditBusy || (mindmapEditDialog?.kind !== 'delete' && !mindmapEditDialog?.name.trim())" @click="submitMindmapEdit">
+                      {{ mindmapEditBusy ? '保存中…' : mindmapEditDialog?.kind === 'delete' ? '确认删除' : '保存' }}
+                    </Button>
+                  </template>
+                </AppModal>
               </div>
             </div>
           </div>
