@@ -26,6 +26,7 @@ const expanded = computed(() => props.nodePath && props.navigation
   : localExpanded.value)
 const expandRequest = ref(props.expandRequest)
 const branchDetails = ref<HTMLDetailsElement | null>(null)
+const rootButton = ref<HTMLButtonElement | null>(null)
 const selection = computed(() => props.nodePath ? props.navigation?.selection.get(props.nodePath) : undefined)
 const selected = computed(() => selection.value === null)
 const outsideFocus = computed(() => {
@@ -310,14 +311,22 @@ const anchorExpansion = (button: EventTarget | null) => {
   if (!props.horizontal || !(button instanceof HTMLElement)) return
   const canvas = button.closest<HTMLElement>('.reader-mindmap-scroll, .reader-split-mindmap-scroll')
   if (!canvas) return
+  const balancedRoot = button.closest('.tree-diagram.is-balanced')
+    ?.querySelector<HTMLElement>(':scope > .tree-root-column > .tree-root-row > .tree-root')
   const capture = () => {
     if (!canvas.contains(button) || canvas.hasAttribute('data-mindmap-panning')) return
-    const before = button.getBoundingClientRect()
+    const bounds = canvas.getBoundingClientRect()
+    const root = balancedRoot?.getBoundingClientRect()
+    const rootVisible = root && root.left >= bounds.left && root.right <= bounds.right
+      && root.top >= bounds.top && root.bottom <= bounds.bottom
+    const anchor = balancedRoot && (props.root || rootVisible) ? balancedRoot : button
+    const before = anchor.getBoundingClientRect()
     return () => nextTick(() => {
-      if (!canvas.contains(button)) return
-      const after = button.getBoundingClientRect()
-      const left = after.left - before.left
-      const top = after.top - before.top
+      if (!canvas.contains(anchor) || canvas.hasAttribute('data-mindmap-panning')) return
+      const after = anchor.getBoundingClientRect()
+      const centerRoot = props.root && anchor === balancedRoot
+      const left = centerRoot ? after.left - bounds.left + (after.width - canvas.clientWidth) / 2 : after.left - before.left
+      const top = centerRoot ? after.top - bounds.top + (after.height - canvas.clientHeight) / 2 : after.top - before.top
       if (Math.abs(left) >= 1 || Math.abs(top) >= 1) {
         canvas.scrollBy({ left, top, behavior: 'instant' })
       }
@@ -326,6 +335,9 @@ const anchorExpansion = (button: EventTarget | null) => {
   renderQueue?.setAnchor(capture)
   return capture()
 }
+watch([rootButton, () => props.balanced], ([button, balanced]) => {
+  if (button && balanced) anchorExpansion(button)?.()
+}, { flush: 'post' })
 function toggleCluster(key: string, open: boolean) {
   if (open) expandedClusters.value = expandedClusters.value.filter(item => item !== key)
   else expandedClusters.value.push(key)
@@ -435,7 +447,7 @@ watch(summaryOpen, (open, _, onCleanup) => {
     :style="clustered ? { '--cluster-count': Math.max(1, chapterClusters.length) } : undefined">
     <div class="tree-root-column" :class="{ 'has-intro': !moduleOverview && rootIntro && expanded }">
       <div class="tree-root-row" :class="{ 'has-branch-toggle': navigation && !moduleOverview, 'has-expand-all': canExpandAll && !moduleOverview, 'has-copy': copyText }">
-        <button class="tree-root" :class="{ collapsed: !expanded, 'is-mindmap-selected': selected }" type="button" :data-mindmap-node="nodePath" :title="rootTitle ? rootLabel : node.label" :aria-label="rootTitle ? rootLabel : node.label" :aria-expanded="navigation && !moduleOverview ? undefined : expanded" @click="navigation && !moduleOverview ? selectNode() : toggleBranch($event)">
+        <button ref="rootButton" class="tree-root" :class="{ collapsed: !expanded, 'is-mindmap-selected': selected }" type="button" :data-mindmap-node="nodePath" :title="rootTitle ? rootLabel : node.label" :aria-label="rootTitle ? rootLabel : node.label" :aria-expanded="navigation && !moduleOverview ? undefined : expanded" @click="navigation && !moduleOverview ? selectNode() : toggleBranch($event)">
           <AppIcon v-if="directory" name="chevron-right" :size="14" />
           <AppIcon v-if="directory" name="folder" :size="16" />
           <span class="tree-node-label">{{ rootLabel }}</span>
@@ -464,7 +476,7 @@ watch(summaryOpen, (open, _, onCleanup) => {
           <button type="button" class="text-button" :aria-expanded="group.open" :aria-label="`${group.open ? '收起更多章节' : `显示其余 ${group.remaining} 章`}：${group.title}`"
             @click="toggleCluster(group.key, group.open)">{{ group.open ? '收起更多章节' : `显示其余 ${group.remaining} 章` }}</button>
         </li>
-        <MindmapConnections v-if="horizontal && !clustered && !radial && !moduleMatrix && childrenReady" :children="group.nodes" :selected-child="group.branches.findIndex(branch => branch.index === selectedChild)" />
+        <MindmapConnections v-if="horizontal && !clustered && !radial && !moduleMatrix && childrenReady" :children="group.nodes" :selected-child="group.branches.findIndex(branch => branch.index === selectedChild)" :balanced-root="balanced" />
       </ul>
       <svg v-if="radial" ref="radialCanvas" class="tree-radial-connections" aria-hidden="true" focusable="false">
         <path v-for="line in radialLines" :key="line.index" :class="{ 'is-active': line.index === selectedChild }" :d="line.path" />

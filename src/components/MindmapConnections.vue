@@ -2,14 +2,16 @@
 import { computed, ref, watch } from 'vue'
 import type { AsciiTreeNode } from '../asciiDiagram'
 
-const props = defineProps<{ children: AsciiTreeNode[]; selectedChild?: number }>()
+const props = defineProps<{ children: AsciiTreeNode[]; selectedChild?: number; balancedRoot?: boolean }>()
 const canvas = ref<SVGSVGElement | null>(null)
-const geometry = ref({ width: 0, height: 0, rows: [] as number[] })
+const geometry = ref({ width: 0, height: 0, center: 0, rows: [] as number[] })
 const batchThreshold = 64
 
-watch([canvas, () => props.children], ([svg], _, onCleanup) => {
+watch([canvas, () => props.children, () => props.balancedRoot], ([svg, , balancedRoot], _, onCleanup) => {
   const list = svg?.parentElement?.parentElement
   if (!svg || !list) return
+  const root = balancedRoot ? list.parentElement
+    ?.querySelector<HTMLElement>(':scope > .tree-root-column > .tree-root-row > .tree-root') : undefined
   const rows = [...list.querySelectorAll<HTMLElement>(':scope > .tree-item')]
   let frame = 0
   const measure = () => {
@@ -17,19 +19,22 @@ watch([canvas, () => props.children], ([svg], _, onCleanup) => {
     const bounds = svg.getBoundingClientRect()
     const { clientWidth: width, clientHeight: height } = svg
     if (!width || !height || !bounds.height) return
+    const rootBounds = root?.getBoundingClientRect()
+    const center = rootBounds ? (rootBounds.top + rootBounds.height / 2 - bounds.top) * height / bounds.height : height / 2
     const positions = rows.map(row => {
       const rect = row.getBoundingClientRect()
       return (rect.top + rect.height / 2 - bounds.top) * height / bounds.height
     })
     const previous = geometry.value
-    if (width === previous.width && height === previous.height && positions.length === previous.rows.length
+    if (width === previous.width && height === previous.height && center === previous.center && positions.length === previous.rows.length
       && positions.every((value, index) => value === previous.rows[index])) return
-    geometry.value = { width, height, rows: positions }
+    geometry.value = { width, height, center, rows: positions }
   }
   const schedule = () => { if (!frame) frame = requestAnimationFrame(measure) }
   schedule()
   const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(schedule)
   observer?.observe(svg)
+  if (root) observer?.observe(root, { box: 'border-box' })
   for (const row of rows) observer?.observe(row, { box: 'border-box' })
   onCleanup(() => {
     if (frame) cancelAnimationFrame(frame)
@@ -38,25 +43,24 @@ watch([canvas, () => props.children], ([svg], _, onCleanup) => {
 }, { flush: 'post' })
 
 const branchPaths = computed(() => {
-  const { width, height, rows } = geometry.value
+  const { width, center, rows } = geometry.value
   if (!rows.length) return
-  const center = height / 2
   const single = rows.length === 1
   const step = Math.min(11, 40 / rows.length)
-  const origin = (index: number) => center + (index - (rows.length - 1) / 2) * step
+  const origin = (index: number) => props.balancedRoot ? center : center + (index - (rows.length - 1) / 2) * step
   const pathFor = (y: number, index: number) => {
     const start = origin(index)
-    if (single) return `M 0 ${y} H ${width}`
+    if (single && !props.balancedRoot) return `M 0 ${y} H ${width}`
     const distance = y - start
     if (Math.abs(distance) < width * 1.1) {
       return `M 0 ${start} C ${width * 0.45} ${start}, ${width * 0.62} ${y}, ${width} ${y}`
     }
-    const bend = rows.length > 1 ? width * (0.24 + 0.52 * index / (rows.length - 1)) : width * 0.5
+    const bend = props.balancedRoot || single ? width * 0.5 : width * (0.24 + 0.52 * index / (rows.length - 1))
     const radius = Math.min(10, Math.abs(distance) / 2, width * 0.18)
     const direction = Math.sign(distance)
     return `M 0 ${start} H ${bend - radius} Q ${bend} ${start} ${bend} ${start + direction * radius} V ${y - direction * radius} Q ${bend} ${y} ${bend + radius} ${y} H ${width}`
   }
-  const stem = single ? '' : `M 0 ${origin(0)} V ${origin(rows.length - 1)}`
+  const stem = single || props.balancedRoot ? '' : `M 0 ${origin(0)} V ${origin(rows.length - 1)}`
   const branches = rows.map((y, index) => ({
     path: pathFor(y, index),
     summary: /^(?:内容|导读)：/.test(props.children[index]?.label ?? ''),
