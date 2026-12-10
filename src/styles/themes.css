@@ -3210,50 +3210,52 @@ body.is-resizing-outline * {
   white-space: nowrap;
 }
 .reader-mindmap-edit-controls { display: contents; }
-.reader-mindmap-heading.is-module-toolbar {
+.reader-mindmap-heading.has-mindmap-controls {
   flex-wrap: wrap;
   gap: 4px 8px;
   overflow: visible;
   white-space: normal;
 }
-.is-module-toolbar > * { min-width: 0; flex-shrink: 1; }
-.is-module-toolbar .reader-mindmap-title-row {
+.has-mindmap-controls > * { min-width: 0; flex-shrink: 1; }
+#mindmap-module-controls { display: contents; }
+.has-mindmap-controls .reader-mindmap-title-row {
   gap: 7px;
   padding-inline-end: 12px;
   border-inline-end: 1px solid var(--border);
 }
-.is-module-toolbar .reader-mindmap-title-row > .app-icon { color: var(--accent); }
-.is-module-toolbar .reader-mindmap-actions {
+.has-mindmap-controls .reader-mindmap-title-row > .app-icon { color: var(--accent); }
+.has-mindmap-controls .reader-mindmap-tools,
+.has-mindmap-controls .reader-mindmap-actions {
   flex-wrap: wrap;
   gap: 2px;
 }
-.is-module-toolbar .reader-mindmap-options { flex-wrap: wrap; max-width: 100%; }
-.is-module-toolbar .reader-mindmap-layout { max-width: 100%; }
-.is-module-toolbar .reader-mindmap-edit-actions {
+.has-mindmap-controls .reader-mindmap-options { flex-wrap: wrap; max-width: 100%; margin-inline-start: 0; }
+.has-mindmap-controls .reader-mindmap-layout { max-width: 100%; }
+.has-mindmap-controls .reader-mindmap-edit-actions {
   flex: 0 1 auto;
-  gap: 4px 8px;
-  padding: 0;
-  border: 0;
+  column-gap: 8px;
+  row-gap: 4px;
+  margin-inline-start: auto;
   font: 13px/1.45 var(--ui-font);
 }
-.is-module-toolbar .reader-mindmap-edit-label {
+.has-mindmap-controls .reader-mindmap-edit-label {
   flex: none;
   color: var(--muted);
   font-size: 12px;
 }
-.is-module-toolbar .reader-mindmap-edit-target {
+.has-mindmap-controls .reader-mindmap-edit-target {
   flex: 0 1 auto;
-  max-width: min(36ch, 100%);
+  max-width: min(30ch, 100%);
   color: var(--ink);
   font-weight: 600;
 }
-.is-module-toolbar .reader-mindmap-edit-controls {
+.has-mindmap-controls .reader-mindmap-edit-controls {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
   max-width: 100%;
 }
-.is-module-toolbar :is(button, select):focus-visible {
+.has-mindmap-controls :is(button, select):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }

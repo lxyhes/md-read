@@ -8611,9 +8611,9 @@ async function requestFullscreen() {
                 <div v-if="readerDisplayMode === 'mindmap' || readerDisplayMode === 'split'" ref="mindmapPanel" class="reader-mindmap"
                   @dragstart="startMindmapDrag" @dragover="overMindmapDrag" @drop="dropMindmapNode" @dragend="endMindmapDrag" @dragleave="leaveMindmapDrag">
                   <Teleport defer to="#reader-mindmap-toolbar" :disabled="readerDisplayMode !== 'mindmap'">
-                  <div class="reader-mindmap-heading" :class="{ 'is-module-toolbar': mindmapModuleLayout }" @focusout="onMindmapSearchFocusout" @keydown.esc="closeMindmapResults">
+                  <div class="reader-mindmap-heading" :class="{ 'has-mindmap-controls': !mindmapKnowledgeLayout }" @focusout="onMindmapSearchFocusout" @keydown.esc="closeMindmapResults">
                     <div class="reader-mindmap-title-row">
-                      <AppIcon v-if="mindmapModuleLayout" name="components" :size="16" />
+                      <AppIcon v-if="!mindmapKnowledgeLayout" name="components" :size="16" />
                       <h2>{{ mindmapKnowledgeLayout ? '知识关系图' : mindmapModuleLayout ? '模块导图' : '章节脉络' }}</h2>
                     </div>
                     <div v-if="!mindmapKnowledgeLayout && currentMindmap?.children.length" class="reader-mindmap-tools" role="group" aria-label="导图导航">
@@ -8624,7 +8624,7 @@ async function requestFullscreen() {
                         <small v-if="mindmapQuery.trim()" role="status">{{ mindmapMatchIndex >= 0 ? `${mindmapMatchIndex + 1} / ${mindmapMatches.length}` : mindmapMatches.length ? `${mindmapMatches.length} 个匹配` : '无匹配节点' }}</small>
                       </div>
                       <div class="reader-mindmap-actions">
-                        <Button size="small" :type="mindmapModuleLayout ? 'primary' : 'text'" :disabled="!mindmapSelectedNode?.regionId" @click="jumpFromMindmapToSource">定位原文</Button>
+                        <Button size="small" type="primary" :disabled="!mindmapSelectedNode?.regionId" @click="jumpFromMindmapToSource">定位原文</Button>
                         <Button size="small" type="text" :disabled="!mindmapFocusedPath && (!mindmapSelectedNode || mindmapSelectedPath === '0')" @click="focusMindmapBranch">{{ mindmapFocusedPath ? '退出聚焦' : '聚焦分支' }}</Button>
                         <Button size="small" type="text" @click="centerMindmap">{{ mindmapOverview ? '回到总览' : '回到中心' }}</Button>
                       </div>
@@ -8652,9 +8652,10 @@ async function requestFullscreen() {
                         <Button type="text" size="small" aria-label="导图操作说明"><AppIcon name="info" :size="16" /></Button>
                       </Popover>
                     </div>
+                    <div v-if="mindmapModuleLayout" id="mindmap-module-controls"></div>
                     <div v-if="!mindmapKnowledgeLayout" class="reader-mindmap-edit-actions" role="group" aria-label="节点编辑">
-                      <span v-if="mindmapModuleLayout" class="reader-mindmap-edit-label">当前节点</span>
-                      <span class="reader-mindmap-edit-target" :title="mindmapSelectedNode?.label || store.currentDocument?.title">{{ mindmapModuleLayout && mindmapEditPath === '0' ? '整篇文档' : mindmapSelectedNode?.label || store.currentDocument?.title }}</span>
+                      <span class="reader-mindmap-edit-label">当前节点</span>
+                      <span class="reader-mindmap-edit-target" :title="mindmapSelectedNode?.label || store.currentDocument?.title">{{ mindmapEditPath === '0' ? '整篇文档' : mindmapSelectedNode?.label || store.currentDocument?.title }}</span>
                       <div v-if="!mindmapModuleLayout || mindmapCanAdd || mindmapEditSection" class="reader-mindmap-edit-controls">
                         <Button size="small" :disabled="!mindmapCanAdd || mindmapEditBlocked" @click="beginMindmapEdit('add')">新增子节点</Button>
                         <Button size="small" :disabled="!mindmapEditSection || mindmapEditBlocked" @click="beginMindmapEdit('rename')">改名</Button>
