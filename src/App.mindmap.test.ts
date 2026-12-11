@@ -838,7 +838,7 @@ it('opens a large document by module, jumps globally, and links the source view 
   const store = useReaderStore(pinia)
   vi.spyOn(store, 'bootstrap').mockResolvedValue()
   const source = ['# 大文档', ...Array.from({ length: 86 }, (_, index) =>
-    `## 主题 ${index + 1}${index === 71 ? '\n\n第 72 章的正文示例。\n\n- 第一条笔记\n- 第二条笔记' : ''}`)].join('\n\n')
+    `## 主题 ${index + 1}${index === 70 ? '\n\n第 71 章的对照正文。' : index === 71 ? '\n\n第 72 章的正文示例。\n\n- 第一条笔记\n- 第二条笔记' : ''}`)].join('\n\n')
   await store.addOpenedFiles([{ path: 'large-map.md', source }], { persist: false })
   const host = document.body.appendChild(document.createElement('div'))
   const app = createApp(App).use(pinia)
@@ -905,6 +905,18 @@ it('opens a large document by module, jumps globally, and links the source view 
       expect(host.querySelector('[aria-label="章节详情"] .region-heading .region-content h3')?.textContent).toBe('主题 72')
       expect(host.querySelectorAll('[aria-label="章节详情"] .region-content > div > ul > li')).toHaveLength(2)
       expect(matrixSearch.value).toBe('')
+    })
+    const compareChapter = host.querySelector('[data-mindmap-node="0.70"]')?.closest('.tree-item')
+    const compareToggle = compareChapter?.querySelector<HTMLButtonElement>('.tree-expand-step')
+    expect(compareToggle).toBeTruthy()
+    compareToggle!.click()
+    await vi.waitFor(() => {
+      const branches = host.querySelector('.tree-matrix-branches > [aria-label="主题 71的分支"]')
+      expect(branches?.id).toBe(compareToggle?.getAttribute('aria-controls'))
+      expect(branches?.textContent).toContain('第 71 章的对照正文。')
+      expect(compareChapter?.querySelector(':scope > .tree-children')).toBeNull()
+      expect(host.querySelector('.tree-matrix-current-chapter [aria-current="true"]')?.getAttribute('data-mindmap-node')).toBe('0.71')
+      expect(host.querySelector('[aria-label="章节详情"] h3')?.textContent).toBe('主题 72')
     })
     button('下一章').click()
     await vi.waitFor(() => {

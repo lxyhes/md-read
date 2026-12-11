@@ -28,7 +28,7 @@ type MatrixChapterControls = {
   pinned: ReadonlySet<string>
   togglePin: (path: string) => void
 }
-const props = defineProps<{ node: AsciiTreeNode; root?: boolean; rootTitle?: string; modulePositions?: readonly number[]; moduleRange?: string; moduleMatrix?: boolean; moduleChapter?: boolean; matrixChapterControls?: MatrixChapterControls; summaryPanel?: SummaryPanel; depth?: number; compact?: boolean; directory?: boolean; horizontal?: boolean; balanced?: boolean; clustered?: boolean; radial?: boolean; resolveUrl?: MarkdownUrlResolver; expandRequest?: BranchExpansion; nodePath?: string; navigation?: MindmapNavigation; copyText?: string }>()
+const props = defineProps<{ node: AsciiTreeNode; root?: boolean; rootTitle?: string; modulePositions?: readonly number[]; moduleRange?: string; moduleMatrix?: boolean; moduleChapter?: boolean; matrixChapterControls?: MatrixChapterControls; matrixBranchTarget?: string; summaryPanel?: SummaryPanel; depth?: number; compact?: boolean; directory?: boolean; horizontal?: boolean; balanced?: boolean; clustered?: boolean; radial?: boolean; resolveUrl?: MarkdownUrlResolver; expandRequest?: BranchExpansion; nodePath?: string; navigation?: MindmapNavigation; copyText?: string }>()
 const emit = defineEmits<{ 'open-link': [url: string]; 'open-image': [image: HTMLImageElement]; 'select-node': [path: string]; 'jump-to-source': [regionId: string] }>()
 const branchDepth = props.depth ?? 0
 const localExpanded = ref(props.expandRequest?.open ?? Boolean(props.root || (!props.horizontal && !props.compact && branchDepth <= 1)))
@@ -261,6 +261,8 @@ watch(() => props.expandRequest, request => {
 })
 const summaryOpen = ref(false)
 const summaryId = useId()
+const matrixBranchHostId = `matrix-branches-${summaryId}`
+const matrixBranchId = `matrix-branch-${summaryId}`
 const summaryTarget = ref<HTMLButtonElement | null>(null)
 const summaryPopover = ref<HTMLElement | null>(null)
 const isSummaryLeaf = computed(() => !props.directory && /^(?:内容|导读)：/.test(props.node.label))
@@ -317,6 +319,7 @@ const toggleBranch = (event: MouseEvent) => {
     if (!open) expandRequest.value = undefined
   }
   restorePosition?.()
+  if (open) revealMatrixBranch()
 }
 const toggleAll = (event: MouseEvent) => {
   const restorePosition = anchorExpansion(event.currentTarget)
@@ -325,6 +328,16 @@ const toggleAll = (event: MouseEvent) => {
   if (props.nodePath && props.navigation) props.navigation.setExpanded(props.nodePath, open, true)
   else applyExpandRequest({ open })
   restorePosition?.()
+  if (open) revealMatrixBranch()
+}
+async function revealMatrixBranch() {
+  if (!props.matrixBranchTarget) return
+  await nextTick()
+  const branch = document.getElementById(matrixBranchId)
+  const canvas = branch?.closest<HTMLElement>('.mindmap-modules-canvas')
+  if (!branch || !canvas) return
+  const offset = branch.getBoundingClientRect().top - canvas.getBoundingClientRect().top
+  if (offset > canvas.clientHeight - 48 || offset < 0) canvas.scrollBy({ top: offset - 12, behavior: 'instant' })
 }
 const resetBulkOnNativeClose = () => {
   if (branchDetails.value && !branchDetails.value.open && bulkOpen.value) expandRequest.value = undefined
@@ -498,13 +511,14 @@ watch([summaryOpen, () => props.summaryPanel?.id], ([open, docked], _, onCleanup
         <li v-if="clustered" class="tree-cluster-heading" role="presentation">
           <span>{{ group.title }}</span><span v-if="group.time" class="tree-cluster-time">{{ group.time }}</span>
         </li>
-        <TreeDiagram v-for="{ node: child, index } in group.branches" :key="`${child.label}-${index}`" :node="child" :depth="branchDepth + 1" :compact="compact" :directory="directory" :horizontal="horizontal" :clustered="clustered || radial" :module-chapter="moduleOverview" :module-matrix="moduleMatrix" :matrix-chapter-controls="matrixChapterControls" :summary-panel="summaryPanel" :resolve-url="resolveUrl" :expand-request="expandRequest" :node-path="childPath(index)" :navigation="navigation" @select-node="emit('select-node', $event)" @open-link="emit('open-link', $event)" @open-image="emit('open-image', $event)" @jump-to-source="emit('jump-to-source', $event)" />
+        <TreeDiagram v-for="{ node: child, index } in group.branches" :key="`${child.label}-${index}`" :node="child" :depth="branchDepth + 1" :compact="compact" :directory="directory" :horizontal="horizontal" :clustered="clustered || radial" :module-chapter="moduleOverview" :module-matrix="moduleMatrix" :matrix-chapter-controls="matrixChapterControls" :matrix-branch-target="moduleMatrix ? '#' + matrixBranchHostId : undefined" :summary-panel="summaryPanel" :resolve-url="resolveUrl" :expand-request="expandRequest" :node-path="childPath(index)" :navigation="navigation" @select-node="emit('select-node', $event)" @open-link="emit('open-link', $event)" @open-image="emit('open-image', $event)" @jump-to-source="emit('jump-to-source', $event)" />
         <li v-if="group.remaining" class="tree-cluster-more">
           <button type="button" class="text-button" :aria-expanded="group.open" :aria-label="`${group.open ? '收起更多章节' : `显示其余 ${group.remaining} 章`}：${group.title}`"
             @click="toggleCluster(group.key, group.open)">{{ group.open ? '收起更多章节' : `显示其余 ${group.remaining} 章` }}</button>
         </li>
         <MindmapConnections v-if="horizontal && !clustered && !radial && !moduleMatrix && childrenReady" :children="group.nodes" :selected-child="group.branches.findIndex(branch => branch.index === selectedChild)" :balanced-root="balanced" />
       </ul>
+      <div v-if="moduleMatrix" :id="matrixBranchHostId" class="tree-matrix-branches" />
       <svg v-if="radial" ref="radialCanvas" class="tree-radial-connections" aria-hidden="true" focusable="false">
         <path v-for="line in radialLines" :key="line.index" :class="{ 'is-active': line.index === selectedChild }" :d="line.path" />
       </svg>
@@ -539,8 +553,8 @@ watch([summaryOpen, () => props.summaryPanel?.id], ([open, docked], _, onCleanup
           <TreeDiagram v-for="(child, index) in node.children" :key="`${child.label}-${index}`" :node="child" :depth="branchDepth + 1" :compact="compact" :directory="directory" :resolve-url="resolveUrl" :expand-request="expandRequest" :node-path="childPath(index)" :navigation="navigation" @select-node="emit('select-node', $event)" @open-link="emit('open-link', $event)" @open-image="emit('open-image', $event)" />
         </ul>
       </details>
-      <button v-if="navigation && node.children.length" class="tree-expand-step" type="button" :title="stepAction" :aria-label="`${stepAction}：${nodeLabel}`" :aria-expanded="expanded" @click="toggleBranch">{{ expanded ? '−' : '+' }}</button>
-      <button v-if="canExpandAll" class="tree-expand-all" :class="{ 'is-expanded': bulkOpen }" type="button" :title="bulkAction" :aria-label="`${bulkAction}：${nodeLabel}`" @click="toggleAll"><AppIcon name="chevrons-right" :size="16" /></button>
+      <button v-if="navigation && node.children.length" class="tree-expand-step" type="button" :title="stepAction" :aria-label="`${stepAction}：${nodeLabel}`" :aria-expanded="expanded" :aria-controls="matrixBranchTarget && expanded ? matrixBranchId : undefined" @click="toggleBranch">{{ expanded ? '−' : '+' }}</button>
+      <button v-if="canExpandAll" class="tree-expand-all" :class="{ 'is-expanded': bulkOpen }" type="button" :title="bulkAction" :aria-label="`${bulkAction}：${nodeLabel}`" :aria-controls="matrixBranchTarget && expanded ? matrixBranchId : undefined" @click="toggleAll"><AppIcon name="chevrons-right" :size="16" /></button>
       <a v-if="node.href" class="tree-timestamp-link" :href="node.href" target="_blank" rel="noreferrer" :aria-label="nodeLinkLabel(node.label)" :title="node.href" @click="openLink">{{ linkText }}</a>
       <span v-else-if="timestamp && !moduleChapter" class="tree-timestamp">{{ timestamp }}</span>
       <button v-if="matrixChapterControls && nodePath && node.children.length" type="button" class="text-button tree-matrix-pin"
@@ -579,10 +593,15 @@ watch([summaryOpen, () => props.summaryPanel?.id], ([open, docked], _, onCleanup
       <MarkdownContent :html="node.introImage.html" preview-images @click.capture="openLink" @open-image="emit('open-image', $event)" />
       <button type="button" class="text-button" aria-label="定位原图" @click="emit('jump-to-source', node.introImage!.id)">定位原图</button>
     </div>
-    <ul v-if="(horizontal || navigation) && expanded && node.children.length" class="tree-children" :class="{ 'tree-horizontal-children': horizontal, 'tree-compact-children': compact }" role="list">
+    <Teleport v-if="(horizontal || navigation) && expanded && node.children.length" :to="matrixBranchTarget || 'body'" :disabled="!matrixBranchTarget" defer>
+    <ul :id="matrixBranchTarget ? matrixBranchId : undefined" class="tree-children"
+      :class="{ 'tree-horizontal-children': horizontal, 'tree-compact-children': compact, 'tree-matrix-branch-list': matrixBranchTarget }"
+      role="list" :aria-label="matrixBranchTarget ? `${nodeLabel}的分支` : undefined">
+      <li v-if="matrixBranchTarget" role="presentation" class="tree-matrix-branch-caption">{{ nodeLabel }}</li>
       <TreeDiagram v-for="{ node: child, index } in renderedBranches" :key="`${child.label}-${index}`" :node="child" :depth="branchDepth + 1" :horizontal="horizontal" :clustered="clustered" :compact="compact" :module-matrix="moduleMatrix" :summary-panel="summaryPanel" :resolve-url="resolveUrl" :expand-request="expandRequest" :node-path="childPath(index)" :navigation="navigation" @select-node="emit('select-node', $event)" @open-link="emit('open-link', $event)" @open-image="emit('open-image', $event)" @jump-to-source="emit('jump-to-source', $event)" />
       <MindmapConnections v-if="horizontal && !clustered && childrenReady" :children="node.children" :selected-child="selectedChild" />
     </ul>
+    </Teleport>
     <Teleport to="body">
       <div v-if="isSummaryLeaf && summaryOpen && !summaryPanel" :id="summaryId" ref="summaryPopover" class="tree-summary-popover" :class="{ 'is-canvas-bounded': navigation, 'has-table': summaryHasTable }" role="dialog" aria-label="完整内容" tabindex="-1" @keydown.esc="onSummaryKeydown" @focusout="onSummaryFocusout">
         <header class="tree-summary-popover-heading">
