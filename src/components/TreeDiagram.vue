@@ -117,7 +117,7 @@ watch([selectedChild, chapterClusters], ([selectedIndex, clusters]) => {
   if (cluster && !expandedClusters.value.includes(cluster.key)) expandedClusters.value.push(cluster.key)
 }, { immediate: true })
 const renderQueue = props.root && props.horizontal && props.navigation
-  ? createMindmapRenderQueue()
+  ? createMindmapRenderQueue(() => Boolean(rootButton.value?.closest('[data-mindmap-panning]')))
   : inject(mindmapRenderQueueKey, undefined)
 if (props.root && renderQueue) {
   provide(mindmapRenderQueueKey, renderQueue)

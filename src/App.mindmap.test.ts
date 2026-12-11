@@ -107,7 +107,7 @@ it('edits, sorts and deletes Markdown sections from the mindmap', async () => {
   }
 })
 
-it('spreads a large expand-all across frames and stops mounting when collapsed', async () => {
+it('pauses a large expand-all while panning and stops mounting when collapsed', async () => {
   const pinia = createPinia()
   const store = useReaderStore(pinia)
   vi.spyOn(store, 'bootstrap').mockResolvedValue()
@@ -133,6 +133,10 @@ it('spreads a large expand-all across frames and stops mounting when collapsed',
     vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
     tab.click()
     await nextTick()
+    const layout = host.querySelector<HTMLSelectElement>('[aria-label="导图布局"]')!
+    layout.value = 'balanced'
+    layout.dispatchEvent(new Event('change', { bubbles: true }))
+    await nextTick()
     vi.advanceTimersToNextFrame()
     await nextTick()
 
@@ -146,6 +150,27 @@ it('spreads a large expand-all across frames and stops mounting when collapsed',
     expect(firstCount, `initial mount took ${Math.round(performance.now() - start)} ms`).toBeLessThanOrEqual(12)
     expect(firstCount).toBeGreaterThan(0)
     expect(toggle.classList.contains('is-expanded')).toBe(true)
+
+    const viewport = host.querySelector<HTMLElement>('.reader-mindmap-scroll')!
+    viewport.setPointerCapture = vi.fn()
+    const pointer = (type: string, clientY: number, buttons: number) =>
+      viewport.dispatchEvent(new PointerEvent(type, {
+        bubbles: true, cancelable: true, pointerType: 'mouse', pointerId: 1, buttons, clientY,
+      }))
+    pointer('pointerdown', 100, 1)
+    expect(viewport.hasAttribute('data-mindmap-panning')).toBe(true)
+    const scroll = vi.spyOn(viewport, 'scrollBy')
+    pointer('pointermove', 80, 1)
+    vi.advanceTimersToNextFrame()
+    await nextTick()
+    expect(scroll).toHaveBeenCalledExactlyOnceWith({ left: 0, top: 20, behavior: 'instant' })
+    expect(count()).toBe(firstCount)
+    vi.advanceTimersToNextFrame()
+    await nextTick()
+    expect(count()).toBe(firstCount)
+    pointer('pointerup', 80, 0)
+    // The release click is consumed before the next branch control press.
+    viewport.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
 
     vi.advanceTimersToNextFrame()
     await nextTick()

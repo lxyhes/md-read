@@ -4,7 +4,7 @@ const nodesPerFrame = 12
 
 export const mindmapRenderQueueKey: InjectionKey<ReturnType<typeof createMindmapRenderQueue>> = Symbol('mindmap render queue')
 
-export function createMindmapRenderQueue() {
+export function createMindmapRenderQueue(isPanning: () => boolean) {
   const pending = new Set<() => void>()
   let available = nodesPerFrame
   let frame = 0
@@ -14,6 +14,13 @@ export function createMindmapRenderQueue() {
     if (frame) return
     frame = requestAnimationFrame(() => {
       frame = 0
+      if (pending.size && isPanning()) {
+        available = 0
+        // The pointer now controls the viewport position. Drop the expansion's old anchor.
+        capturePosition = undefined
+        schedule()
+        return
+      }
       available = nodesPerFrame
       if (!pending.size) {
         capturePosition = undefined
