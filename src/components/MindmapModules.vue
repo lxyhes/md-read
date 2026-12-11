@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, useId, watch } from 'vue'
+import { computed, nextTick, ref, useId, watch } from 'vue'
 import AppIcon from './AppIcon.vue'
 import MarkdownContent from './MarkdownContent.vue'
 import ResizeHandle from './ResizeHandle.vue'
@@ -7,29 +7,20 @@ import TextSelectionSurface from './TextSelectionSurface.vue'
 import { mindmapTrailingTimestamp, type AsciiTreeNode } from '../asciiDiagram'
 import type { MarkdownUrlResolver } from '../markdown/shared'
 
-const props = defineProps<{ node: AsciiTreeNode; selected: string; title: string; split: boolean; linked: boolean; expanded: boolean; resolveUrl?: MarkdownUrlResolver }>()
+const props = defineProps<{ node: AsciiTreeNode; mode: 'modules' | 'matrix'; selected: string; title: string; split: boolean; linked: boolean; expanded: boolean; resolveUrl?: MarkdownUrlResolver }>()
 const emit = defineEmits<{
   'select-chapter': [path: string]
-  'select-summary': [path: string, reveal: boolean]
+  'select-summary': [path: string]
   'toggle-link': []
   'jump-to-source': [regionId: string]
   'open-link': [url: string]
   'open-image': [image: HTMLImageElement]
 }>()
-type ModuleDisplayMode = 'modules' | 'matrix'
-const moduleDisplayModeKey = 'moyue:mindmap-module-display-mode'
-function loadModuleDisplayMode(): ModuleDisplayMode {
-  try {
-    const saved = localStorage.getItem(moduleDisplayModeKey)
-    if (saved === 'modules' || saved === 'matrix') return saved
-  } catch { /* Storage may be unavailable in private sessions. */ }
-  return 'modules'
-}
-const mode = ref(loadModuleDisplayMode())
+const mode = computed(() => props.mode)
 const matrixSidebarWidthKey = 'moyue:matrix-sidebar-width'
 const matrixSidebarMinWidth = 28
 const matrixSidebarMaxWidth = 60
-const matrixSidebarDefaultWidth = 35
+const matrixSidebarDefaultWidth = 42
 function loadMatrixSidebarWidth() {
   try {
     const saved = Number(localStorage.getItem(matrixSidebarWidthKey) ?? matrixSidebarDefaultWidth)
@@ -42,13 +33,11 @@ function saveMatrixSidebarWidth() {
   try { localStorage.setItem(matrixSidebarWidthKey, String(matrixSidebarWidth.value)) }
   catch { /* Keep the width for the current view. */ }
 }
-const indexOpen = ref(true)
-const matrixIndexId = useId()
 type MatrixSummary = { path: string; title: string; source: string; regionId?: string; html?: string }
 const summary = ref<MatrixSummary>()
-function showMatrixSummary(entry: MatrixSummary, reveal = false) {
+function showMatrixSummary(entry: MatrixSummary) {
   summary.value = entry
-  emit('select-summary', entry.path, reveal)
+  emit('select-summary', entry.path)
 }
 const summaryPanelId = useId()
 const summaryPanel = computed(() => mode.value === 'matrix' ? {
@@ -67,7 +56,6 @@ const summaryPanel = computed(() => mode.value === 'matrix' ? {
 } : undefined)
 function closeMatrixDetail() {
   summary.value = undefined
-  indexOpen.value = true
 }
 watch(() => props.node, closeMatrixDetail)
 function openDetailLink(event: MouseEvent) {
@@ -82,6 +70,8 @@ const query = ref('')
 const showAll = ref(false)
 const modules = ref<HTMLElement | null>(null)
 const footer = ref<HTMLElement | null>(null)
+const chapterList = ref<HTMLElement | null>(null)
+const matrixCanvas = ref<HTMLElement | null>(null)
 watch([modules, footer, () => props.split], ([element, panel], _, onCleanup) => {
   if (!element || !panel) return
   const viewport = element.closest<HTMLElement>('.reader-mindmap-scroll, .reader-split-mindmap-scroll')
@@ -121,6 +111,16 @@ const chapters = computed(() => props.node.children.flatMap((node, index) => {
 }))
 const selectedIndex = computed(() => chapters.value.findIndex(chapter => props.selected === chapter.path || props.selected.startsWith(chapter.path + '.')))
 const activeIndex = computed(() => Math.max(0, selectedIndex.value))
+const currentChapter = computed(() => chapters.value[activeIndex.value])
+watch([matrixCanvas, currentChapter, mode], ([canvas, chapter, view]) => {
+  if (view !== 'matrix' || !canvas || !chapter) return
+  const card = canvas.querySelector<HTMLElement>(`[data-mindmap-node="${chapter.path}"]`)
+  if (!card) return
+  const bounds = canvas.getBoundingClientRect()
+  const target = card.getBoundingClientRect()
+  const delta = target.top < bounds.top ? target.top - bounds.top : Math.max(0, target.bottom - bounds.bottom)
+  if (delta) canvas.scrollBy({ top: delta, behavior: 'instant' })
+}, { flush: 'post' })
 const groups = computed(() => {
   const size = 18
   return Array.from({ length: Math.ceil(chapters.value.length / size) }, (_, index) => {
@@ -135,14 +135,13 @@ const activeGroupIndex = computed(() => groups.value.findIndex(group => activeIn
 const active = computed(() => groups.value[activeGroupIndex.value])
 watch(activeGroupIndex, () => {
   showAll.value = false
-  closeMatrixDetail()
 })
 const matrixSummaries = computed(() => {
   const group = active.value
   if (mode.value !== 'matrix' || !group) return []
   const entries: MatrixSummary[] = []
   function collect(node: AsciiTreeNode, path: string, parent?: AsciiTreeNode) {
-    if (node.blockPreview?.type === 'table') {
+    if (node.blockPreview) {
       const timestamp = mindmapTrailingTimestamp(node.label)
       entries.push({
         path,
@@ -167,12 +166,15 @@ const matrixSummaries = computed(() => {
   for (const chapter of chapters.value.slice(group.start, group.end)) collect(chapter.node, chapter.path)
   return entries
 })
-const summaryIndex = computed(() => matrixSummaries.value.findIndex(entry => entry.path === summary.value?.path))
-function stepMatrixSummary(direction: -1 | 1) {
-  if (summaryIndex.value < 0) return
-  const entry = matrixSummaries.value[summaryIndex.value + direction]
-  if (entry) showMatrixSummary(entry, true)
-}
+watch([currentChapter, () => props.selected], ([chapter, path]) => {
+  if (summary.value && (path === chapter?.path || matrixChapterPath(summary.value.path) !== chapter?.path)) closeMatrixDetail()
+})
+const chapterDetails = computed(() => {
+  const path = currentChapter.value?.path
+  return matrixSummaries.value.filter(entry => path && (entry.path === path || entry.path.startsWith(path + '.')))
+})
+const displayedDetails = computed(() => summary.value ? [summary.value] : chapterDetails.value)
+const detailRegionId = computed(() => summary.value?.regionId ?? currentChapter.value?.node.regionId)
 const matrixOpenChapter = ref<string>()
 const matrixPinnedChapters = ref(new Set<string>())
 const matrixOpenBranches = ref(new Set(['0']))
@@ -198,11 +200,8 @@ watch([mode, () => props.node, () => props.selected], ([view, node, selected], [
   }
   if (view !== 'matrix') return
   if (selected.startsWith('0.')) openMatrixPath(selected)
-  else if (view !== previousView || node !== previousNode) {
-    const group = active.value
-    matrixOpenChapter.value = group
-      ? chapters.value.slice(group.start, group.end).find(chapter => chapter.node.children.length)?.path
-      : undefined
+  else if (view !== previousView || node !== previousNode || selected === '0') {
+    matrixOpenChapter.value = undefined
     matrixOpenBranches.value.add('0')
   }
 }, { immediate: true })
@@ -237,19 +236,9 @@ function setMatrixExpanded(path: string, open: boolean, all: boolean) {
   }
   if (node) updateSubtree(node, path)
 }
-const matrixChapterIndex = computed(() => chapters.value.findIndex(chapter => chapter.path === matrixOpenChapter.value))
 function stepMatrixChapter(direction: -1 | 1) {
-  const group = active.value
-  const index = matrixChapterIndex.value + direction
-  if (!group || index < group.start || index >= group.end) return
-  const path = chapters.value[index].path
-  const entry = matrixSummaries.value.find(item => matrixChapterPath(item.path) === path)
-  if (entry) showMatrixSummary(entry, true)
-  else {
-    closeMatrixDetail()
-    openMatrixPath(path)
-    emit('select-summary', path, true)
-  }
+  const chapter = chapters.value[activeIndex.value + direction]
+  if (chapter) selectIndexedChapter(chapter.path)
 }
 const matrixChapterControls = computed(() => {
   const counts = new Map<string, number>()
@@ -257,15 +246,11 @@ const matrixChapterControls = computed(() => {
     const chapter = matrixChapterPath(entry.path)
     counts.set(chapter, (counts.get(chapter) ?? 0) + 1)
   }
-  const group = active.value
   return {
     counts,
     current: matrixOpenChapter.value,
     pinned: matrixPinnedChapters.value,
     togglePin: toggleMatrixPin,
-    hasPrevious: !!group && matrixChapterIndex.value > group.start,
-    hasNext: !!group && matrixChapterIndex.value >= group.start && matrixChapterIndex.value < group.end - 1,
-    step: stepMatrixChapter,
   }
 })
 const windowStart = computed(() => active.value
@@ -286,40 +271,108 @@ const matchingChapters = computed(() => {
   }
   return chapters.value.filter(chapter => chapter.node.label.toLowerCase().includes(needle)).slice(0, 10)
 })
+const chapterListCount = computed(() => {
+  const needle = query.value.trim().toLowerCase()
+  if (!needle) return active.value ? `${active.value.end - active.value.start} 章` : '0 章'
+  const total = chapters.value.filter(chapter => chapter.node.label.toLowerCase().includes(needle)).length
+  return total > matchingChapters.value.length ? `前 ${matchingChapters.value.length} / 共 ${total} 个` : `${total} 个`
+})
+function revealSelectedChapter() {
+  const selected = chapterList.value?.querySelector<HTMLElement>('button[aria-current="true"]')
+  if (!selected || typeof selected.scrollIntoView !== 'function') return
+  selected.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' })
+}
+watch([chapterList, () => props.selected, activeGroupIndex, query], async () => {
+  await nextTick()
+  revealSelectedChapter()
+}, { flush: 'post', immediate: true })
 function jumpToGroup(index: number) {
   const group = groups.value[index]
   if (group) selectIndexedChapter(chapters.value[group.start].path)
 }
 function selectIndexedChapter(path: string) {
-  if (mode.value === 'matrix') openMatrixPath(path)
+  if (mode.value === 'matrix') {
+    closeMatrixDetail()
+    openMatrixPath(path)
+  }
   emit('select-chapter', path)
 }
-function setMode(value: ModuleDisplayMode) {
-  mode.value = value
-  try { localStorage.setItem(moduleDisplayModeKey, value) }
-  catch { /* Keep the choice for the current view. */ }
+watch(mode, () => {
   showAll.value = false
-  if (value !== 'matrix') closeMatrixDetail()
+  query.value = ''
+  closeMatrixDetail()
+})
+function selectMatrixSearchResult(path: string) {
+  query.value = ''
+  selectIndexedChapter(path)
+}
+function selectMatrixChapter(path: string, event: Event) {
+  selectIndexedChapter(path)
+  if (event.currentTarget instanceof Element) closeChapterPicker(event.currentTarget.closest('details'))
+}
+function closeChapterPicker(picker: HTMLDetailsElement | null) {
+  if (!picker?.open) return
+  picker.open = false
+  picker.querySelector('summary')?.focus()
+}
+function submitMatrixSearch(event: KeyboardEvent) {
+  if (event.isComposing || !query.value.trim() || !matchingChapters.value.length) return
+  event.preventDefault()
+  selectMatrixSearchResult(matchingChapters.value[0].path)
 }
 </script>
 
 <template>
-  <section ref="modules" class="mindmap-modules" aria-label="模块导图">
+  <section ref="modules" class="mindmap-modules" :class="{ 'has-matrix-navigation': mode === 'matrix' }" aria-label="模块导图">
     <Teleport defer to="#mindmap-module-controls">
       <header class="mindmap-modules-header">
         <div class="mindmap-modules-document">
           <AppIcon name="file" :size="20" />
-          <div><strong :title="title">{{ title }}</strong><small>{{ chapters.length }} 个一级节点</small></div>
+          <div><strong :title="title">{{ title }}</strong></div>
         </div>
         <div class="mindmap-modules-controls">
-          <div class="mindmap-modules-modes" role="group" aria-label="模块显示方式">
-            <button type="button" :aria-pressed="mode === 'modules'" @click="setMode('modules')">模块聚合</button>
-            <button type="button" :aria-pressed="mode === 'matrix'" @click="setMode('matrix')">矩阵</button>
-          </div>
           <button class="mindmap-modules-link" type="button" :aria-pressed="split && linked" @click="emit('toggle-link')"><AppIcon name="link" :size="14" />双向联动</button>
         </div>
       </header>
     </Teleport>
+    <div v-if="mode === 'matrix' && active" class="mindmap-matrix-segment-bar">
+      <nav aria-label="矩阵分段">
+        <button v-for="(group, index) in groups" :key="group.start" type="button"
+          :aria-current="activeGroupIndex === index ? 'true' : undefined"
+          :title="group.name" @click="jumpToGroup(index)">
+          第 {{ index + 1 }} 段 <small>({{ group.range }})</small>
+        </button>
+      </nav>
+      <span class="mindmap-matrix-total">共 {{ chapters.length }} 节</span>
+    </div>
+    <div v-if="mode === 'matrix'" class="mindmap-matrix-toolbar">
+      <details v-if="active" class="mindmap-matrix-chapter-picker" @keydown.esc.stop="closeChapterPicker($event.currentTarget as HTMLDetailsElement)">
+        <summary aria-label="选择章节">
+          <span class="mindmap-matrix-chapter-picker-title">{{ currentChapter?.title || '选择章节' }}</span>
+          <small v-if="currentChapter?.time">{{ currentChapter.time }}</small>
+          <AppIcon name="chevron-down" :size="14" />
+        </summary>
+        <nav :key="active.start" class="mindmap-matrix-chapter-menu" aria-label="本段章节">
+          <button v-for="chapter in chapters.slice(active.start, active.end)" :key="chapter.path" type="button"
+            :aria-current="chapter.path === currentChapter?.path ? 'true' : undefined"
+            @click="selectMatrixChapter(chapter.path, $event)">
+            <span>{{ chapter.title }}</span>
+            <small v-if="chapter.time">{{ chapter.time }}</small>
+          </button>
+        </nav>
+      </details>
+      <div class="mindmap-matrix-search" @keydown.esc.stop="query = ''">
+        <input v-model="query" type="search" aria-label="搜索章节标题" :placeholder="`搜索全部 ${chapters.length} 个标题`"
+          @keydown.enter="submitMatrixSearch" />
+        <nav v-if="query.trim()" class="mindmap-matrix-search-results" aria-label="章节搜索结果">
+          <small>{{ chapterListCount }}</small>
+          <button v-for="chapter in matchingChapters" :key="chapter.path" type="button" @click="selectMatrixSearchResult(chapter.path)">
+            {{ chapter.title }} <small v-if="chapter.time">{{ chapter.time }}</small>
+          </button>
+          <span v-if="!matchingChapters.length">没有匹配的章节</span>
+        </nav>
+      </div>
+    </div>
     <div class="mindmap-modules-workspace" :class="{ 'is-split': split, 'is-matrix': mode === 'matrix' }"
       :style="mode === 'matrix' ? { '--matrix-sidebar-ratio': matrixSidebarWidth / 100 } : undefined">
       <ResizeHandle v-if="mode === 'matrix'" class="mindmap-matrix-divider" :value="matrixSidebarWidth"
@@ -328,16 +381,10 @@ function setMode(value: ModuleDisplayMode) {
         title="向左拖宽内容栏，双击恢复默认宽度" @resize="matrixSidebarWidth = $event" @commit="saveMatrixSidebarWidth">
         <span aria-hidden="true" />
       </ResizeHandle>
-      <aside class="mindmap-modules-index" :class="{ 'has-matrix-detail': mode === 'matrix' && summary }"
-        :aria-label="mode === 'matrix' ? '矩阵侧栏' : '一级节点索引'">
-        <button v-if="mode === 'matrix'" type="button" class="mindmap-matrix-index-toggle" :aria-expanded="indexOpen"
-          :aria-controls="matrixIndexId" @click="indexOpen = !indexOpen">
-          <AppIcon :name="indexOpen ? 'chevron-down' : 'chevron-right'" :size="13" />
-          章节索引
-        </button>
-        <div v-show="mode !== 'matrix' || indexOpen" :id="matrixIndexId" class="mindmap-modules-index-body">
+      <aside v-if="mode !== 'matrix'" class="mindmap-modules-index" aria-label="一级节点索引">
+        <div class="mindmap-modules-index-body">
           <label class="mindmap-modules-index-search">
-            <span v-if="mode !== 'matrix'">一级节点索引</span>
+            <span>一级节点索引</span>
             <input v-model="query" type="search" aria-label="搜索章节标题" :placeholder="`搜索全部 ${chapters.length} 个标题`" />
           </label>
           <div class="mindmap-modules-index-lists">
@@ -346,55 +393,37 @@ function setMode(value: ModuleDisplayMode) {
               <button v-for="(group, index) in groups" :key="group.start" type="button" :aria-current="index === activeGroupIndex ? 'true' : undefined"
                 :title="group.name" @click="jumpToGroup(index)"><small>{{ group.range }}</small><span>{{ group.name }}</span></button>
             </nav>
-            <h3 class="mindmap-modules-chapter-heading">{{ query.trim() ? '搜索结果' : '本段章节' }}</h3>
-            <nav class="mindmap-modules-chapters" aria-label="章节快跳" tabindex="0">
+            <h3 class="mindmap-modules-chapter-heading">
+              <span>{{ query.trim() ? '搜索结果' : '本段章节' }}</span>
+              <small class="mindmap-modules-chapter-count">{{ chapterListCount }}</small>
+            </h3>
+            <nav ref="chapterList" class="mindmap-modules-chapters" aria-label="章节快跳" tabindex="0">
               <button v-for="chapter in matchingChapters" :key="chapter.path" type="button"
                 :aria-current="chapters[selectedIndex]?.path === chapter.path ? 'true' : undefined"
                 :title="chapter.node.label"
                 @click="selectIndexedChapter(chapter.path)">
-                <span>{{ chapter.title }}</span>
+                <span class="mindmap-modules-chapter-title">{{ chapter.title }}</span>
                 <span v-if="chapter.time" class="mindmap-modules-chapter-time">{{ chapter.time }}</span>
               </button>
               <small v-if="query.trim() && !matchingChapters.length">没有匹配的章节</small>
             </nav>
           </div>
         </div>
-        <section v-if="mode === 'matrix'" v-show="summary" :id="summaryPanelId" class="mindmap-matrix-detail" aria-label="卡片内容">
-          <template v-if="summary">
-            <div class="mindmap-matrix-detail-heading">
-              <strong>卡片内容</strong>
-              <div v-if="summaryIndex >= 0" class="mindmap-matrix-detail-navigation" role="group" aria-label="本段详情翻阅">
-                <button type="button" class="text-button" :disabled="summaryIndex === 0" @click="stepMatrixSummary(-1)">上一条</button>
-                <span aria-live="polite">{{ summaryIndex + 1 }} / {{ matrixSummaries.length }}</span>
-                <button type="button" class="text-button" :disabled="summaryIndex + 1 === matrixSummaries.length" @click="stepMatrixSummary(1)">下一条</button>
-              </div>
-              <button v-if="summary.regionId" type="button" class="text-button" @click="emit('jump-to-source', summary.regionId)">定位原文</button>
-              <button type="button" class="text-button mindmap-matrix-detail-close" aria-label="收起卡片内容" title="收起卡片内容" @click="closeMatrixDetail">×</button>
-            </div>
-            <div class="mindmap-matrix-detail-title" :title="summary.title">{{ summary.title }}</div>
-            <TextSelectionSurface :key="summary.path" class="mindmap-matrix-detail-scroll" tabindex="0" role="region" aria-label="正文">
-            <MarkdownContent v-if="summary.html" class="tree-summary-markdown" :html="summary.html" :resolve-url="resolveUrl" preview-images
-                @click.capture="openDetailLink" @open-image="emit('open-image', $event)" />
-            <MarkdownContent v-else class="tree-summary-markdown" :source="summary.source" :resolve-url="resolveUrl" preview-images
-                @click.capture="openDetailLink" @open-image="emit('open-image', $event)" />
-            </TextSelectionSurface>
-          </template>
-        </section>
       </aside>
       <div v-if="active" class="mindmap-modules-main">
-        <div class="mindmap-modules-canvas">
+        <div ref="matrixCanvas" class="mindmap-modules-canvas">
           <slot :positions="positions" :matrix="mode === 'matrix'" :title="active.name" :range="active.range" :summary-panel="summaryPanel"
             :matrix-expanded="matrixExpanded" :set-matrix-expanded="setMatrixExpanded" :matrix-chapter-controls="matrixChapterControls" />
         </div>
-        <div class="mindmap-modules-footer-spacer" aria-hidden="true"></div>
-        <Teleport to=".app-shell">
+        <div v-if="mode !== 'matrix'" class="mindmap-modules-footer-spacer" aria-hidden="true"></div>
+        <Teleport v-if="mode !== 'matrix'" to=".app-shell">
           <footer ref="footer" class="mindmap-modules-footer">
             <div class="mindmap-modules-footer-info">
               <span class="mindmap-modules-position" aria-live="polite">
                 <span>本段 <strong>{{ active.range }}</strong></span>
                 <span>第 <strong>{{ activeIndex + 1 }}</strong> / {{ chapters.length }} 章</span>
               </span>
-              <button v-if="expanded && remaining && mode !== 'matrix'" type="button" class="mindmap-module-more"
+              <button v-if="expanded && remaining" type="button" class="mindmap-module-more"
                 :aria-expanded="showAll" @click="showAll = !showAll">
                 {{ showAll ? '收起额外章节' : `显示其余 ${remaining} 章` }}
                 <AppIcon :name="showAll ? 'chevron-up' : 'chevron-down'" :size="12" />
@@ -409,6 +438,37 @@ function setMode(value: ModuleDisplayMode) {
           </footer>
         </Teleport>
       </div>
+      <aside v-if="mode === 'matrix'" class="mindmap-modules-index mindmap-matrix-reading" aria-label="章节详情">
+        <section v-if="currentChapter" :id="summaryPanelId" class="mindmap-matrix-detail">
+            <div class="mindmap-matrix-detail-heading">
+              <div class="mindmap-matrix-detail-navigation" role="group" aria-label="章节翻阅">
+                <button type="button" class="text-button" :disabled="activeIndex === 0" @click="stepMatrixChapter(-1)">上一章</button>
+                <span aria-live="polite">{{ activeIndex + 1 }} / {{ chapters.length }}</span>
+                <button type="button" class="text-button" :disabled="activeIndex + 1 === chapters.length" @click="stepMatrixChapter(1)">下一章</button>
+              </div>
+              <button v-if="detailRegionId" type="button" class="text-button" @click="emit('jump-to-source', detailRegionId)">定位原文</button>
+              <small v-else>此章节没有对应的原文位置</small>
+            </div>
+            <TextSelectionSurface :key="summary?.path ?? currentChapter.path" class="mindmap-matrix-detail-scroll" tabindex="0" role="region" aria-label="正文">
+              <header class="region-heading">
+                <div class="region-content">
+                  <h3>{{ currentChapter.title }}</h3>
+                </div>
+              </header>
+              <small v-if="currentChapter.time" class="mindmap-matrix-reading-time">{{ currentChapter.time }}</small>
+              <button v-if="summary" type="button" class="text-button mindmap-matrix-all-details" @click="closeMatrixDetail">查看本章全部内容</button>
+              <article v-for="entry in displayedDetails" :key="entry.path" class="mindmap-matrix-reading-entry region-content">
+                <h4 v-if="entry.title !== currentChapter.title">{{ entry.title }}</h4>
+                <MarkdownContent :html="entry.html" :source="entry.html === undefined ? entry.source : undefined" :resolve-url="resolveUrl" preview-images
+                  @click.capture="openDetailLink" @open-image="emit('open-image', $event)" />
+              </article>
+              <ul v-if="!displayedDetails.length && currentChapter.node.children.length" class="mindmap-matrix-reading-outline">
+                <li v-for="(child, index) in currentChapter.node.children" :key="index">{{ child.label }}</li>
+              </ul>
+              <p v-else-if="!displayedDetails.length" class="mindmap-matrix-reading-empty">本章暂无详情</p>
+            </TextSelectionSurface>
+        </section>
+      </aside>
     </div>
   </section>
 </template>
@@ -452,15 +512,6 @@ function setMode(value: ModuleDisplayMode) {
 .mindmap-modules-document strong { overflow: hidden; font: 600 13px/1.35 var(--ui-font); text-overflow: ellipsis; white-space: nowrap; }
 .mindmap-modules-document small { flex: none; color: var(--muted); font: 11px/1.35 var(--ui-font); font-variant-numeric: tabular-nums; }
 .mindmap-modules-controls { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; max-width: 100%; }
-.mindmap-modules-modes {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--module-paper);
-}
 .mindmap-modules :is(button,input) { font: inherit; color: inherit; }
 .mindmap-modules button:focus-visible,.mindmap-modules input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .mindmap-modules-controls button,.mindmap-modules-footer button {
@@ -468,11 +519,6 @@ function setMode(value: ModuleDisplayMode) {
   border: 0; border-radius: 6px; background: transparent; font-size: 12px; cursor: pointer;
 }
 .mindmap-modules :is(button[aria-pressed="true"],button[aria-current="true"]) { background: var(--accent-soft); color: var(--accent); }
-.mindmap-modules-modes button[aria-pressed="true"] {
-  background: var(--surface-raised);
-  box-shadow: inset 0 0 0 1px var(--border);
-  font-weight: 650;
-}
 .mindmap-modules-controls .mindmap-modules-link { border: 1px solid var(--border); }
 .mindmap-modules-link[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
 .mindmap-modules-controls button:hover:not([aria-pressed="true"]) { background: var(--accent-soft); }
@@ -488,26 +534,164 @@ function setMode(value: ModuleDisplayMode) {
   grid-template-columns: minmax(0, 1fr) var(--module-index-width);
   grid-template-areas: "canvas index";
 }
-.mindmap-modules-workspace.is-matrix { --module-index-width: clamp(235px, 30%, 400px); }
+.mindmap-modules-workspace.is-matrix { --module-index-width: clamp(300px, 34%, 480px); }
+.mindmap-matrix-segment-bar {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 12px;
+  padding: 5px 14px;
+  border-block-end: 1px solid var(--border);
+  background: var(--module-paper);
+  font: 12px/1.4 var(--ui-font);
+}
+.mindmap-matrix-segment-bar nav {
+  display: flex;
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  gap: 3px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.mindmap-matrix-segment-bar button {
+  flex: none;
+  min-block-size: 28px;
+  padding: 3px 8px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.mindmap-matrix-segment-bar button[aria-current="true"] {
+  border-color: var(--border);
+  background: var(--surface-raised);
+  color: var(--ink);
+}
+.mindmap-matrix-segment-bar button:hover { background: var(--accent-soft); }
+.mindmap-matrix-segment-bar button:focus-visible { outline-offset: -2px; }
+.mindmap-matrix-segment-bar small, .mindmap-matrix-total { font: 11px/1.4 var(--mono); }
+.mindmap-matrix-total { flex: none; color: var(--muted); white-space: nowrap; }
+.mindmap-matrix-toolbar {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 8px;
+  padding: 9px 14px;
+  border-block-end: 1px solid var(--border);
+  background: color-mix(in srgb, var(--module-paper) 74%, var(--surface-raised));
+}
+.mindmap-matrix-toolbar :is(select, input) {
+  min-width: 0;
+  padding: 6px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-raised);
+  color: var(--ink);
+  font: 13px var(--ui-font);
+}
+.mindmap-matrix-chapter-picker {
+  position: relative;
+  flex: 1 1 360px;
+  min-width: 220px;
+  max-width: min(560px, 58%);
+}
+.mindmap-matrix-chapter-picker summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 31px;
+  padding: 6px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-raised);
+  cursor: pointer;
+  list-style: none;
+}
+.mindmap-matrix-chapter-picker summary::-webkit-details-marker { display: none; }
+.mindmap-matrix-chapter-picker summary > :last-child { flex: none; margin-inline-start: auto; color: var(--muted); }
+.mindmap-matrix-chapter-picker-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mindmap-matrix-chapter-picker summary small { flex: none; color: var(--muted); font: 11px var(--mono); }
+.mindmap-matrix-chapter-picker[open] summary { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 12%, transparent); }
+.mindmap-matrix-chapter-menu {
+  position: absolute;
+  inset: calc(100% + 5px) 0 auto;
+  z-index: 10;
+  display: grid;
+  gap: 2px;
+  max-height: min(430px, 62cqb);
+  overflow: auto;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-raised);
+  box-shadow: 0 12px 28px color-mix(in srgb, var(--ink) 16%, transparent);
+}
+.mindmap-matrix-chapter-menu button {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink);
+  font: 12px/1.35 var(--ui-font);
+  text-align: start;
+  cursor: pointer;
+}
+.mindmap-matrix-chapter-menu button span { min-width: 0; overflow-wrap: anywhere; }
+.mindmap-matrix-chapter-menu button small { flex: none; margin-inline-start: auto; color: var(--muted); font: 11px var(--mono); }
+.mindmap-matrix-chapter-menu button:hover,
+.mindmap-matrix-chapter-menu button[aria-current="true"] { background: var(--accent-soft); color: var(--accent); }
+.mindmap-matrix-search { position: relative; flex: 1 1 260px; min-width: 0; max-width: 360px; margin-inline-start: auto; }
+.mindmap-matrix-search input { width: 100%; }
+.mindmap-matrix-search-results {
+  position: absolute;
+  inset: calc(100% + 4px) 0 auto;
+  z-index: 5;
+  display: none;
+  max-block-size: min(320px, 45cqb);
+  overflow: auto;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-raised);
+  box-shadow: 0 5px 16px color-mix(in srgb, var(--ink) 12%, transparent);
+}
+.mindmap-matrix-search:focus-within .mindmap-matrix-search-results { display: grid; }
+.mindmap-matrix-search-results button { padding: 7px; border-radius: 4px; text-align: start; }
+.mindmap-matrix-search-results button:hover { background: var(--accent-soft); }
+.mindmap-matrix-search-results small { color: var(--muted); }
 .mindmap-matrix-divider { display: none; }
 @container (min-width: 630px) {
+  .mindmap-modules.has-matrix-navigation { block-size: 100cqb; }
   .mindmap-modules-workspace.is-matrix {
     --matrix-divider-width: 12px;
     --module-index-width: calc((100% - var(--matrix-divider-width)) * var(--matrix-sidebar-ratio));
     grid-template-columns: minmax(0, 1fr) var(--matrix-divider-width) var(--module-index-width);
     grid-template-areas: "canvas divider index";
+    flex: 1 1 auto;
+    min-block-size: 280px;
+    grid-template-rows: minmax(0, 1fr);
   }
-  .mindmap-modules-workspace.is-matrix > .mindmap-modules-main { border-inline-end: 0; }
+  .is-matrix > .mindmap-matrix-reading {
+    align-self: stretch;
+    block-size: auto;
+    max-block-size: none;
+    inset-inline-start: 0;
+  }
+  .mindmap-modules-workspace.is-matrix > .mindmap-modules-main { min-height: 0; border-inline-end: 0; }
   .mindmap-matrix-divider {
     grid-area: divider;
-    position: sticky;
-    inset-block-start: 0;
-    inset-inline-start: calc(100% - var(--module-index-width) - var(--matrix-divider-width));
+    position: relative;
     z-index: 2;
     display: grid;
     place-items: center;
-    align-self: start;
-    block-size: 100cqb;
+    align-self: stretch;
     border-inline-start: 1px solid var(--border);
     cursor: col-resize;
     touch-action: none;
@@ -542,8 +726,6 @@ function setMode(value: ModuleDisplayMode) {
 }
 .mindmap-modules-index-search { flex: none; padding: 14px 12px 10px; border-block-end: 1px solid var(--border); }
 .mindmap-modules-index-body { display: flex; flex: 1 1 auto; flex-direction: column; min-block-size: 0; overflow: hidden; }
-.has-matrix-detail .mindmap-modules-index-body { flex: 0 1 36%; }
-.is-matrix .mindmap-modules-index-search { padding-block: 8px; }
 .mindmap-modules-index-lists { display: flex; flex: 1 1 auto; flex-direction: column; min-block-size: 0; overflow: hidden; padding: 8px 10px 12px; }
 .mindmap-modules-index label { display: grid; gap: 6px; font: 600 13px/1.4 var(--ui-font); }
 .mindmap-modules-index input {
@@ -570,37 +752,77 @@ function setMode(value: ModuleDisplayMode) {
 .mindmap-modules-index nav button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mindmap-modules-index nav button small { padding: 3px 0; border-radius: 4px; background: var(--surface-raised); color: var(--muted); text-align: center; font: 11px var(--mono); }
 .mindmap-modules-index .mindmap-modules-chapter-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
   flex: none;
   margin-block-start: 8px;
   border-block-start: 1px solid var(--border);
   padding-block-start: 7px;
 }
+.mindmap-modules-chapter-count {
+  flex: none;
+  color: var(--muted);
+  font: 11px/1.4 var(--mono);
+  font-weight: 400;
+  white-space: nowrap;
+}
 .mindmap-modules-index .mindmap-modules-chapters { flex: 1 1 0; }
+.mindmap-modules-index .mindmap-modules-chapters {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 4px 8px;
+}
 .mindmap-modules-chapters:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.mindmap-modules-index .mindmap-modules-chapters button { grid-template-columns: minmax(0, 1fr) auto; }
-.mindmap-modules-chapter-time { color: var(--muted); font: 11px/1.4 var(--mono); }
+.mindmap-modules-index .mindmap-modules-chapters button {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  min-height: 50px;
+  gap: 2px;
+  padding: 7px 9px;
+  border: 1px solid transparent;
+}
+.mindmap-modules-index .mindmap-modules-chapters button:hover {
+  border-color: color-mix(in srgb, var(--accent) 22%, var(--border));
+  background: color-mix(in srgb, var(--accent-soft) 70%, transparent);
+}
+.mindmap-modules-index .mindmap-modules-chapters button[aria-current="true"] {
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--border));
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.mindmap-modules-chapters .mindmap-modules-chapter-title {
+  display: block;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+.mindmap-modules-chapter-time {
+  display: block;
+  align-self: flex-start;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--surface-raised);
+  color: var(--muted);
+  font: 11px/1.4 var(--mono);
+  white-space: nowrap;
+}
 .mindmap-modules-chapters [aria-current="true"] .mindmap-modules-chapter-time { color: inherit; }
 .mindmap-modules-main { grid-area: canvas; display: flex; min-width: 0; flex-direction: column; border-inline-start: 1px solid var(--border); background: var(--module-canvas); }
 :is(.is-split, .is-matrix) > .mindmap-modules-index { inset-inline-start: calc(100% - var(--module-index-width)); }
 :is(.is-split, .is-matrix) > .mindmap-modules-main { border-inline-start: 0; border-inline-end: 1px solid var(--border); }
-.mindmap-matrix-index-toggle {
-  display: flex;
-  align-items: center;
-  flex: none;
-  gap: 7px;
-  min-height: 38px;
-  padding: 6px 12px;
-  border: 0;
-  border-block-end: 1px solid var(--border);
-  background: var(--module-paper);
-  font-size: 13px;
-  font-weight: 600;
-  text-align: start;
-  cursor: pointer;
+.mindmap-modules-workspace.is-matrix > .mindmap-matrix-reading {
+  position: relative;
+  inset: auto;
+  align-self: stretch;
+  block-size: auto;
+  min-block-size: 0;
+  max-block-size: none;
 }
-.mindmap-matrix-index-toggle:hover { background: var(--accent-soft); }
-.mindmap-matrix-index-toggle:focus-visible { outline-offset: -2px; }
-.mindmap-modules-index.has-matrix-detail { block-size: 100cqb; }
 .mindmap-matrix-detail,
 .mindmap-matrix-detail-scroll { min-block-size: 0; }
 .mindmap-matrix-detail {
@@ -622,24 +844,15 @@ function setMode(value: ModuleDisplayMode) {
   font-size: 13px;
 }
 .mindmap-matrix-detail-heading button { color: var(--accent); font-size: 12px; }
-.mindmap-matrix-detail-heading strong { margin-inline-end: auto; }
 .mindmap-matrix-detail-navigation { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .mindmap-matrix-detail-navigation span { color: var(--muted); font: 11px/1.4 var(--mono); }
 .mindmap-matrix-detail-navigation button:disabled { opacity: .45; cursor: default; }
-.mindmap-matrix-detail-heading .mindmap-matrix-detail-close { min-width: 28px; font-size: 19px; line-height: 1; }
-.mindmap-matrix-detail-title {
-  flex: none;
-  padding: 10px 12px 9px;
-  border-block-end: 1px solid var(--border);
-  color: var(--ink);
-  font-size: 14px;
-  font-weight: 650;
-  line-height: 1.45;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  text-wrap: pretty;
-}
-.mindmap-matrix-detail-scroll { overflow: auto; overscroll-behavior: contain; padding: 12px; overflow-wrap: anywhere; }
+.mindmap-matrix-detail-heading > small { color: var(--muted); }
+.mindmap-matrix-detail-scroll { overflow: auto; overscroll-behavior: contain; padding: 18px clamp(14px, 2.2cqi, 32px); overflow-wrap: anywhere; }
+.mindmap-matrix-reading-time { display: block; margin-block-start: 5px; color: var(--muted); font-family: var(--mono); }
+.mindmap-matrix-reading-entry { margin-block-start: 16px; border-block-start: 1px solid var(--border); padding-block-start: 12px; }
+.mindmap-matrix-reading-empty, .mindmap-matrix-all-details { margin-block-start: 12px; color: var(--muted); }
+.is-matrix .mindmap-modules-canvas { flex: 1 1 0; min-height: 0; overflow: auto; overscroll-behavior: contain; background-image: none; }
 .mindmap-modules-canvas {
   flex: 1 0 auto; min-height: 370px; padding: 9px 12px 12px; background-image: radial-gradient(var(--border) .65px, transparent .65px);
   background-size: 18px 18px;
@@ -682,39 +895,62 @@ function setMode(value: ModuleDisplayMode) {
   flex: 0 0 max-content;
 }
 .mindmap-modules-canvas :deep(.is-module .tree-connection-active) { stroke: var(--accent); }
-.mindmap-modules-canvas :deep(.tree-diagram.is-module-matrix) { display: grid; width: 100%; align-items: start; gap: 10px; }
+.mindmap-modules-canvas :deep(.tree-diagram.is-module-matrix) { display: grid; width: 100%; min-height: 0; padding: 0; align-items: start; }
 .mindmap-modules-canvas :deep(.is-module-matrix > .tree-root-children) {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr)); gap: 7px; padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 238px), 1fr));
+  align-items: start;
+  gap: 10px;
+  padding: 0;
 }
 .mindmap-modules-canvas :deep(.is-module-matrix > .tree-root-children > .tree-item) { display: block; grid-column: auto; min-width: 0; }
-.mindmap-modules-canvas :deep(.tree-matrix-current-chapter) {
-  position: sticky;
-  inset-block-start: 0;
-  z-index: 1;
-  box-shadow: 0 2px 5px color-mix(in srgb, var(--ink) 10%, transparent);
+.mindmap-modules-canvas :deep(.is-module-matrix > .tree-root-children > .tree-item > :is(.tree-node-row, .tree-leaf-row)) {
+  border-color: var(--border);
+  border-radius: 6px;
+  background: var(--surface-raised);
 }
-.mindmap-modules-canvas :deep(.tree-node-row > .tree-matrix-chapter-jump) {
-  grid-column: 1 / -1;
-  grid-row: 2;
-  display: flex;
-  justify-content: space-between;
-  gap: 2px;
-  padding: 2px 5px;
-  border-block-start: 1px solid var(--border);
+.mindmap-modules-canvas :deep(.is-module-matrix > .tree-root-children > .tree-matrix-current-chapter > :is(.tree-node-row, .tree-leaf-row)) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 var(--accent);
 }
-.mindmap-modules-canvas :deep(.has-block-preview > .tree-matrix-chapter-jump) { grid-row: 3; }
-.mindmap-modules-canvas :deep(.tree-matrix-chapter-jump button) { min-height: 26px; color: var(--accent); font-size: 12px; white-space: nowrap; }
-.mindmap-modules-canvas :deep(.tree-matrix-chapter-jump button:disabled) { opacity: .4; cursor: default; }
-.mindmap-modules-canvas :deep(.tree-matrix-chapter-meta) {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  padding-inline-start: 7px;
+.mindmap-modules-canvas :deep(.is-module-matrix > .tree-root-children > .tree-item > .tree-node-row:not(.has-block-preview)) {
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-columns: auto;
+  grid-auto-flow: column;
+}
+.mindmap-modules-canvas :deep(.is-module-matrix > .tree-root-children > .tree-item > .has-block-preview) {
+  grid-template-columns: minmax(0, 1fr) repeat(4, auto);
+}
+.mindmap-modules-canvas :deep(.is-module-matrix > .tree-root-children > .tree-item > .tree-node-row > .tree-branch-label) {
+  min-height: 54px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.mindmap-modules-canvas :deep(.is-module-matrix > .tree-root-children > .tree-item > .tree-node-row > :is(.tree-expand-step, .tree-expand-all, .tree-matrix-pin)) {
+  display: inline-grid;
+  place-items: center;
+  align-self: center;
+  inline-size: 28px;
+  min-block-size: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
   color: var(--muted);
-  font-size: 11px;
 }
-.mindmap-modules-canvas :deep(.tree-matrix-chapter-meta button) { margin-inline-start: auto; min-width: 28px; min-height: 26px; }
-.mindmap-modules-canvas :deep(.tree-matrix-chapter-meta button[aria-pressed="true"]) { color: var(--accent); background: var(--accent-soft); }
+.mindmap-modules-canvas :deep(.is-module-matrix .tree-node-row > :is(.tree-expand-step, .tree-expand-all, .tree-matrix-pin):is(:hover, :focus-visible, [aria-pressed="true"])) {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.mindmap-modules-canvas :deep(.is-module-matrix .tree-node-row > button:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.mindmap-modules-canvas :deep(.tree-matrix-detail-count) {
+  display: block;
+  color: var(--muted);
+  font: 11px/1.4 var(--ui-font);
+}
 .mindmap-modules-canvas :deep(.is-module-matrix .tree-node-row),
 .mindmap-modules-canvas :deep(.is-module-matrix .tree-leaf-row) { box-sizing: border-box; width: 100%; min-width: 0; }
 .mindmap-modules-canvas :deep(.is-module-matrix .tree-children) {
@@ -722,7 +958,16 @@ function setMode(value: ModuleDisplayMode) {
   border: 0; border-inline-start: 1px solid color-mix(in srgb, var(--map-line) 58%, transparent);
 }
 .mindmap-modules-canvas :deep(.is-module-matrix .tree-children > .tree-item) {
+  position: relative;
   display: block; min-width: 0; margin: 0; padding: 3px 0;
+}
+.mindmap-modules-canvas :deep(.is-module-matrix .tree-children > .tree-item::before) {
+  position: absolute;
+  inset-block-start: 20px;
+  inset-inline-end: 100%;
+  inline-size: 12px;
+  border-block-start: 1px solid var(--map-line);
+  content: "";
 }
 .mindmap-modules-canvas :deep(.is-module-matrix .tree-connection-canvas) { display: none; }
 .mindmap-modules-footer {
@@ -757,12 +1002,17 @@ function setMode(value: ModuleDisplayMode) {
 .mindmap-modules-footer .mindmap-module-more { border: 1px solid var(--border); color: var(--accent); white-space: nowrap; }
 .mindmap-modules-footer button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 @container (width < 630px) {
+  .mindmap-matrix-toolbar { flex-wrap: wrap; }
+  .mindmap-matrix-chapter-picker, .mindmap-matrix-search { min-width: 0; max-width: 100%; }
   .mindmap-modules-workspace, .mindmap-modules-workspace:is(.is-split, .is-matrix) {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas: "index" "canvas";
   }
   .mindmap-modules-index { max-block-size: min(220px, 42cqb); border-block-end: 1px solid var(--border); }
-  .mindmap-modules-index.has-matrix-detail { max-block-size: min(420px, 65cqb); }
+  .mindmap-modules-workspace.is-matrix { grid-template-areas: "canvas" "index"; }
+  .is-matrix .mindmap-modules-canvas { flex-basis: clamp(150px, 35cqb, 300px); }
+  .mindmap-modules-index.mindmap-matrix-reading { position: static; block-size: auto; max-block-size: none; }
+  .mindmap-matrix-detail-scroll { max-block-size: max(190px, 55cqb); }
   .mindmap-modules-index .mindmap-modules-segments { max-block-size: 12cqb; }
   :is(.is-split, .is-matrix) > .mindmap-modules-index { inset-inline-start: 0; }
   .mindmap-modules-main, :is(.is-split, .is-matrix) > .mindmap-modules-main { border-inline: 0; }

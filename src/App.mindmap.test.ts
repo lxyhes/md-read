@@ -723,7 +723,7 @@ it('selects the radial layout and follows the next chapter onto another page', a
     tab.click()
     await nextTick()
     const layout = host.querySelector<HTMLSelectElement>('[aria-label="导图布局"]')!
-    expect([...layout.options].map(option => option.textContent)).toEqual(['主题簇地图', '放射总览', '左右布局', '知识关系图（试用）', '模块导图'])
+    expect([...layout.options].map(option => option.textContent)).toEqual(['主题簇地图', '放射总览', '左右布局', '知识关系图（试用）', '模块聚合', '矩阵'])
     layout.value = 'radial'
     layout.dispatchEvent(new Event('change', { bubbles: true }))
     const pageNodes = () => [...host.querySelectorAll<HTMLElement>('.is-radial [data-radial-slot] [data-mindmap-node]')]
@@ -837,7 +837,8 @@ it('opens a large document by module, jumps globally, and links the source view 
   const pinia = createPinia()
   const store = useReaderStore(pinia)
   vi.spyOn(store, 'bootstrap').mockResolvedValue()
-  const source = ['# 大文档', ...Array.from({ length: 86 }, (_, index) => `## 主题 ${index + 1}`)].join('\n\n')
+  const source = ['# 大文档', ...Array.from({ length: 86 }, (_, index) =>
+    `## 主题 ${index + 1}${index === 71 ? '\n\n第 72 章的正文示例。\n\n- 第一条笔记\n- 第二条笔记' : ''}`)].join('\n\n')
   await store.addOpenedFiles([{ path: 'large-map.md', source }], { persist: false })
   const host = document.body.appendChild(document.createElement('div'))
   const app = createApp(App).use(pinia)
@@ -851,8 +852,11 @@ it('opens a large document by module, jumps globally, and links the source view 
     await vi.waitFor(() => expect(onCanvas()).toHaveLength(7))
     expect(host.querySelectorAll('[aria-label="章节快跳"] button')).toHaveLength(18)
     expect(host.querySelector<HTMLSelectElement>('[aria-label="导图布局"]')?.value).toBe('modules')
-    const modeGroup = host.querySelector('[aria-label="模块显示方式"]')!
-    expect([...modeGroup.querySelectorAll('button')].map(item => item.textContent?.trim())).toEqual(['模块聚合', '矩阵'])
+    const layout = host.querySelector<HTMLSelectElement>('[aria-label="导图布局"]')!
+    const setLayout = (value: string) => {
+      layout.value = value
+      layout.dispatchEvent(new Event('change', { bubbles: true }))
+    }
     expect(button('双向联动').getAttribute('aria-pressed')).toBe('false')
     expect(host.querySelectorAll('[aria-label="模块和章节范围"] button')).toHaveLength(5)
 
@@ -873,10 +877,42 @@ it('opens a large document by module, jumps globally, and links the source view 
     match.click()
     await vi.waitFor(() => expect(currentNode()).toBe('0.76'))
     expect(host.querySelector('.mindmap-modules-position')?.textContent).toContain('73–86')
-    button('矩阵').click()
+    setLayout('matrix')
     await vi.waitFor(() => expect(onCanvas()).toHaveLength(14))
     expect(host.querySelector('.tree-diagram.is-module-matrix')).not.toBeNull()
-    button('模块聚合').click()
+    expect(host.querySelector('[aria-label="章节快跳"]')).toBeNull()
+    const chapterPicker = host.querySelector<HTMLElement>('summary[aria-label="选择章节"]')!
+    expect(chapterPicker.textContent).toContain('主题 77')
+    const segments = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="矩阵分段"] button')]
+    expect(segments).toHaveLength(5)
+    expect(segments[4].getAttribute('aria-current')).toBe('true')
+    segments[0].click()
+    await vi.waitFor(() => {
+      expect(segments[0].getAttribute('aria-current')).toBe('true')
+      expect(chapterPicker.textContent).toContain('主题 1')
+      expect(host.querySelectorAll('[aria-label="本段章节"] button')).toHaveLength(18)
+    })
+    const matrixSearch = host.querySelector<HTMLInputElement>('input[aria-label="搜索章节标题"]')!
+    matrixSearch.value = '主题 72'
+    matrixSearch.dispatchEvent(new Event('input', { bubbles: true }))
+    await nextTick()
+    matrixSearch.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await vi.waitFor(() => {
+      expect(chapterPicker.textContent).toContain('主题 72')
+      expect(currentNode()).toBe('0.71')
+      expect(segments[3].getAttribute('aria-current')).toBe('true')
+      expect(host.querySelector('[aria-label="章节详情"] .region-content p')?.textContent).toBe('第 72 章的正文示例。')
+      expect(host.querySelector('[aria-label="章节详情"] .region-heading .region-content h3')?.textContent).toBe('主题 72')
+      expect(host.querySelectorAll('[aria-label="章节详情"] .region-content > div > ul > li')).toHaveLength(2)
+      expect(matrixSearch.value).toBe('')
+    })
+    button('下一章').click()
+    await vi.waitFor(() => {
+      expect(chapterPicker.textContent).toContain('主题 73')
+      expect(currentNode()).toBe('0.72')
+      expect(host.querySelector('[aria-label="章节详情"] h3')?.textContent).toBe('主题 73')
+    })
+    setLayout('modules')
     await vi.waitFor(() => expect(onCanvas()).toHaveLength(7))
     expect(host.querySelector('.mindmap-modules-position')?.textContent).toContain('73–86')
 

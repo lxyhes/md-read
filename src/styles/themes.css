@@ -3066,26 +3066,18 @@ body.is-resizing-outline * {
   background: color-mix(in srgb, var(--surface-raised) 96%, var(--accent));
   box-shadow: 0 2px 8px color-mix(in srgb, var(--ink) 12%, transparent);
 }
-/* Matrix card content keeps the same dimensions even when the panel is resized. */
-.mindmap-matrix-detail .table-scroll {
-  overflow: visible !important;
-}
-.mindmap-matrix-detail .table-scroll > table {
-  width: max(100%, 860px);
-  min-width: 860px;
-  table-layout: fixed;
-}
-.mindmap-matrix-detail .table-scroll :is(th, td):first-child {
-  width: 180px !important;
-  min-width: 180px !important;
-}
-.mindmap-matrix-detail .table-scroll thead th {
-  position: sticky !important;
-  top: 0 !important;
-  z-index: 2;
-}
 .tree-summary-markdown th { color: var(--accent); font: 600 11px var(--ui-font); }
-.tree-summary-markdown img { max-width: 100%; height: auto; border-radius: 5px; cursor: zoom-in; }
+.tree-summary-markdown img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  max-height: calc(var(--summary-max-height, 640px) - 78px);
+  height: auto;
+  margin-inline: auto;
+  border-radius: 5px;
+  object-fit: contain;
+  cursor: zoom-in;
+}
 .markdown-image-preview {
   max-width: 100%;
   padding: 0;
@@ -3285,6 +3277,19 @@ body.is-resizing-outline * {
 }
 .has-mindmap-controls .reader-mindmap-options { flex-wrap: wrap; max-width: 100%; margin-inline-start: 0; }
 .has-mindmap-controls .reader-mindmap-layout { max-width: 100%; }
+.reader-mindmap-canvas-actions { position: relative; font: 12px var(--ui-font); }
+.reader-mindmap-canvas-actions summary { padding: 5px; cursor: pointer; }
+.reader-mindmap-canvas-actions-menu {
+  position: absolute;
+  inset: 100% auto auto 0;
+  z-index: 5;
+  display: grid;
+  min-width: max-content;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-raised);
+}
 .has-mindmap-controls .reader-mindmap-edit-actions {
   flex: 0 1 auto;
   column-gap: 8px;

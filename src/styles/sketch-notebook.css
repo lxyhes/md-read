@@ -24,7 +24,7 @@
   --notebook-paper-size: 22px 22px, auto;
 }
 
-.app-shell.theme-sketch-notebook:not(.is-editor-studio) .reader-viewport:not(.reader-mindmap-scroll) {
+.app-shell.theme-sketch-notebook:not(.is-editor-studio) :is(.reader-viewport:not(.reader-mindmap-scroll), .mindmap-matrix-detail-scroll) {
   background: var(--notebook-paper), var(--surface-raised) !important;
   background-size: var(--notebook-paper-size) !important;
 }
@@ -42,7 +42,8 @@
   background-size: var(--notebook-paper-size);
 }
 
-.app-shell.theme-sketch-notebook .reader-content .region-block.region-heading .region-content :is(h1, h2, h3, h4, h5, h6),
+.app-shell.theme-sketch-notebook .reader-content .region-heading .region-content :is(h1, h2, h3, h4, h5, h6),
+.app-shell.theme-sketch-notebook .reader-content .mindmap-matrix-reading-entry > h4,
 .theme-preview-sketch-notebook :is(h4, h5) {
   width: fit-content;
   max-width: 100%;
@@ -62,6 +63,7 @@
 }
 
 .app-shell.theme-sketch-notebook .reader-content .region-heading .region-content :is(h1, h2, h3, h4, h5, h6)::after,
+.app-shell.theme-sketch-notebook .reader-content .mindmap-matrix-reading-entry > h4::after,
 .theme-preview-sketch-notebook :is(h4, h5)::after {
   position: absolute;
   z-index: -1;
@@ -104,7 +106,7 @@
   box-shadow: 2px 2px var(--notebook-panel-shadow);
 }
 
-.app-shell.theme-sketch-notebook .reader-content .region-block.region-heading .region-content h3 {
+.app-shell.theme-sketch-notebook .reader-content .region-heading .region-content h3 {
   padding-inline: .55em;
   font-size: 1.46em;
   line-height: 1.33;
@@ -116,6 +118,7 @@
 }
 
 .app-shell.theme-sketch-notebook .reader-content .region-heading .region-content :is(h4, h5, h6)::after,
+.app-shell.theme-sketch-notebook .reader-content .mindmap-matrix-reading-entry > h4::after,
 .theme-preview-sketch-notebook h5::after {
   inset-block: 50% .07em;
   background: linear-gradient(179deg, var(--notebook-blue) 20%, var(--notebook-blue) 88%, transparent);
@@ -152,7 +155,7 @@
   content: "";
 }
 
-.app-shell.theme-sketch-notebook .reader-content .region-list .region-content > div > :is(ul, ol),
+.app-shell.theme-sketch-notebook .reader-content :is(.region-list .region-content, .mindmap-matrix-reading-entry.region-content) > div > :is(ul, ol),
 .theme-preview-sketch-notebook .notebook-preview-list {
   margin-block: 0 !important;
   padding: .62em .95em .63em 2.15em !important;
@@ -167,7 +170,7 @@
   background: color-mix(in srgb, var(--notebook-yellow) 32%, var(--surface-raised));
 }
 
-.app-shell.theme-sketch-notebook .reader-content .region-list .region-content li :is(ul, ol) {
+.app-shell.theme-sketch-notebook .reader-content :is(.region-list .region-content, .mindmap-matrix-reading-entry.region-content) li :is(ul, ol) {
   margin-block: .28em .4em;
   margin-inline-start: .14em;
   padding-inline-start: 1.45em;

@@ -27,9 +27,6 @@ type MatrixChapterControls = {
   current?: string
   pinned: ReadonlySet<string>
   togglePin: (path: string) => void
-  hasPrevious: boolean
-  hasNext: boolean
-  step: (direction: -1 | 1) => void
 }
 const props = defineProps<{ node: AsciiTreeNode; root?: boolean; rootTitle?: string; modulePositions?: readonly number[]; moduleRange?: string; moduleMatrix?: boolean; moduleChapter?: boolean; matrixChapterControls?: MatrixChapterControls; summaryPanel?: SummaryPanel; depth?: number; compact?: boolean; directory?: boolean; horizontal?: boolean; balanced?: boolean; clustered?: boolean; radial?: boolean; resolveUrl?: MarkdownUrlResolver; expandRequest?: BranchExpansion; nodePath?: string; navigation?: MindmapNavigation; copyText?: string }>()
 const emit = defineEmits<{ 'open-link': [url: string]; 'open-image': [image: HTMLImageElement]; 'select-node': [path: string]; 'jump-to-source': [regionId: string] }>()
@@ -401,10 +398,10 @@ const positionSummary = (canvas: HTMLElement | null, event?: Event) => {
   const gap = 10
   const rightStart = targetRect.right + gap
   const openOnRight = Boolean(target.closest('.mindmap-modules'))
-  const maxWidth = Math.max(0, Math.min(summaryHasTable.value ? 900 : 560, bounds.right - bounds.left))
+  const maxWidth = Math.max(0, Math.min(summaryHasTable.value ? 1000 : 720, bounds.right - bounds.left))
   const rightSpace = bounds.right - Math.max(bounds.left, rightStart)
   const width = openOnRight ? Math.min(maxWidth, Math.max(320, rightSpace)) : maxWidth
-  const maxHeight = Math.max(0, Math.min(640, window.innerHeight * 0.72, bounds.bottom - bounds.top))
+  const maxHeight = Math.max(0, Math.min(780, window.innerHeight * 0.86, bounds.bottom - bounds.top))
   panel.style.visibility = width && maxHeight ? '' : 'hidden'
   if (!width || !maxHeight) return
 
@@ -475,7 +472,7 @@ watch([summaryOpen, () => props.summaryPanel?.id], ([open, docked], _, onCleanup
 <template>
   <div v-if="root" class="tree-diagram" :class="{ 'is-compact': compact, 'is-directory': directory, 'is-horizontal': horizontal, 'is-balanced': balanced, 'is-clustered': clustered, 'is-radial': radial, 'is-module': moduleOverview, 'is-module-matrix': moduleMatrix }"
     :style="clustered ? { '--cluster-count': Math.max(1, chapterClusters.length) } : undefined">
-    <div class="tree-root-column" :class="{ 'has-intro': !moduleOverview && rootIntro && expanded }">
+    <div v-if="!moduleMatrix" class="tree-root-column" :class="{ 'has-intro': !moduleOverview && rootIntro && expanded }">
       <div class="tree-root-row" :class="{ 'has-branch-toggle': navigation && !moduleOverview, 'has-expand-all': canExpandAll && !moduleOverview, 'has-copy': copyText }">
         <button ref="rootButton" class="tree-root" :class="{ collapsed: !expanded, 'is-mindmap-selected': selected }" type="button" :data-mindmap-node="nodePath" :title="rootTitle ? rootLabel : node.label" :aria-label="rootTitle ? rootLabel : node.label" :aria-expanded="navigation && !moduleOverview ? undefined : expanded" @click="navigation && !moduleOverview ? selectNode() : toggleBranch($event)">
           <AppIcon v-if="directory" name="chevron-right" :size="14" />
@@ -518,13 +515,14 @@ watch([summaryOpen, () => props.summaryPanel?.id], ([open, docked], _, onCleanup
       </nav>
     </template>
   </div>
-  <li v-else class="tree-item" :class="{ 'is-mindmap-dimmed': outsideFocus }">
+  <li v-else class="tree-item" :class="{ 'is-mindmap-dimmed': outsideFocus, 'tree-matrix-current-chapter': nodePath && matrixChapterControls?.current === nodePath }">
     <div v-if="node.children.length || node.blockPreview" class="tree-node-row"
-      :class="{ 'has-block-preview': node.blockPreview && node.blockPreview.type !== 'table', 'tree-matrix-current-chapter': expanded && nodePath && matrixChapterControls?.current === nodePath }">
-      <button v-if="navigation" class="tree-branch-label" :class="{ 'is-mindmap-selected': selected }" type="button" draggable="true" :data-mindmap-node="nodePath" :title="nodeLabel" @click="selectNode">
+      :class="{ 'has-block-preview': node.blockPreview && node.blockPreview.type !== 'table' }">
+      <button v-if="navigation" class="tree-branch-label" :class="{ 'is-mindmap-selected': selected }" type="button" draggable="true" :data-mindmap-node="nodePath" :aria-current="matrixChapterControls?.current === nodePath && nodePath ? 'true' : undefined" :title="nodeLabel" @click="selectNode">
         <span class="tree-node-label">
           {{ nodeLabel }}
           <span v-if="moduleChapter && timestamp && !node.href" class="tree-module-time">{{ timestamp }}</span>
+          <small v-if="matrixChapterControls && nodePath && (matrixChapterControls.counts.get(nodePath) ?? 0) > 1" class="tree-matrix-detail-count">{{ matrixChapterControls.counts.get(nodePath) }} 条详情</small>
         </span>
       </button>
       <button v-else-if="horizontal" class="tree-branch-toggle" type="button" :title="stepAction" :aria-expanded="expanded" @click="toggleBranch">
@@ -545,10 +543,12 @@ watch([summaryOpen, () => props.summaryPanel?.id], ([open, docked], _, onCleanup
       <button v-if="canExpandAll" class="tree-expand-all" :class="{ 'is-expanded': bulkOpen }" type="button" :title="bulkAction" :aria-label="`${bulkAction}：${nodeLabel}`" @click="toggleAll"><AppIcon name="chevrons-right" :size="16" /></button>
       <a v-if="node.href" class="tree-timestamp-link" :href="node.href" target="_blank" rel="noreferrer" :aria-label="nodeLinkLabel(node.label)" :title="node.href" @click="openLink">{{ linkText }}</a>
       <span v-else-if="timestamp && !moduleChapter" class="tree-timestamp">{{ timestamp }}</span>
-      <div v-if="expanded && nodePath && matrixChapterControls?.current === nodePath && (matrixChapterControls.hasPrevious || matrixChapterControls.hasNext)" class="tree-matrix-chapter-jump" role="group" aria-label="本段章节切换">
-        <button type="button" class="text-button" :disabled="!matrixChapterControls.hasPrevious" @click="matrixChapterControls.step(-1)">上一章</button>
-        <button type="button" class="text-button" :disabled="!matrixChapterControls.hasNext" @click="matrixChapterControls.step(1)">下一章</button>
-      </div>
+      <button v-if="matrixChapterControls && nodePath && node.children.length" type="button" class="text-button tree-matrix-pin"
+        :aria-label="`固定展开：${nodeLabel}`" :aria-pressed="matrixChapterControls.pinned.has(nodePath)"
+        :title="matrixChapterControls.pinned.has(nodePath) ? '取消固定展开' : '固定展开以便对照'"
+        @click="matrixChapterControls.togglePin(nodePath)">
+        <AppIcon :name="matrixChapterControls.pinned.has(nodePath) ? 'pin-filled' : 'pin'" :size="13" />
+      </button>
       <div v-if="node.blockPreview && node.blockPreview.type !== 'table'" class="tree-block-preview" :data-preview-type="node.blockPreview.type">
         <div class="tree-block-preview-bar">
           <span>{{ node.blockPreview.type === 'code' ? node.blockPreview.metadata?.language || blockPreviewLabel : blockPreviewLabel }}</span>
@@ -578,15 +578,6 @@ watch([summaryOpen, () => props.summaryPanel?.id], ([open, docked], _, onCleanup
     <div v-if="node.introImage" class="tree-intro-image">
       <MarkdownContent :html="node.introImage.html" preview-images @click.capture="openLink" @open-image="emit('open-image', $event)" />
       <button type="button" class="text-button" aria-label="定位原图" @click="emit('jump-to-source', node.introImage!.id)">定位原图</button>
-    </div>
-    <div v-if="matrixChapterControls && nodePath" class="tree-matrix-chapter-meta">
-      <span v-if="!expanded">{{ matrixChapterControls.counts.get(nodePath) ?? 0 }} 条详情</span>
-      <button v-if="node.children.length" type="button" class="text-button"
-        :aria-label="`固定展开：${nodeLabel}`" :aria-pressed="matrixChapterControls.pinned.has(nodePath)"
-        :title="matrixChapterControls.pinned.has(nodePath) ? '取消固定展开' : '固定展开以便对照'"
-        @click="matrixChapterControls.togglePin(nodePath)">
-        <AppIcon :name="matrixChapterControls.pinned.has(nodePath) ? 'pin-filled' : 'pin'" :size="13" />
-      </button>
     </div>
     <ul v-if="(horizontal || navigation) && expanded && node.children.length" class="tree-children" :class="{ 'tree-horizontal-children': horizontal, 'tree-compact-children': compact }" role="list">
       <TreeDiagram v-for="{ node: child, index } in renderedBranches" :key="`${child.label}-${index}`" :node="child" :depth="branchDepth + 1" :horizontal="horizontal" :clustered="clustered" :compact="compact" :module-matrix="moduleMatrix" :summary-panel="summaryPanel" :resolve-url="resolveUrl" :expand-request="expandRequest" :node-path="childPath(index)" :navigation="navigation" @select-node="emit('select-node', $event)" @open-link="emit('open-link', $event)" @open-image="emit('open-image', $event)" @jump-to-source="emit('jump-to-source', $event)" />
