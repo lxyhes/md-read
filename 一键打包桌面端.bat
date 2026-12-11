@@ -11,12 +11,20 @@ where node >nul 2>&1 || goto :missing_node
 where npm >nul 2>&1 || goto :missing_node
 where cargo >nul 2>&1 || goto :missing_rust
 
-echo 正在按锁文件安装项目依赖...
-call npm ci
+echo 正在按 package-lock.json 安装/修复项目依赖...
+echo 采用不清空 node_modules 的方式，避免 Windows 文件占用导致 EPERM。
+call npm.cmd install --prefer-offline --no-audit --no-fund
 if errorlevel 1 goto :failed
 
+:dependencies_ready
+if not exist "node_modules\.bin\tauri.cmd" goto :missing_tauri
+
+echo 正在校验 Tauri CLI...
+call npm.cmd run tauri -- --version
+if errorlevel 1 goto :missing_tauri
+
 echo 正在生成 Windows .exe，请勿关闭此窗口...
-call npm run package:windows
+call npm.cmd run package:windows
 if errorlevel 1 goto :failed
 
 set "OUTPUT_DIR=%~dp0src-tauri\target\release\bundle\nsis"
@@ -32,6 +40,11 @@ goto :failed
 
 :missing_rust
 echo 错误：未找到 Rust/cargo，请先安装 Rust stable。
+goto :failed
+
+:missing_tauri
+echo 错误：Tauri CLI 未安装完整，未继续打包。
+echo 请关闭占用 node_modules 的程序后重新运行此脚本。
 goto :failed
 
 :failed

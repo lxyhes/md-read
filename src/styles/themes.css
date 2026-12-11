@@ -2909,7 +2909,7 @@ body.is-resizing-outline * {
   position: fixed;
   top: var(--summary-top, 16px);
   left: var(--summary-left, 16px);
-  width: var(--summary-width, min(560px, calc(100vw - 32px)));
+  width: var(--summary-width, min(900px, calc(100vw - 32px)));
   max-height: var(--summary-max-height, min(640px, 72vh));
   z-index: 1000;
   display: grid;
@@ -3026,10 +3026,64 @@ body.is-resizing-outline * {
   }
 }
 .tree-summary-markdown pre code { padding: 0; color: var(--ink); }
-.tree-summary-markdown .table-scroll { max-width: 100%; overflow-x: auto; }
-.tree-summary-markdown table { width: 100%; border-collapse: collapse; }
-.tree-summary-markdown th,
-.tree-summary-markdown td { padding: 4px 7px; border-bottom: 1px solid var(--border); text-align: left; }
+.tree-summary-markdown .table-scroll {
+  max-width: none;
+  overflow: visible !important;
+}
+.tree-summary-markdown .table-scroll table {
+  width: max(100%, 860px);
+  min-width: 860px;
+  border-collapse: collapse;
+  /* Keep the label column stable; extra panel width is shared by the detail columns. */
+  table-layout: fixed;
+}
+.tree-summary-markdown .table-scroll th,
+.tree-summary-markdown .table-scroll td {
+  min-width: 110px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+  white-space: normal;
+}
+.tree-summary-markdown .table-scroll th:nth-child(1),
+.tree-summary-markdown .table-scroll td:nth-child(1) {
+  width: 180px !important;
+  min-width: 180px !important;
+}
+.tree-summary-markdown .table-scroll th:nth-child(2),
+.tree-summary-markdown .table-scroll td:nth-child(2) { min-width: 260px; }
+.tree-summary-markdown .table-scroll th:nth-child(3),
+.tree-summary-markdown .table-scroll td:nth-child(3) { min-width: 220px; }
+.tree-summary-markdown .table-scroll th:nth-child(4),
+.tree-summary-markdown .table-scroll td:nth-child(4) { min-width: 160px; }
+.tree-summary-markdown .table-scroll th:nth-child(5),
+.tree-summary-markdown .table-scroll td:nth-child(5) { min-width: 100px; }
+.tree-summary-markdown .table-scroll thead th {
+  position: sticky !important;
+  top: 0 !important;
+  z-index: 2;
+  background: color-mix(in srgb, var(--surface-raised) 96%, var(--accent));
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--ink) 12%, transparent);
+}
+/* Matrix card content keeps the same dimensions even when the panel is resized. */
+.mindmap-matrix-detail .table-scroll {
+  overflow: visible !important;
+}
+.mindmap-matrix-detail .table-scroll > table {
+  width: max(100%, 860px);
+  min-width: 860px;
+  table-layout: fixed;
+}
+.mindmap-matrix-detail .table-scroll :is(th, td):first-child {
+  width: 180px !important;
+  min-width: 180px !important;
+}
+.mindmap-matrix-detail .table-scroll thead th {
+  position: sticky !important;
+  top: 0 !important;
+  z-index: 2;
+}
 .tree-summary-markdown th { color: var(--accent); font: 600 11px var(--ui-font); }
 .tree-summary-markdown img { max-width: 100%; height: auto; border-radius: 5px; cursor: zoom-in; }
 .markdown-image-preview {

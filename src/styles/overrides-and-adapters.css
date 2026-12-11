@@ -3356,6 +3356,85 @@ html:has(.reader-page), body:has(.reader-page), #app:has(.reader-page) { min-wid
   font-weight: inherit;
 }
 
+/* Data tables: give descriptive columns room, while keeping status columns quiet. */
+.app-shell .reader-content .table-region .table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+.app-shell .reader-content .table-region .table-scroll > table {
+  min-width: 640px;
+}
+.app-shell .reader-content .table-region .table-scroll :is(th, td) {
+  vertical-align: top;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.app-shell .reader-content .table-region .table-scroll[data-table-columns="5"] > table {
+  width: 100%;
+  min-width: 760px;
+  table-layout: fixed;
+}
+.app-shell .reader-content .table-region .table-scroll[data-table-columns="5"] :is(th, td):nth-child(1) { width: 20%; }
+.app-shell .reader-content .table-region .table-scroll[data-table-columns="5"] :is(th, td):nth-child(2) { width: 34%; }
+.app-shell .reader-content .table-region .table-scroll[data-table-columns="5"] :is(th, td):nth-child(3) { width: 22%; }
+.app-shell .reader-content .table-region .table-scroll[data-table-columns="5"] :is(th, td):nth-child(4) { width: 14%; }
+.app-shell .reader-content .table-region .table-scroll[data-table-columns="5"] :is(th, td):nth-child(5) { width: 10%; }
+.app-shell .reader-content .table-region .table-scroll[data-table-columns="5"] td:first-child {
+  font-weight: 650;
+}
+.app-shell .reader-content .table-region .table-scroll[data-table-columns="5"] td:nth-child(4),
+.app-shell .reader-content .table-region .table-scroll[data-table-columns="5"] td:nth-child(5) {
+  color: var(--muted);
+}
+
+/* Keep the independent view readable when a wide table is opened from the reader. */
+.viewer-stage .table-viewer > .table-scroll[data-table-columns="5"] > table {
+  min-width: 760px;
+  table-layout: fixed;
+}
+.viewer-stage .table-viewer > .table-scroll[data-table-columns="5"] :is(th, td):nth-child(1) { width: 20%; }
+.viewer-stage .table-viewer > .table-scroll[data-table-columns="5"] :is(th, td):nth-child(2) { width: 34%; }
+.viewer-stage .table-viewer > .table-scroll[data-table-columns="5"] :is(th, td):nth-child(3) { width: 22%; }
+.viewer-stage .table-viewer > .table-scroll[data-table-columns="5"] :is(th, td):nth-child(4) { width: 14%; }
+.viewer-stage .table-viewer > .table-scroll[data-table-columns="5"] :is(th, td):nth-child(5) { width: 10%; }
+.viewer-stage .table-viewer > .table-scroll[data-table-columns="5"] :is(th, td) {
+  vertical-align: top;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+/* Independent tables use the same stable columns and sticky header as matrix details. */
+.viewer-stage .table-viewer > .table-scroll {
+  overflow: visible !important;
+}
+.viewer-stage .table-viewer > .table-scroll > table {
+  width: max(100%, 860px);
+  min-width: 860px;
+  table-layout: fixed;
+}
+.viewer-stage .table-viewer > .table-scroll :is(th, td) {
+  min-width: 110px;
+  white-space: normal;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.viewer-stage .table-viewer > .table-scroll :is(th, td):nth-child(1) {
+  width: 180px !important;
+  min-width: 180px !important;
+}
+.viewer-stage .table-viewer > .table-scroll :is(th, td):nth-child(2) { min-width: 260px; }
+.viewer-stage .table-viewer > .table-scroll :is(th, td):nth-child(3) { min-width: 220px; }
+.viewer-stage .table-viewer > .table-scroll :is(th, td):nth-child(4) { min-width: 160px; }
+.viewer-stage .table-viewer > .table-scroll :is(th, td):nth-child(5) { min-width: 100px; }
+.viewer-stage .table-viewer > .table-scroll thead th {
+  position: sticky !important;
+  top: 0 !important;
+  z-index: 2;
+  background: color-mix(in srgb, var(--surface-raised) 96%, var(--accent));
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--ink) 12%, transparent);
+}
+
 /* Remove glass-layer softness from the main reading chrome. Text stays at normal weight. */
 .app-shell :is(.global-nav, .topbar, .reader-tabbar, .outline-panel, .context-panel, .focus-sidebar, .editor-toolbar, .editor-outline) {
   -webkit-backdrop-filter: none !important;

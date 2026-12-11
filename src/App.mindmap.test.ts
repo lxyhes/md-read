@@ -849,6 +849,7 @@ it('opens a large document by module, jumps globally, and links the source view 
     await vi.waitFor(() => expect(button('思维导图')).toBeDefined())
     button('思维导图').click()
     await vi.waitFor(() => expect(onCanvas()).toHaveLength(7))
+    expect(host.querySelectorAll('[aria-label="章节快跳"] button')).toHaveLength(18)
     expect(host.querySelector<HTMLSelectElement>('[aria-label="导图布局"]')?.value).toBe('modules')
     const modeGroup = host.querySelector('[aria-label="模块显示方式"]')!
     expect([...modeGroup.querySelectorAll('button')].map(item => item.textContent?.trim())).toEqual(['模块聚合', '矩阵'])

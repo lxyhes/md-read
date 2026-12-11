@@ -44,7 +44,7 @@ function saveMatrixSidebarWidth() {
 }
 const indexOpen = ref(true)
 const matrixIndexId = useId()
-type MatrixSummary = { path: string; title: string; source: string; regionId?: string }
+type MatrixSummary = { path: string; title: string; source: string; regionId?: string; html?: string }
 const summary = ref<MatrixSummary>()
 function showMatrixSummary(entry: MatrixSummary, reveal = false) {
   summary.value = entry
@@ -54,13 +54,14 @@ const summaryPanelId = useId()
 const summaryPanel = computed(() => mode.value === 'matrix' ? {
   id: summaryPanelId,
   path: summary.value?.path,
-  show(path: string, source: string, regionId?: string, title?: string) {
+  show(path: string, source: string, regionId?: string, title?: string, html?: string) {
     const known = matrixSummaries.value.find(entry => entry.path === path)
-    showMatrixSummary(known ? { ...known, source, regionId: regionId ?? known.regionId } : {
+    showMatrixSummary(known ? { ...known, source: source || known.source, html: html ?? known.html, regionId: regionId ?? known.regionId } : {
       path,
       title: title || '卡片内容',
       source,
       regionId,
+      html,
     })
   },
 } : undefined)
@@ -141,6 +142,16 @@ const matrixSummaries = computed(() => {
   if (mode.value !== 'matrix' || !group) return []
   const entries: MatrixSummary[] = []
   function collect(node: AsciiTreeNode, path: string, parent?: AsciiTreeNode) {
+    if (node.blockPreview?.type === 'table') {
+      const timestamp = mindmapTrailingTimestamp(node.label)
+      entries.push({
+        path,
+        title: (timestamp ? node.label.slice(0, timestamp.index) : node.label).trim(),
+        source: '',
+        html: node.blockPreview.html,
+        regionId: node.blockPreview.id,
+      })
+    }
     if (!node.children.length && /^(?:内容|导读)：/.test(node.label)) {
       const card = parent ?? node
       const timestamp = mindmapTrailingTimestamp(card.label)
@@ -269,7 +280,10 @@ const positions = computed(() => visibleChapters.value.map(chapter => chapter.in
 const remaining = computed(() => Math.max(0, (active.value ? active.value.end - active.value.start : 0) - 7))
 const matchingChapters = computed(() => {
   const needle = query.value.trim().toLowerCase()
-  if (!needle) return visibleChapters.value
+  if (!needle) {
+    const group = active.value
+    return group ? chapters.value.slice(group.start, group.end) : []
+  }
   return chapters.value.filter(chapter => chapter.node.label.toLowerCase().includes(needle)).slice(0, 10)
 })
 function jumpToGroup(index: number) {
@@ -359,7 +373,9 @@ function setMode(value: ModuleDisplayMode) {
             </div>
             <div class="mindmap-matrix-detail-title" :title="summary.title">{{ summary.title }}</div>
             <TextSelectionSurface :key="summary.path" class="mindmap-matrix-detail-scroll" tabindex="0" role="region" aria-label="正文">
-              <MarkdownContent class="tree-summary-markdown" :source="summary.source" :resolve-url="resolveUrl" preview-images
+            <MarkdownContent v-if="summary.html" class="tree-summary-markdown" :html="summary.html" :resolve-url="resolveUrl" preview-images
+                @click.capture="openDetailLink" @open-image="emit('open-image', $event)" />
+            <MarkdownContent v-else class="tree-summary-markdown" :source="summary.source" :resolve-url="resolveUrl" preview-images
                 @click.capture="openDetailLink" @open-image="emit('open-image', $event)" />
             </TextSelectionSurface>
           </template>
@@ -518,15 +534,17 @@ function setMode(value: ModuleDisplayMode) {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  block-size: 100cqb;
   max-block-size: 100cqb;
+  overflow: hidden;
   background: var(--module-paper);
   cursor: auto;
 }
 .mindmap-modules-index-search { flex: none; padding: 14px 12px 10px; border-block-end: 1px solid var(--border); }
-.mindmap-modules-index-body { display: flex; flex-direction: column; min-block-size: 0; }
+.mindmap-modules-index-body { display: flex; flex: 1 1 auto; flex-direction: column; min-block-size: 0; overflow: hidden; }
 .has-matrix-detail .mindmap-modules-index-body { flex: 0 1 36%; }
 .is-matrix .mindmap-modules-index-search { padding-block: 8px; }
-.mindmap-modules-index-lists { display: flex; flex-direction: column; min-block-size: 0; padding: 8px 10px 12px; }
+.mindmap-modules-index-lists { display: flex; flex: 1 1 auto; flex-direction: column; min-block-size: 0; overflow: hidden; padding: 8px 10px 12px; }
 .mindmap-modules-index label { display: grid; gap: 6px; font: 600 13px/1.4 var(--ui-font); }
 .mindmap-modules-index input {
   width: 100%; min-width: 0; padding: 5px 7px; border: 1px solid var(--border); border-radius: 6px;
@@ -557,6 +575,7 @@ function setMode(value: ModuleDisplayMode) {
   border-block-start: 1px solid var(--border);
   padding-block-start: 7px;
 }
+.mindmap-modules-index .mindmap-modules-chapters { flex: 1 1 0; }
 .mindmap-modules-chapters:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .mindmap-modules-index .mindmap-modules-chapters button { grid-template-columns: minmax(0, 1fr) auto; }
 .mindmap-modules-chapter-time { color: var(--muted); font: 11px/1.4 var(--mono); }

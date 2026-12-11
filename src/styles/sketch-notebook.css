@@ -386,7 +386,7 @@
   color: color-mix(in srgb, var(--notebook-ray) 65%, var(--ink));
 }
 
-/* 表格：薄荷底 + 不规则边框，表头用淡紫标记 */
+/* 表格：薄荷底 + 不规则边框，表头沿用纸张色阶 */
 .app-shell.theme-sketch-notebook .reader-content .table-scroll {
   border: 1px solid var(--notebook-panel-line);
   border-radius: 12px 9px 13px 8px / 9px 12px 8px 11px;
@@ -397,7 +397,7 @@
   border-color: var(--notebook-panel-line) !important;
 }
 .app-shell.theme-sketch-notebook .reader-content .region-content thead th {
-  background: color-mix(in srgb, var(--notebook-violet) 46%, var(--surface-raised)) !important;
+  background: color-mix(in srgb, var(--notebook-mint) 34%, var(--notebook-paper-tint)) !important;
   color: var(--ink) !important;
   font-family: var(--notebook-pen);
 }

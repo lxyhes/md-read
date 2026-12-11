@@ -264,6 +264,7 @@ function blockHtml(node: MdastNode, resolveUrl: MarkdownUrlResolver = (url) => u
     case 'thematicBreak': return '<hr />'
     case 'table': {
       const rows = node.children ?? []
+      const columnCount = rows.reduce((count, row) => Math.max(count, row.children?.length ?? 0), 0)
       const renderRow = (row: MdastNode, cellTag: 'th' | 'td') => {
         const cells = (row.children ?? []).map((cell, index) => {
           const alignment = node.align?.[index]
@@ -275,7 +276,7 @@ function blockHtml(node: MdastNode, resolveUrl: MarkdownUrlResolver = (url) => u
         return `<tr>${cells.join('')}</tr>`
       }
       const [header, ...body] = rows
-      return `<div class="table-scroll"><table>${header ? `<thead>${renderRow(header, 'th')}</thead>` : ''}${body.length ? `<tbody>${body.map((row) => renderRow(row, 'td')).join('')}</tbody>` : ''}</table></div>`
+      return `<div class="table-scroll" data-table-columns="${columnCount}"><table>${header ? `<thead>${renderRow(header, 'th')}</thead>` : ''}${body.length ? `<tbody>${body.map((row) => renderRow(row, 'td')).join('')}</tbody>` : ''}</table></div>`
     }
     case 'html': return sanitizeRawHtml(node.value ?? '', resolveUrl)
     case 'footnoteDefinition': return ''

@@ -214,6 +214,7 @@ it('keeps Markdown table alignment in reading view and example previews', () => 
   for (const html of [parseMarkdown('table.md', source).regions[0].html, renderMarkdownFragment(source)]) {
     const root = document.createElement('div')
     root.innerHTML = html
+    expect(root.querySelector('.table-scroll')?.getAttribute('data-table-columns')).toBe('4')
     const alignments = ['left', 'center', 'right', '']
     expect(Array.from(root.querySelectorAll<HTMLTableCellElement>('th, td'), cell => cell.style.textAlign)).toEqual([...alignments, ...alignments])
   }

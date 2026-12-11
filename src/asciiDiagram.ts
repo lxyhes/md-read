@@ -100,6 +100,7 @@ function mindmapSummary(lines: string[]) {
 export function scanMindmapHeadings(source: string, title: string): MarkdownHeading[] {
   const lines = source.split(/\r?\n/)
   const tableLines = markdownTableLineIndexes(source)
+  const normalizedTitle = mindmapHeading(title)
   const headings: MarkdownHeading[] = []
   let openFence = ''
   for (const [lineIndex, line] of lines.entries()) {
@@ -133,7 +134,7 @@ export function scanMindmapHeadings(source: string, title: string): MarkdownHead
     const label = match ? mindmapHeading(match.label) : ''
     const href = match ? mindmapHref(line) ?? mindmapHref(match.label) : undefined
     const linkText = linkedTime?.text ?? (href ? label.match(/\[\d{1,2}:\d{2}\]/)?.[0] : undefined)
-    if (match && label && label !== title.trim()) headings.push({ depth: match.depth, label, href, linkText, line: lineIndex })
+    if (match && label && label !== normalizedTitle) headings.push({ depth: match.depth, label, href, linkText, line: lineIndex })
   }
   return headings
 }
@@ -147,7 +148,8 @@ export function markdownToTree(source: string, title: string, regions: readonly 
 
   const root: AsciiTreeNode = { label: title || '未命名文档', children: [] }
   const titleRegion = regions.find(region => region.type === 'heading')
-  const documentTitleRegion = titleRegion?.textContent === title ? titleRegion : undefined
+  const normalizedTitle = mindmapHeading(title)
+  const documentTitleRegion = titleRegion && mindmapHeading(titleRegion.textContent) === normalizedTitle ? titleRegion : undefined
   const rootRegion = documentTitleRegion ?? regions[0]
   if (rootRegion) root.regionId = rootRegion.id
   const regionSource = normalizeMixedOrderedListSource(normalizeLatexDelimiters(source)).source
@@ -166,7 +168,7 @@ export function markdownToTree(source: string, title: string, regions: readonly 
   const stack: Array<{ depth: number; node: AsciiTreeNode }> = [{ depth: 0, node: root }]
   const titleLine = lines.findIndex((line) => {
     const match = line.match(/^\s*#{1,6}\s+(.+?)\s*$/)
-    return match?.[1].trim() === title.trim()
+    return match ? mindmapHeading(match[1]) === normalizedTitle : false
   })
   const intro = mindmapSummary(lines.slice(titleLine >= 0 ? titleLine + 1 : 0, headings[0].line))
   for (const [index, heading] of headings.entries()) {
