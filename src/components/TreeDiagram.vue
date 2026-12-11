@@ -20,9 +20,18 @@ type MindmapNavigation = {
 type SummaryPanel = {
   id: string
   path?: string
-  show: (path: string, source: string, regionId?: string) => void
+  show: (path: string, source: string, regionId?: string, title?: string) => void
 }
-const props = defineProps<{ node: AsciiTreeNode; root?: boolean; rootTitle?: string; modulePositions?: readonly number[]; moduleRange?: string; moduleMatrix?: boolean; moduleChapter?: boolean; summaryPanel?: SummaryPanel; depth?: number; compact?: boolean; directory?: boolean; horizontal?: boolean; balanced?: boolean; clustered?: boolean; radial?: boolean; resolveUrl?: MarkdownUrlResolver; expandRequest?: BranchExpansion; nodePath?: string; navigation?: MindmapNavigation; copyText?: string }>()
+type MatrixChapterControls = {
+  counts: ReadonlyMap<string, number>
+  current?: string
+  pinned: ReadonlySet<string>
+  togglePin: (path: string) => void
+  hasPrevious: boolean
+  hasNext: boolean
+  step: (direction: -1 | 1) => void
+}
+const props = defineProps<{ node: AsciiTreeNode; root?: boolean; rootTitle?: string; modulePositions?: readonly number[]; moduleRange?: string; moduleMatrix?: boolean; moduleChapter?: boolean; matrixChapterControls?: MatrixChapterControls; summaryPanel?: SummaryPanel; depth?: number; compact?: boolean; directory?: boolean; horizontal?: boolean; balanced?: boolean; clustered?: boolean; radial?: boolean; resolveUrl?: MarkdownUrlResolver; expandRequest?: BranchExpansion; nodePath?: string; navigation?: MindmapNavigation; copyText?: string }>()
 const emit = defineEmits<{ 'open-link': [url: string]; 'open-image': [image: HTMLImageElement]; 'select-node': [path: string]; 'jump-to-source': [regionId: string] }>()
 const branchDepth = props.depth ?? 0
 const localExpanded = ref(props.expandRequest?.open ?? Boolean(props.root || (!props.horizontal && !props.compact && branchDepth <= 1)))
@@ -358,7 +367,7 @@ const openLink = (event: MouseEvent) => {
 }
 const toggleSummary = () => {
   if (props.summaryPanel && props.nodePath) {
-    props.summaryPanel.show(props.nodePath, props.node.detail || summaryText(props.node.label), props.node.regionId)
+    props.summaryPanel.show(props.nodePath, props.node.detail || summaryText(props.node.label), props.node.regionId, summaryText(nodeLabel.value))
     return
   }
   selectNode()
@@ -482,7 +491,7 @@ watch([summaryOpen, () => props.summaryPanel?.id], ([open, docked], _, onCleanup
         <li v-if="clustered" class="tree-cluster-heading" role="presentation">
           <span>{{ group.title }}</span><span v-if="group.time" class="tree-cluster-time">{{ group.time }}</span>
         </li>
-        <TreeDiagram v-for="{ node: child, index } in group.branches" :key="`${child.label}-${index}`" :node="child" :depth="branchDepth + 1" :compact="compact" :directory="directory" :horizontal="horizontal" :clustered="clustered || radial" :module-chapter="moduleOverview" :summary-panel="summaryPanel" :resolve-url="resolveUrl" :expand-request="expandRequest" :node-path="childPath(index)" :navigation="navigation" @select-node="emit('select-node', $event)" @open-link="emit('open-link', $event)" @open-image="emit('open-image', $event)" @jump-to-source="emit('jump-to-source', $event)" />
+        <TreeDiagram v-for="{ node: child, index } in group.branches" :key="`${child.label}-${index}`" :node="child" :depth="branchDepth + 1" :compact="compact" :directory="directory" :horizontal="horizontal" :clustered="clustered || radial" :module-chapter="moduleOverview" :matrix-chapter-controls="matrixChapterControls" :summary-panel="summaryPanel" :resolve-url="resolveUrl" :expand-request="expandRequest" :node-path="childPath(index)" :navigation="navigation" @select-node="emit('select-node', $event)" @open-link="emit('open-link', $event)" @open-image="emit('open-image', $event)" @jump-to-source="emit('jump-to-source', $event)" />
         <li v-if="group.remaining" class="tree-cluster-more">
           <button type="button" class="text-button" :aria-expanded="group.open" :aria-label="`${group.open ? '收起更多章节' : `显示其余 ${group.remaining} 章`}：${group.title}`"
             @click="toggleCluster(group.key, group.open)">{{ group.open ? '收起更多章节' : `显示其余 ${group.remaining} 章` }}</button>
@@ -500,7 +509,8 @@ watch([summaryOpen, () => props.summaryPanel?.id], ([open, docked], _, onCleanup
     </template>
   </div>
   <li v-else class="tree-item" :class="{ 'is-mindmap-dimmed': outsideFocus }">
-    <div v-if="node.children.length || node.blockPreview" class="tree-node-row" :class="{ 'has-block-preview': node.blockPreview }">
+    <div v-if="node.children.length || node.blockPreview" class="tree-node-row"
+      :class="{ 'has-block-preview': node.blockPreview, 'tree-matrix-current-chapter': expanded && nodePath && matrixChapterControls?.current === nodePath }">
       <button v-if="navigation" class="tree-branch-label" :class="{ 'is-mindmap-selected': selected }" type="button" draggable="true" :data-mindmap-node="nodePath" :title="nodeLabel" @click="selectNode">
         <span class="tree-node-label">
           {{ nodeLabel }}
@@ -525,6 +535,10 @@ watch([summaryOpen, () => props.summaryPanel?.id], ([open, docked], _, onCleanup
       <button v-if="canExpandAll" class="tree-expand-all" :class="{ 'is-expanded': bulkOpen }" type="button" :title="bulkAction" :aria-label="`${bulkAction}：${nodeLabel}`" @click="toggleAll"><AppIcon name="chevrons-right" :size="16" /></button>
       <a v-if="node.href" class="tree-timestamp-link" :href="node.href" target="_blank" rel="noreferrer" :aria-label="nodeLinkLabel(node.label)" :title="node.href" @click="openLink">{{ linkText }}</a>
       <span v-else-if="timestamp && !moduleChapter" class="tree-timestamp">{{ timestamp }}</span>
+      <div v-if="expanded && nodePath && matrixChapterControls?.current === nodePath" class="tree-matrix-chapter-jump" role="group" aria-label="本段章节切换">
+        <button type="button" class="text-button" :disabled="!matrixChapterControls.hasPrevious" @click="matrixChapterControls.step(-1)">上一章</button>
+        <button type="button" class="text-button" :disabled="!matrixChapterControls.hasNext" @click="matrixChapterControls.step(1)">下一章</button>
+      </div>
       <div v-if="node.blockPreview" class="tree-block-preview" :data-preview-type="node.blockPreview.type">
         <div class="tree-block-preview-bar">
           <span>{{ node.blockPreview.type === 'code' ? node.blockPreview.metadata?.language || blockPreviewLabel : blockPreviewLabel }}</span>
@@ -554,6 +568,15 @@ watch([summaryOpen, () => props.summaryPanel?.id], ([open, docked], _, onCleanup
     <div v-if="node.introImage" class="tree-intro-image">
       <MarkdownContent :html="node.introImage.html" preview-images @click.capture="openLink" @open-image="emit('open-image', $event)" />
       <button type="button" class="text-button" aria-label="定位原图" @click="emit('jump-to-source', node.introImage!.id)">定位原图</button>
+    </div>
+    <div v-if="matrixChapterControls && nodePath" class="tree-matrix-chapter-meta">
+      <span v-if="!expanded">{{ matrixChapterControls.counts.get(nodePath) ?? 0 }} 条详情</span>
+      <button v-if="node.children.length" type="button" class="text-button"
+        :aria-label="`固定展开：${nodeLabel}`" :aria-pressed="matrixChapterControls.pinned.has(nodePath)"
+        :title="matrixChapterControls.pinned.has(nodePath) ? '取消固定展开' : '固定展开以便对照'"
+        @click="matrixChapterControls.togglePin(nodePath)">
+        <AppIcon :name="matrixChapterControls.pinned.has(nodePath) ? 'pin-filled' : 'pin'" :size="13" />
+      </button>
     </div>
     <ul v-if="(horizontal || navigation) && expanded && node.children.length" class="tree-children" :class="{ 'tree-horizontal-children': horizontal, 'tree-compact-children': compact }" role="list">
       <TreeDiagram v-for="{ node: child, index } in renderedBranches" :key="`${child.label}-${index}`" :node="child" :depth="branchDepth + 1" :horizontal="horizontal" :clustered="clustered" :compact="compact" :summary-panel="summaryPanel" :resolve-url="resolveUrl" :expand-request="expandRequest" :node-path="childPath(index)" :navigation="navigation" @select-node="emit('select-node', $event)" @open-link="emit('open-link', $event)" @open-image="emit('open-image', $event)" @jump-to-source="emit('jump-to-source', $event)" />

@@ -10,7 +10,7 @@ import type { MarkdownUrlResolver } from '../markdown/shared'
 const props = defineProps<{ node: AsciiTreeNode; selected: string; title: string; split: boolean; linked: boolean; expanded: boolean; resolveUrl?: MarkdownUrlResolver }>()
 const emit = defineEmits<{
   'select-chapter': [path: string]
-  'select-summary': [path: string]
+  'select-summary': [path: string, reveal: boolean]
   'toggle-link': []
   'jump-to-source': [regionId: string]
   'open-link': [url: string]
@@ -44,14 +44,24 @@ function saveMatrixSidebarWidth() {
 }
 const indexOpen = ref(true)
 const matrixIndexId = useId()
-const summary = ref<{ path: string; source: string; regionId?: string }>()
+type MatrixSummary = { path: string; title: string; source: string; regionId?: string }
+const summary = ref<MatrixSummary>()
+function showMatrixSummary(entry: MatrixSummary, reveal = false) {
+  summary.value = entry
+  emit('select-summary', entry.path, reveal)
+}
 const summaryPanelId = useId()
 const summaryPanel = computed(() => mode.value === 'matrix' ? {
   id: summaryPanelId,
   path: summary.value?.path,
-  show(path: string, source: string, regionId?: string) {
-    summary.value = { path, source, regionId }
-    emit('select-summary', path)
+  show(path: string, source: string, regionId?: string, title?: string) {
+    const known = matrixSummaries.value.find(entry => entry.path === path)
+    showMatrixSummary(known ? { ...known, source, regionId: regionId ?? known.regionId } : {
+      path,
+      title: title || '卡片内容',
+      source,
+      regionId,
+    })
   },
 } : undefined)
 function closeMatrixDetail() {
@@ -122,7 +132,131 @@ const groups = computed(() => {
 })
 const activeGroupIndex = computed(() => groups.value.findIndex(group => activeIndex.value >= group.start && activeIndex.value < group.end))
 const active = computed(() => groups.value[activeGroupIndex.value])
-watch(activeGroupIndex, () => { showAll.value = false })
+watch(activeGroupIndex, () => {
+  showAll.value = false
+  closeMatrixDetail()
+})
+const matrixSummaries = computed(() => {
+  const group = active.value
+  if (mode.value !== 'matrix' || !group) return []
+  const entries: MatrixSummary[] = []
+  function collect(node: AsciiTreeNode, path: string, parent?: AsciiTreeNode) {
+    if (!node.children.length && /^(?:内容|导读)：/.test(node.label)) {
+      const card = parent ?? node
+      const timestamp = mindmapTrailingTimestamp(card.label)
+      entries.push({
+        path,
+        title: (timestamp ? card.label.slice(0, timestamp.index) : card.label).trim(),
+        source: node.detail || node.label.replace(/^(?:内容|导读)：/, ''),
+        regionId: node.regionId,
+      })
+    }
+    node.children.forEach((child, index) => collect(child, `${path}.${index}`, node))
+  }
+  for (const chapter of chapters.value.slice(group.start, group.end)) collect(chapter.node, chapter.path)
+  return entries
+})
+const summaryIndex = computed(() => matrixSummaries.value.findIndex(entry => entry.path === summary.value?.path))
+function stepMatrixSummary(direction: -1 | 1) {
+  if (summaryIndex.value < 0) return
+  const entry = matrixSummaries.value[summaryIndex.value + direction]
+  if (entry) showMatrixSummary(entry, true)
+}
+const matrixOpenChapter = ref<string>()
+const matrixPinnedChapters = ref(new Set<string>())
+const matrixOpenBranches = ref(new Set(['0']))
+const matrixExpanded = computed(() => new Set([
+  ...matrixOpenBranches.value,
+  ...matrixPinnedChapters.value,
+  ...(matrixOpenChapter.value ? [matrixOpenChapter.value] : []),
+]))
+const matrixChapterPath = (path: string) => path.split('.').slice(0, 2).join('.')
+function openMatrixPath(path: string) {
+  const chapter = matrixChapterPath(path)
+  if (!chapter.startsWith('0.')) return
+  matrixOpenChapter.value = chapter
+  matrixOpenBranches.value.add('0')
+  for (let end = path.lastIndexOf('.'); end > chapter.length; end = path.lastIndexOf('.', end - 1)) {
+    matrixOpenBranches.value.add(path.slice(0, end))
+  }
+}
+watch([mode, () => props.node, () => props.selected], ([view, node, selected], [previousView, previousNode]) => {
+  if (node !== previousNode) {
+    matrixPinnedChapters.value.clear()
+    matrixOpenBranches.value = new Set(['0'])
+  }
+  if (view !== 'matrix') return
+  if (selected.startsWith('0.')) openMatrixPath(selected)
+  else if (view !== previousView || node !== previousNode) {
+    const group = active.value
+    matrixOpenChapter.value = group
+      ? chapters.value.slice(group.start, group.end).find(chapter => chapter.node.children.length)?.path
+      : undefined
+    matrixOpenBranches.value.add('0')
+  }
+}, { immediate: true })
+function toggleMatrixPin(path: string) {
+  if (matrixPinnedChapters.value.delete(path)) return
+  matrixPinnedChapters.value.add(path)
+}
+function setMatrixExpanded(path: string, open: boolean, all: boolean) {
+  const chapter = matrixChapterPath(path)
+  const update = (key: string) => {
+    if (key === chapter && chapter !== '0') return
+    if (open) matrixOpenBranches.value.add(key)
+    else matrixOpenBranches.value.delete(key)
+  }
+  if (path === chapter && chapter !== '0') {
+    if (open && !matrixPinnedChapters.value.has(chapter)) matrixOpenChapter.value = chapter
+    else if (!open) {
+      matrixPinnedChapters.value.delete(chapter)
+      if (matrixOpenChapter.value === chapter) matrixOpenChapter.value = undefined
+    }
+  }
+  if (!all) {
+    update(path)
+    return
+  }
+  const node = path.split('.').slice(1).reduce<AsciiTreeNode | undefined>(
+    (parent, index) => parent?.children[Number(index)], props.node)
+  function updateSubtree(branch: AsciiTreeNode, key: string) {
+    if (!branch.children.length) return
+    update(key)
+    branch.children.forEach((child, index) => updateSubtree(child, `${key}.${index}`))
+  }
+  if (node) updateSubtree(node, path)
+}
+const matrixChapterIndex = computed(() => chapters.value.findIndex(chapter => chapter.path === matrixOpenChapter.value))
+function stepMatrixChapter(direction: -1 | 1) {
+  const group = active.value
+  const index = matrixChapterIndex.value + direction
+  if (!group || index < group.start || index >= group.end) return
+  const path = chapters.value[index].path
+  const entry = matrixSummaries.value.find(item => matrixChapterPath(item.path) === path)
+  if (entry) showMatrixSummary(entry, true)
+  else {
+    closeMatrixDetail()
+    openMatrixPath(path)
+    emit('select-summary', path, true)
+  }
+}
+const matrixChapterControls = computed(() => {
+  const counts = new Map<string, number>()
+  for (const entry of matrixSummaries.value) {
+    const chapter = matrixChapterPath(entry.path)
+    counts.set(chapter, (counts.get(chapter) ?? 0) + 1)
+  }
+  const group = active.value
+  return {
+    counts,
+    current: matrixOpenChapter.value,
+    pinned: matrixPinnedChapters.value,
+    togglePin: toggleMatrixPin,
+    hasPrevious: !!group && matrixChapterIndex.value > group.start,
+    hasNext: !!group && matrixChapterIndex.value >= group.start && matrixChapterIndex.value < group.end - 1,
+    step: stepMatrixChapter,
+  }
+})
 const windowStart = computed(() => active.value
   ? Math.max(active.value.start, Math.min(activeIndex.value - 3, active.value.end - 7)) : 0)
 const visibleChapters = computed(() => {
@@ -140,7 +274,11 @@ const matchingChapters = computed(() => {
 })
 function jumpToGroup(index: number) {
   const group = groups.value[index]
-  if (group) emit('select-chapter', chapters.value[group.start].path)
+  if (group) selectIndexedChapter(chapters.value[group.start].path)
+}
+function selectIndexedChapter(path: string) {
+  if (mode.value === 'matrix') openMatrixPath(path)
+  emit('select-chapter', path)
 }
 function setMode(value: ModuleDisplayMode) {
   mode.value = value
@@ -199,7 +337,7 @@ function setMode(value: ModuleDisplayMode) {
               <button v-for="chapter in matchingChapters" :key="chapter.path" type="button"
                 :aria-current="chapters[selectedIndex]?.path === chapter.path ? 'true' : undefined"
                 :title="chapter.node.label"
-                @click="emit('select-chapter', chapter.path)">
+                @click="selectIndexedChapter(chapter.path)">
                 <span>{{ chapter.title }}</span>
                 <span v-if="chapter.time" class="mindmap-modules-chapter-time">{{ chapter.time }}</span>
               </button>
@@ -211,9 +349,15 @@ function setMode(value: ModuleDisplayMode) {
           <template v-if="summary">
             <div class="mindmap-matrix-detail-heading">
               <strong>卡片内容</strong>
+              <div v-if="summaryIndex >= 0" class="mindmap-matrix-detail-navigation" role="group" aria-label="本段详情翻阅">
+                <button type="button" class="text-button" :disabled="summaryIndex === 0" @click="stepMatrixSummary(-1)">上一条</button>
+                <span aria-live="polite">{{ summaryIndex + 1 }} / {{ matrixSummaries.length }}</span>
+                <button type="button" class="text-button" :disabled="summaryIndex + 1 === matrixSummaries.length" @click="stepMatrixSummary(1)">下一条</button>
+              </div>
               <button v-if="summary.regionId" type="button" class="text-button" @click="emit('jump-to-source', summary.regionId)">定位原文</button>
               <button type="button" class="text-button mindmap-matrix-detail-close" aria-label="收起卡片内容" title="收起卡片内容" @click="closeMatrixDetail">×</button>
             </div>
+            <div class="mindmap-matrix-detail-title" :title="summary.title">{{ summary.title }}</div>
             <TextSelectionSurface :key="summary.path" class="mindmap-matrix-detail-scroll" tabindex="0" role="region" aria-label="正文">
               <MarkdownContent class="tree-summary-markdown" :source="summary.source" :resolve-url="resolveUrl" preview-images
                 @click.capture="openDetailLink" @open-image="emit('open-image', $event)" />
@@ -223,7 +367,8 @@ function setMode(value: ModuleDisplayMode) {
       </aside>
       <div v-if="active" class="mindmap-modules-main">
         <div class="mindmap-modules-canvas">
-          <slot :positions="positions" :matrix="mode === 'matrix'" :title="active.name" :range="active.range" :summary-panel="summaryPanel" />
+          <slot :positions="positions" :matrix="mode === 'matrix'" :title="active.name" :range="active.range" :summary-panel="summaryPanel"
+            :matrix-expanded="matrixExpanded" :set-matrix-expanded="setMatrixExpanded" :matrix-chapter-controls="matrixChapterControls" />
         </div>
         <div class="mindmap-modules-footer-spacer" aria-hidden="true"></div>
         <Teleport to=".app-shell">
@@ -459,7 +604,22 @@ function setMode(value: ModuleDisplayMode) {
 }
 .mindmap-matrix-detail-heading button { color: var(--accent); font-size: 12px; }
 .mindmap-matrix-detail-heading strong { margin-inline-end: auto; }
+.mindmap-matrix-detail-navigation { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.mindmap-matrix-detail-navigation span { color: var(--muted); font: 11px/1.4 var(--mono); }
+.mindmap-matrix-detail-navigation button:disabled { opacity: .45; cursor: default; }
 .mindmap-matrix-detail-heading .mindmap-matrix-detail-close { min-width: 28px; font-size: 19px; line-height: 1; }
+.mindmap-matrix-detail-title {
+  flex: none;
+  padding: 10px 12px 9px;
+  border-block-end: 1px solid var(--border);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.45;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-wrap: pretty;
+}
 .mindmap-matrix-detail-scroll { overflow: auto; overscroll-behavior: contain; padding: 12px; overflow-wrap: anywhere; }
 .mindmap-modules-canvas {
   flex: 1 0 auto; min-height: 370px; padding: 9px 12px 12px; background-image: radial-gradient(var(--border) .65px, transparent .65px);
@@ -508,6 +668,34 @@ function setMode(value: ModuleDisplayMode) {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr)); gap: 7px; padding: 0;
 }
 .mindmap-modules-canvas :deep(.is-module-matrix > .tree-root-children > .tree-item) { display: block; grid-column: auto; min-width: 0; }
+.mindmap-modules-canvas :deep(.tree-matrix-current-chapter) {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  box-shadow: 0 2px 5px color-mix(in srgb, var(--ink) 10%, transparent);
+}
+.mindmap-modules-canvas :deep(.tree-node-row > .tree-matrix-chapter-jump) {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  display: flex;
+  justify-content: space-between;
+  gap: 2px;
+  padding: 2px 5px;
+  border-block-start: 1px solid var(--border);
+}
+.mindmap-modules-canvas :deep(.has-block-preview > .tree-matrix-chapter-jump) { grid-row: 3; }
+.mindmap-modules-canvas :deep(.tree-matrix-chapter-jump button) { min-height: 26px; color: var(--accent); font-size: 12px; white-space: nowrap; }
+.mindmap-modules-canvas :deep(.tree-matrix-chapter-jump button:disabled) { opacity: .4; cursor: default; }
+.mindmap-modules-canvas :deep(.tree-matrix-chapter-meta) {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding-inline-start: 7px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.mindmap-modules-canvas :deep(.tree-matrix-chapter-meta button) { margin-inline-start: auto; min-width: 28px; min-height: 26px; }
+.mindmap-modules-canvas :deep(.tree-matrix-chapter-meta button[aria-pressed="true"]) { color: var(--accent); background: var(--accent-soft); }
 .mindmap-modules-canvas :deep(.is-module-matrix .tree-node-row),
 .mindmap-modules-canvas :deep(.is-module-matrix .tree-leaf-row) { box-sizing: border-box; width: 100%; min-width: 0; }
 .mindmap-modules-canvas :deep(.is-module-matrix .tree-children) {

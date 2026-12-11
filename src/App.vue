@@ -1167,6 +1167,25 @@ function selectMindmapModuleChapter(path: string) {
   revealMindmapNode(path, false, true)
   selectMindmapNode(path)
 }
+function selectMindmapModuleSummary(path: string, reveal: boolean) {
+  mindmapSelectedPath.value = path
+  if (!reveal) return
+  void nextTick(() => {
+    if (mindmapSelectedPath.value !== path) return
+    const target = mindmapPanel.value?.querySelector<HTMLElement>(`[data-mindmap-node="${path}"]`)
+    const canvas = target?.closest<HTMLElement>('.reader-mindmap-scroll, .reader-split-mindmap-scroll')
+    if (!target || !canvas) return
+    const bounds = canvas.getBoundingClientRect()
+    const headerElement = canvas.querySelector<HTMLElement>('.tree-matrix-current-chapter')
+    const header = headerElement?.contains(target) ? undefined : headerElement?.getBoundingClientRect()
+    const footer = target.closest('.mindmap-modules')?.querySelector<HTMLElement>('.mindmap-modules-footer-spacer')
+    const top = Math.max(bounds.top, header && header.top <= bounds.top + 2 ? header.bottom : bounds.top) + 8
+    const bottom = bounds.bottom - (footer?.offsetHeight ?? 0) - 8
+    const card = target.getBoundingClientRect()
+    const delta = card.top < top ? card.top - top : card.bottom > bottom ? card.bottom - bottom : 0
+    if (Math.abs(delta) >= 1) canvas.scrollBy({ top: delta, behavior: 'instant' })
+  })
+}
 function toggleMindmapModuleLink() {
   if (readerDisplayMode.value !== 'split') {
     mindmapModuleLinked.value = true
@@ -8674,10 +8693,13 @@ async function requestFullscreen() {
                     :ref="readerDisplayMode === 'split' ? 'splitMindmapViewport' : undefined"
                     :class="{ 'reader-split-mindmap-scroll': readerDisplayMode === 'split' }" v-on="mindmapPanEvents">
                     <MindmapModules :node="currentMindmap" :selected="mindmapSelectedPath" :title="mindmapModuleTitle" :split="readerDisplayMode === 'split'" :linked="mindmapModuleLinked" :expanded="mindmapExpanded.has('0')" :resolve-url="resolveMindmapUrl"
-                      @select-chapter="selectMindmapModuleChapter" @select-summary="mindmapSelectedPath = $event" @toggle-link="toggleMindmapModuleLink"
-                      @jump-to-source="focusHeading" @open-link="openExternalLink" @open-image="openDocumentImage" v-slot="{ positions, title, range, matrix, summaryPanel }">
+                      @select-chapter="selectMindmapModuleChapter" @select-summary="selectMindmapModuleSummary" @toggle-link="toggleMindmapModuleLink"
+                      @jump-to-source="focusHeading" @open-link="openExternalLink" @open-image="openDocumentImage"
+                      v-slot="{ positions, title, range, matrix, summaryPanel, matrixExpanded, setMatrixExpanded, matrixChapterControls }">
                       <TreeDiagram :node="currentMindmap" root horizontal :root-title="title" :module-positions="positions" :module-range="range" :module-matrix="matrix" node-path="0"
-                        :navigation="mindmapNavigation" :summary-panel="summaryPanel" :resolve-url="resolveMindmapUrl" @select-node="selectMindmapNode" @open-link="openExternalLink" @open-image="openDocumentImage" @jump-to-source="scrollToHeading" />
+                        :navigation="matrix ? { ...mindmapNavigation, expanded: matrixExpanded, setExpanded: setMatrixExpanded } : mindmapNavigation"
+                        :matrix-chapter-controls="matrix ? matrixChapterControls : undefined" :summary-panel="summaryPanel" :resolve-url="resolveMindmapUrl"
+                        @select-node="selectMindmapNode" @open-link="openExternalLink" @open-image="openDocumentImage" @jump-to-source="scrollToHeading" />
                     </MindmapModules>
                   </div>
                   <div v-else-if="mindmapKnowledgeLayout && store.currentDocument"
