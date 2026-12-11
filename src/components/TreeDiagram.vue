@@ -17,7 +17,12 @@ type MindmapNavigation = {
   expanded: ReadonlySet<string>
   setExpanded: (path: string, open: boolean, all: boolean) => void
 }
-const props = defineProps<{ node: AsciiTreeNode; root?: boolean; rootTitle?: string; modulePositions?: readonly number[]; moduleRange?: string; moduleMatrix?: boolean; depth?: number; compact?: boolean; directory?: boolean; horizontal?: boolean; balanced?: boolean; clustered?: boolean; radial?: boolean; resolveUrl?: MarkdownUrlResolver; expandRequest?: BranchExpansion; nodePath?: string; navigation?: MindmapNavigation; copyText?: string }>()
+type SummaryPanel = {
+  id: string
+  path?: string
+  show: (path: string, source: string, regionId?: string) => void
+}
+const props = defineProps<{ node: AsciiTreeNode; root?: boolean; rootTitle?: string; modulePositions?: readonly number[]; moduleRange?: string; moduleMatrix?: boolean; moduleChapter?: boolean; summaryPanel?: SummaryPanel; depth?: number; compact?: boolean; directory?: boolean; horizontal?: boolean; balanced?: boolean; clustered?: boolean; radial?: boolean; resolveUrl?: MarkdownUrlResolver; expandRequest?: BranchExpansion; nodePath?: string; navigation?: MindmapNavigation; copyText?: string }>()
 const emit = defineEmits<{ 'open-link': [url: string]; 'open-image': [image: HTMLImageElement]; 'select-node': [path: string]; 'jump-to-source': [regionId: string] }>()
 const branchDepth = props.depth ?? 0
 const localExpanded = ref(props.expandRequest?.open ?? Boolean(props.root || (!props.horizontal && !props.compact && branchDepth <= 1)))
@@ -257,7 +262,8 @@ const codeExcerpt = computed(() => {
 })
 const summaryText = (label: string) => label.replace(/^(?:内容|导读)：/, '')
 const nodeLinkLabel = (label: string) => `打开章节链接：${label}`
-const timeMatch = computed(() => props.clustered && props.node.detail === undefined ? mindmapTrailingTimestamp(props.node.label) : null)
+const timeMatch = computed(() => (props.clustered || props.moduleChapter) && props.node.detail === undefined
+  ? mindmapTrailingTimestamp(props.node.label) : null)
 const timestamp = computed(() => timeMatch.value?.[1] ?? timeMatch.value?.[2] ?? '')
 const linkText = computed(() => props.node.href ? timestamp.value || props.node.linkText || '↗' : '')
 const linkStart = computed(() => linkText.value && linkText.value !== '↗' ? props.node.label.indexOf(linkText.value) : -1)
@@ -351,6 +357,10 @@ const openLink = (event: MouseEvent) => {
   emit('open-link', url)
 }
 const toggleSummary = () => {
+  if (props.summaryPanel && props.nodePath) {
+    props.summaryPanel.show(props.nodePath, props.node.detail || summaryText(props.node.label), props.node.regionId)
+    return
+  }
   selectNode()
   summaryOpen.value = !summaryOpen.value
 }
@@ -420,9 +430,10 @@ const onSummaryKeydown = (event: KeyboardEvent) => {
   event.stopPropagation()
   closeSummary()
 }
-watch(summaryOpen, (open, _, onCleanup) => {
+watch([summaryOpen, () => props.summaryPanel?.id], ([open, docked], _, onCleanup) => {
+  if (docked && open) summaryOpen.value = false
   const panel = summaryPopover.value
-  if (!open || !panel) return
+  if (!open || docked || !panel) return
   const canvas = summaryTarget.value?.closest<HTMLElement>('.reader-mindmap-scroll, .reader-split-mindmap-scroll') ?? null
   const reposition = (event?: Event) => positionSummary(canvas, event)
   reposition()
@@ -471,7 +482,7 @@ watch(summaryOpen, (open, _, onCleanup) => {
         <li v-if="clustered" class="tree-cluster-heading" role="presentation">
           <span>{{ group.title }}</span><span v-if="group.time" class="tree-cluster-time">{{ group.time }}</span>
         </li>
-        <TreeDiagram v-for="{ node: child, index } in group.branches" :key="`${child.label}-${index}`" :node="child" :depth="branchDepth + 1" :compact="compact" :directory="directory" :horizontal="horizontal" :clustered="clustered || radial" :resolve-url="resolveUrl" :expand-request="expandRequest" :node-path="childPath(index)" :navigation="navigation" @select-node="emit('select-node', $event)" @open-link="emit('open-link', $event)" @open-image="emit('open-image', $event)" @jump-to-source="emit('jump-to-source', $event)" />
+        <TreeDiagram v-for="{ node: child, index } in group.branches" :key="`${child.label}-${index}`" :node="child" :depth="branchDepth + 1" :compact="compact" :directory="directory" :horizontal="horizontal" :clustered="clustered || radial" :module-chapter="moduleOverview" :summary-panel="summaryPanel" :resolve-url="resolveUrl" :expand-request="expandRequest" :node-path="childPath(index)" :navigation="navigation" @select-node="emit('select-node', $event)" @open-link="emit('open-link', $event)" @open-image="emit('open-image', $event)" @jump-to-source="emit('jump-to-source', $event)" />
         <li v-if="group.remaining" class="tree-cluster-more">
           <button type="button" class="text-button" :aria-expanded="group.open" :aria-label="`${group.open ? '收起更多章节' : `显示其余 ${group.remaining} 章`}：${group.title}`"
             @click="toggleCluster(group.key, group.open)">{{ group.open ? '收起更多章节' : `显示其余 ${group.remaining} 章` }}</button>
@@ -491,7 +502,10 @@ watch(summaryOpen, (open, _, onCleanup) => {
   <li v-else class="tree-item" :class="{ 'is-mindmap-dimmed': outsideFocus }">
     <div v-if="node.children.length || node.blockPreview" class="tree-node-row" :class="{ 'has-block-preview': node.blockPreview }">
       <button v-if="navigation" class="tree-branch-label" :class="{ 'is-mindmap-selected': selected }" type="button" draggable="true" :data-mindmap-node="nodePath" :title="nodeLabel" @click="selectNode">
-        <span class="tree-node-label">{{ nodeLabel }}</span>
+        <span class="tree-node-label">
+          {{ nodeLabel }}
+          <span v-if="moduleChapter && timestamp && !node.href" class="tree-module-time">{{ timestamp }}</span>
+        </span>
       </button>
       <button v-else-if="horizontal" class="tree-branch-toggle" type="button" :title="stepAction" :aria-expanded="expanded" @click="toggleBranch">
         <span class="tree-node-label">{{ nodeLabel }}</span>
@@ -510,7 +524,7 @@ watch(summaryOpen, (open, _, onCleanup) => {
       <button v-if="navigation && node.children.length" class="tree-expand-step" type="button" :title="stepAction" :aria-label="`${stepAction}：${nodeLabel}`" :aria-expanded="expanded" @click="toggleBranch">{{ expanded ? '−' : '+' }}</button>
       <button v-if="canExpandAll" class="tree-expand-all" :class="{ 'is-expanded': bulkOpen }" type="button" :title="bulkAction" :aria-label="`${bulkAction}：${nodeLabel}`" @click="toggleAll"><AppIcon name="chevrons-right" :size="16" /></button>
       <a v-if="node.href" class="tree-timestamp-link" :href="node.href" target="_blank" rel="noreferrer" :aria-label="nodeLinkLabel(node.label)" :title="node.href" @click="openLink">{{ linkText }}</a>
-      <span v-else-if="timestamp" class="tree-timestamp">{{ timestamp }}</span>
+      <span v-else-if="timestamp && !moduleChapter" class="tree-timestamp">{{ timestamp }}</span>
       <div v-if="node.blockPreview" class="tree-block-preview" :data-preview-type="node.blockPreview.type">
         <div class="tree-block-preview-bar">
           <span>{{ node.blockPreview.type === 'code' ? node.blockPreview.metadata?.language || blockPreviewLabel : blockPreviewLabel }}</span>
@@ -521,10 +535,10 @@ watch(summaryOpen, (open, _, onCleanup) => {
       </div>
     </div>
     <div v-else class="tree-leaf-row">
-      <button v-if="isSummaryLeaf" ref="summaryTarget" type="button" class="tree-leaf tree-summary-leaf" :class="{ 'is-summary-open': summaryOpen, 'is-mindmap-selected': selected }" :data-mindmap-node="nodePath" :aria-expanded="summaryOpen" :aria-controls="summaryOpen ? summaryId : undefined" @click="toggleSummary" @keydown.esc="onSummaryKeydown">
+      <button v-if="isSummaryLeaf" ref="summaryTarget" type="button" class="tree-leaf tree-summary-leaf" :class="{ 'is-summary-open': summaryOpen || (summaryPanel && summaryPanel.path === nodePath), 'is-mindmap-selected': selected }" :data-mindmap-node="nodePath" :aria-expanded="summaryPanel ? summaryPanel.path === nodePath : summaryOpen" :aria-controls="summaryPanel?.id || (summaryOpen ? summaryId : undefined)" @click="toggleSummary" @keydown.esc="onSummaryKeydown">
         <span v-if="node.detail && node.label.startsWith('导读：')" class="tree-intro-label">导读</span>
         <span class="tree-leaf-text">{{ summaryText(nodeLabel) }}</span>
-        <span class="tree-leaf-more">{{ summaryOpen ? '收起全文' : '查看全文' }}<AppIcon name="chevron-right" :size="11" /></span>
+        <span class="tree-leaf-more">{{ summaryPanel ? '查看详情' : summaryOpen ? '收起全文' : '查看全文' }}<AppIcon name="chevron-right" :size="11" /></span>
       </button>
       <span v-else class="tree-leaf" :class="{ 'is-mindmap-selected': selected }" :draggable="navigation ? true : undefined" :data-mindmap-node="nodePath" :title="node.label" :tabindex="nodePath ? 0 : undefined" :role="nodePath ? 'button' : undefined" @click="selectNode" @keydown.enter.prevent="selectNode" @keydown.space.prevent="selectNode">
         <template v-if="directory">
@@ -532,20 +546,21 @@ watch(summaryOpen, (open, _, onCleanup) => {
           <span class="tree-node-label">{{ nodeLabel }}</span>
         </template>
         <template v-else>{{ nodeLabel }}</template>
+        <span v-if="moduleChapter && timestamp && !node.href" class="tree-module-time">{{ timestamp }}</span>
       </span>
       <a v-if="node.href" class="tree-timestamp-link" :href="node.href" target="_blank" rel="noreferrer" :aria-label="nodeLinkLabel(node.label)" :title="node.href" @click="openLink">{{ linkText }}</a>
-      <span v-else-if="timestamp" class="tree-timestamp">{{ timestamp }}</span>
+      <span v-else-if="timestamp && !moduleChapter" class="tree-timestamp">{{ timestamp }}</span>
     </div>
     <div v-if="node.introImage" class="tree-intro-image">
       <MarkdownContent :html="node.introImage.html" preview-images @click.capture="openLink" @open-image="emit('open-image', $event)" />
       <button type="button" class="text-button" aria-label="定位原图" @click="emit('jump-to-source', node.introImage!.id)">定位原图</button>
     </div>
     <ul v-if="(horizontal || navigation) && expanded && node.children.length" class="tree-children" :class="{ 'tree-horizontal-children': horizontal, 'tree-compact-children': compact }" role="list">
-      <TreeDiagram v-for="{ node: child, index } in renderedBranches" :key="`${child.label}-${index}`" :node="child" :depth="branchDepth + 1" :horizontal="horizontal" :clustered="clustered" :compact="compact" :resolve-url="resolveUrl" :expand-request="expandRequest" :node-path="childPath(index)" :navigation="navigation" @select-node="emit('select-node', $event)" @open-link="emit('open-link', $event)" @open-image="emit('open-image', $event)" @jump-to-source="emit('jump-to-source', $event)" />
+      <TreeDiagram v-for="{ node: child, index } in renderedBranches" :key="`${child.label}-${index}`" :node="child" :depth="branchDepth + 1" :horizontal="horizontal" :clustered="clustered" :compact="compact" :summary-panel="summaryPanel" :resolve-url="resolveUrl" :expand-request="expandRequest" :node-path="childPath(index)" :navigation="navigation" @select-node="emit('select-node', $event)" @open-link="emit('open-link', $event)" @open-image="emit('open-image', $event)" @jump-to-source="emit('jump-to-source', $event)" />
       <MindmapConnections v-if="horizontal && !clustered && childrenReady" :children="node.children" :selected-child="selectedChild" />
     </ul>
     <Teleport to="body">
-      <div v-if="isSummaryLeaf && summaryOpen" :id="summaryId" ref="summaryPopover" class="tree-summary-popover" :class="{ 'is-canvas-bounded': navigation }" role="dialog" aria-label="完整内容" tabindex="-1" @keydown.esc="onSummaryKeydown" @focusout="onSummaryFocusout">
+      <div v-if="isSummaryLeaf && summaryOpen && !summaryPanel" :id="summaryId" ref="summaryPopover" class="tree-summary-popover" :class="{ 'is-canvas-bounded': navigation }" role="dialog" aria-label="完整内容" tabindex="-1" @keydown.esc="onSummaryKeydown" @focusout="onSummaryFocusout">
         <header class="tree-summary-popover-heading">
           <span>完整内容</span>
           <button type="button" class="tree-summary-close" aria-label="关闭全文" @click="closeSummary"><AppIcon name="close" :size="15" /></button>

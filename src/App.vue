@@ -67,7 +67,7 @@ import { makeImplicitMarkdownHeadingsExplicit, parseMarkdown } from './parser'
 import { getDocumentStatistics } from './documentStats'
 import { buildRegionLayout, findVirtualIndex, virtualRegionThreshold } from './readerRegionLayout'
 import { createReaderOutlineNavigation, readerOutlineTopMargin } from './readerOutlineNavigation'
-import { asciiDiagramToMermaid, asciiTreeToTree, markdownToTree, mindmapTrailingTimestamp } from './asciiDiagram'
+import { asciiDiagramToMermaid, asciiTreeToTree, markdownToTree } from './asciiDiagram'
 import type { AsciiTreeNode } from './asciiDiagram'
 import { canMoveMindmapSection, editMindmapSource, indexMindmapSections, mindmapSectionName, mindmapSibling, type MindmapEdit } from './mindmapEditing'
 import MindmapKnowledge from './components/MindmapKnowledge.vue'
@@ -956,9 +956,7 @@ const currentMindmap = computed(() => {
 })
 const mindmapLayout = computed(() => {
   if (mindmapLayoutOverride.value) return mindmapLayoutOverride.value
-  const chapters = currentMindmap.value?.children.filter(node => node.detail === undefined) ?? []
-  if (chapters.length > 30) return 'modules'
-  return chapters.filter(node => mindmapTrailingTimestamp(node.label)).length >= 2 ? 'clustered' : 'balanced'
+  return currentMindmap.value?.children.some(node => node.detail === undefined) ? 'modules' : 'balanced'
 })
 const mindmapModuleLayout = computed(() => mindmapLayout.value === 'modules')
 const mindmapModuleTitle = computed(() => fileNameOf(store.currentDocument?.path ?? '').replace(/\.(?:md|markdown|qmd)$/i, '') || store.currentDocument?.title || '')
@@ -1036,7 +1034,7 @@ const mindmapPanEvents = {
     clearMindmapPan(viewport)
     if (!viewport.matches('.reader-mindmap-scroll, .reader-split-mindmap-scroll')
       || event.pointerType !== 'mouse' || event.ctrlKey || !(target instanceof Element)
-      || target.closest('a, button:not([data-mindmap-node]), [role="button"]:not([data-mindmap-node]), .tree-block-preview, .tree-intro-image, .tree-summary-popover, .mindmap-modules-index')) return
+      || target.closest('a, button:not([data-mindmap-node]), [role="button"]:not([data-mindmap-node]), [role="separator"], .tree-block-preview, .tree-intro-image, .tree-summary-popover, .mindmap-modules-index')) return
     if (!event.shiftKey && target.closest('[data-mindmap-node]')) return
 
     event.preventDefault()
@@ -8675,10 +8673,11 @@ async function requestFullscreen() {
                   <div v-if="mindmapModuleLayout && currentMindmap"
                     :ref="readerDisplayMode === 'split' ? 'splitMindmapViewport' : undefined"
                     :class="{ 'reader-split-mindmap-scroll': readerDisplayMode === 'split' }" v-on="mindmapPanEvents">
-                    <MindmapModules :node="currentMindmap" :selected="mindmapSelectedPath" :title="mindmapModuleTitle" :split="readerDisplayMode === 'split'" :linked="mindmapModuleLinked" :expanded="mindmapExpanded.has('0')"
-                      @select-chapter="selectMindmapModuleChapter" @toggle-link="toggleMindmapModuleLink" v-slot="{ positions, title, range, matrix }">
+                    <MindmapModules :node="currentMindmap" :selected="mindmapSelectedPath" :title="mindmapModuleTitle" :split="readerDisplayMode === 'split'" :linked="mindmapModuleLinked" :expanded="mindmapExpanded.has('0')" :resolve-url="resolveMindmapUrl"
+                      @select-chapter="selectMindmapModuleChapter" @select-summary="mindmapSelectedPath = $event" @toggle-link="toggleMindmapModuleLink"
+                      @jump-to-source="focusHeading" @open-link="openExternalLink" @open-image="openDocumentImage" v-slot="{ positions, title, range, matrix, summaryPanel }">
                       <TreeDiagram :node="currentMindmap" root horizontal :root-title="title" :module-positions="positions" :module-range="range" :module-matrix="matrix" node-path="0"
-                        :navigation="mindmapNavigation" :resolve-url="resolveMindmapUrl" @select-node="selectMindmapNode" @open-link="openExternalLink" @open-image="openDocumentImage" @jump-to-source="scrollToHeading" />
+                        :navigation="mindmapNavigation" :summary-panel="summaryPanel" :resolve-url="resolveMindmapUrl" @select-node="selectMindmapNode" @open-link="openExternalLink" @open-image="openDocumentImage" @jump-to-source="scrollToHeading" />
                     </MindmapModules>
                   </div>
                   <div v-else-if="mindmapKnowledgeLayout && store.currentDocument"

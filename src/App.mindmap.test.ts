@@ -851,11 +851,11 @@ it('opens a large document by module, jumps globally, and links the source view 
     await vi.waitFor(() => expect(onCanvas()).toHaveLength(7))
     expect(host.querySelector<HTMLSelectElement>('[aria-label="导图布局"]')?.value).toBe('modules')
     const modeGroup = host.querySelector('[aria-label="模块显示方式"]')!
-    expect([...modeGroup.querySelectorAll('button')].map(item => item.textContent?.trim())).toEqual(['模块聚合', '分段浏览', '矩阵'])
+    expect([...modeGroup.querySelectorAll('button')].map(item => item.textContent?.trim())).toEqual(['模块聚合', '矩阵'])
     expect(button('双向联动').getAttribute('aria-pressed')).toBe('false')
     expect(host.querySelectorAll('[aria-label="模块和章节范围"] button')).toHaveLength(5)
 
-    host.querySelector<HTMLButtonElement>('[aria-label="导图小地图"] [aria-label="定位第 37–54 章"]')!.click()
+    host.querySelector<HTMLButtonElement>('[aria-label="切换章节分段"] [aria-label="定位第 37–54 章"]')!.click()
     await vi.waitFor(() => expect(currentNode()).toBe('0.36'))
     const search = host.querySelector<HTMLInputElement>('.mindmap-modules-index input')!
     const canvas = host.querySelector<HTMLElement>('.reader-mindmap-scroll')!
@@ -871,13 +871,13 @@ it('opens a large document by module, jumps globally, and links the source view 
     expect(match.textContent?.trim()).toBe('主题 77')
     match.click()
     await vi.waitFor(() => expect(currentNode()).toBe('0.76'))
-    expect(host.querySelector('.mindmap-modules-footer > span')?.textContent).toContain('73–86')
+    expect(host.querySelector('.mindmap-modules-position')?.textContent).toContain('73–86')
     button('矩阵').click()
     await vi.waitFor(() => expect(onCanvas()).toHaveLength(14))
     expect(host.querySelector('.tree-diagram.is-module-matrix')).not.toBeNull()
-    button('分段浏览').click()
-    await nextTick()
-    expect(host.querySelector('.mindmap-modules-footer > span')?.textContent).toContain('61–80')
+    button('模块聚合').click()
+    await vi.waitFor(() => expect(onCanvas()).toHaveLength(7))
+    expect(host.querySelector('.mindmap-modules-position')?.textContent).toContain('73–86')
 
     button('双向联动').click()
     await vi.waitFor(() => expect(host.querySelector('.reader-display-split .mindmap-modules')).not.toBeNull())
