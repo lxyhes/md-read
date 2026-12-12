@@ -4,6 +4,7 @@ import Input from './AppInput.vue'
 import Textarea from './AppTextarea.vue'
 import type { MoyueTheme } from '../types'
 import AppIcon from './AppIcon.vue'
+import SlidingTabs from './SlidingTabs.vue'
 import { submitOnEnter } from '../submitOnEnter'
 
 const props = defineProps<{ modelValue: MoyueTheme }>()
@@ -47,11 +48,11 @@ function apply() { emit('apply', clone(draft.value)) }
       </div>
     </div>
 
-    <nav class="editor-section-nav" aria-label="主题编辑分区">
-      <button :class="{ active: section === 'base' }" type="button" @click="section = 'base'"><span><AppIcon name="info" :size="14" /></span>基础信息</button>
-      <button :class="{ active: section === 'color' }" type="button" @click="section = 'color'"><span><AppIcon name="palette" :size="14" /></span>颜色变量</button>
-      <button :class="{ active: section === 'component' }" type="button" @click="section = 'component'"><span><AppIcon name="components" :size="14" /></span>组件样式</button>
-    </nav>
+    <SlidingTabs vertical class="theme-sections" label="主题编辑分区" :selected="section" @select="section = $event" :items="[
+      { value: 'base', label: '基础信息', icon: 'info' },
+      { value: 'color', label: '颜色变量', icon: 'palette' },
+      { value: 'component', label: '组件样式', icon: 'components' },
+    ] as const" />
 
     <div class="editor-fields">
       <template v-if="section === 'base'">

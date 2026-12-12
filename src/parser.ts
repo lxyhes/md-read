@@ -1,3 +1,4 @@
+import { parseInWorker } from './markdown/parseWorker'
 import type { HeadingItem, ReaderDocument, ReaderRegion, ReaderRegionType } from './types'
 import { blockHtmlWithSourceIndent, renderFootnotes, renderVideoNode, withWechatSearchTerms } from './markdown/render'
 import { createRenderContext, nodeText, renderMath, resolveMarkdownReferences, type MarkdownUrlResolver, type MdastNode } from './markdown/shared'
@@ -231,9 +232,23 @@ function expandProseCodeBlock(node: MdastNode, source: string): MdastNode[] {
   return innerNodes.length ? innerNodes : [{ type: 'paragraph', children: [{ type: 'text', value }], position: node.position }]
 }
 
+function normalizeSource(source: string) {
+  return normalizeMixedOrderedListSource(normalizeLatexDelimiters(source)).source
+}
+
 export function parseMarkdown(path: string, source: string, resolveUrl: MarkdownUrlResolver = (url) => url, { renderHtml = true } = {}): ReaderDocument {
-  const normalizedSource = normalizeMixedOrderedListSource(normalizeLatexDelimiters(source)).source
-  const tree = processor.parse(normalizedSource) as unknown as MdastNode
+  const normalized = normalizeSource(source)
+  return renderDocument(path, source, resolveUrl, renderHtml, normalized, processor.parse(normalized) as unknown as MdastNode)
+}
+
+export async function parseMarkdownAsync(path: string, source: string, resolveUrl: MarkdownUrlResolver = url => url, renderHtml = true, signal?: AbortSignal) {
+  const normalized = normalizeSource(source)
+  const tree = await parseInWorker(normalized, signal)
+  signal?.throwIfAborted()
+  return renderDocument(path, source, resolveUrl, renderHtml, normalized, tree ?? processor.parse(normalized) as unknown as MdastNode)
+}
+
+function renderDocument(path: string, source: string, resolveUrl: MarkdownUrlResolver, renderHtml: boolean, normalizedSource: string, tree: MdastNode): ReaderDocument {
   restorePlainTrees(tree, normalizedSource)
   resolveMarkdownReferences(tree)
   promoteStandaloneImageLinks(tree)

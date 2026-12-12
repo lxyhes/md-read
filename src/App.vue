@@ -31,8 +31,12 @@ import WebPreviewDock from './components/WebPreviewDock.vue'
 import MermaidBlock from './components/MermaidBlock.vue'
 import TreeDiagram from './components/TreeDiagram.vue'
 import { isMermaidFlowchart } from './flowchart'
-import { createDiagramPng, serializeDiagramSvg } from './diagramImage'
+import { useMarkdownPreview } from './useMarkdownPreview'
+import { useOutlinePanel } from './useOutlinePanel'
+import { useReaderMeasurements } from './useReaderMeasurements'
+import { useRegionViewer } from './useRegionViewer'
 import AppIcon from './components/AppIcon.vue'
+import SlidingTabs from './components/SlidingTabs.vue'
 import AppDialog from './components/AppDialog.vue'
 import AppModal from './components/AppModal.vue'
 import EmptyState from './components/EmptyState.vue'
@@ -47,27 +51,27 @@ import ReaderHeader from './components/ReaderHeader.vue'
 import type MarkdownEditorComponent from './components/MarkdownEditor.vue'
 import type ComparisonDocumentEditorComponent from './components/ComparisonDocumentEditor.vue'
 import EditorMenuBar from './components/EditorMenuBar.vue'
-import MarkdownSyntaxGuide from './components/MarkdownSyntaxGuide.vue'
 import { insertSyntaxExample, type SyntaxExample } from './markdown/syntaxGuide'
 import EditorContextActions, { type ContextAction } from './components/EditorContextActions.vue'
 import AppDropdown from './components/AppDropdown.vue'
 import AiWebMenu from './components/AiWebMenu.vue'
 import WebResourcesMenu from './components/WebResourcesMenu.vue'
-import StorageSettings from './components/StorageSettings.vue'
 import { interfaceFont } from './fonts'
 import { defaultTokens } from './themes'
 import type { FileSystemTreeNode } from './components/FileSystemTree.vue'
 import { deleteSystemEntry, openMarkdownFolder, type OpenedFile } from './fileService'
 import ClipboardManager from './components/ClipboardManager.vue'
 import ContentSkeleton from './components/ContentSkeleton.vue'
-import { cachePastedRemoteImages, copyMarkdownPath, createBrowserAssetMap, createMarkdownDirectory, createMarkdownFile, downloadMarkdownImages, exportDocumentWithPandoc, importDocumentWithPandoc, importMarkdownAsset, importMarkdownAssetFromPath, listDirectoryFiles, listFileSystemEntries, markdownPathExists, moveFilePath, openFileSystemDirectory, openMarkdownDirectory, openMarkdownFile, openMarkdownFolderAt, organizeMarkdownAssets, readMarkdownExportAssets, readMarkdownPath, removeMarkdownAsset, renameMarkdownAsset, renameMarkdownPath, resolveMarkdownAssetUrl, resolveMarkdownPath, saveBinaryExportFile, saveClipboardImage, saveExportFile, saveMarkdownFile, savePdfExportFile, selectDocxReference, selectFileSystemDirectory, selectMarkdownFolder, splitMarkdownLinkTarget, uploadMarkdownImage, watchDirectoryPath, watchMarkdownPath, writeMarkdownFile, type PandocExportFormat, type WorkspaceFile } from './fileService'
-import type { Annotation, HeadingItem, ReaderDocument, ReaderRegion, ViewerType } from './types'
-import { escapeHtml, isQuarkImageUrl, renderMathMl } from './markdown/shared'
+import { inlineImages, editImageReferences } from './markdown/editorImages'
+import { createProgressWriter } from './readingProgress'
+import { cleanupEditorAssets, cachePastedRemoteImages, copyMarkdownPath, createBrowserAssetMap, createMarkdownDirectory, createMarkdownFile, downloadMarkdownImages, exportDocumentWithPandoc, importDocumentWithPandoc, importMarkdownAsset, importMarkdownAssetFromPath, listDirectoryFiles, listFileSystemEntries, markdownPathExists, moveFilePath, openFileSystemDirectory, openMarkdownDirectory, openMarkdownFile, openMarkdownFolderAt, organizeMarkdownAssets, readMarkdownExportAssets, readMarkdownPath, renameMarkdownAsset, renameMarkdownPath, resolveMarkdownAssetUrl, resolveMarkdownPath, saveBinaryExportFile, saveClipboardImage, saveExportFile, saveMarkdownFile, savePdfExportFile, selectDocxReference, selectFileSystemDirectory, selectMarkdownFolder, splitMarkdownLinkTarget, uploadMarkdownImage, watchDirectoryPath, watchMarkdownPath, writeMarkdownFile, type PandocExportFormat, type WorkspaceFile } from './fileService'
+import type { Annotation, HeadingItem, ReaderDocument, ReaderRegion } from './types'
+import { escapeHtml, isQuarkImageUrl } from './markdown/shared'
 import { makeImplicitMarkdownHeadingsExplicit, parseMarkdown } from './parser'
 import { getDocumentStatistics } from './documentStats'
 import { buildRegionLayout, findVirtualIndex, virtualRegionThreshold } from './readerRegionLayout'
 import { createReaderOutlineNavigation, readerOutlineTopMargin } from './readerOutlineNavigation'
-import { asciiDiagramToMermaid, asciiTreeToTree, markdownToTree } from './asciiDiagram'
+import { markdownToTree } from './asciiDiagram'
 import type { AsciiTreeNode } from './asciiDiagram'
 import { canMoveMindmapSection, editMindmapSource, indexMindmapSections, mindmapSectionName, mindmapSibling, type MindmapEdit } from './mindmapEditing'
 import MindmapKnowledge from './components/MindmapKnowledge.vue'
@@ -84,9 +88,6 @@ import { reconcileFilesystemEntries } from './filesystemTreeRefresh'
 import { parentFilesystemPath, relativeDocumentTreePath } from './filesystemTreeScope'
 import { localEditorImagePath } from './fileService'
 import { orderRecentFolders, pinRecentFolder, recentFolderContainsDocument, rememberRecentFolder, removeRecentFolder, type RecentFolder } from './recentFolders'
-import { createExportCss, createPortableHtml } from './exportPresentation'
-import { createPrintHtml, printPortableHtml } from './exportPrint'
-import { embedExportImages, rasterizeExportImages } from './exportImages'
 import { normalizeLatexDelimiters } from './markdown/fragment'
 import { readEditorDraft, saveEditorDraft, removeEditorDraft, migrateEditorDrafts, hasSaveConflict, editorAssetMap } from './editorDrafts'
 import { useComparisonEditor } from './useComparisonEditor'
@@ -105,6 +106,8 @@ import { deleteKnowledgeConversation, loadAppSetting, loadDurableData, loadKnowl
 import { defaultToolSettings, enabledKnowledgeTools, knowledgeTools, knowledgeToolsSchema, type KnowledgeToolId, type ToolSettings } from './tools'
 import logoAsset from './assets/moyue-logo-256.png'
 
+const MarkdownSyntaxGuide = defineAsyncComponent(() => import('./components/MarkdownSyntaxGuide.vue'))
+const StorageSettings = defineAsyncComponent(() => import('./components/StorageSettings.vue'))
 const FocusAmbiencePicker = defineAsyncComponent(() => import('./components/FocusAmbiencePicker.vue'))
 const loadKnowledgeBubble = () => import('./components/KnowledgeBubble')
 const KnowledgeBubble = defineAsyncComponent(loadKnowledgeBubble)
@@ -181,20 +184,6 @@ const expandedLibraryLists = ref(new Set<string>())
 const libraryFolderPreviewCount = 8
 watch(librarySearchTerm, () => librarySearchFolderOpen.value.clear())
 const navCollapsed = ref(localStorage.getItem('moyue:nav-collapsed') === 'true')
-const outlinePanelMinWidth = 170
-const outlinePanelMaxWidth = 380
-const outlinePanelDefaultWidth = typeof window !== 'undefined' && window.innerWidth < 1181 ? 195 : 204
-const savedOutlinePanelWidth = Number(localStorage.getItem('moyue:outline-panel-width'))
-const outlinePanelWidth = ref(Number.isFinite(savedOutlinePanelWidth) ? Math.min(outlinePanelMaxWidth, Math.max(outlinePanelMinWidth, savedOutlinePanelWidth)) : outlinePanelDefaultWidth)
-const outlinePanelCollapsed = ref(localStorage.getItem('moyue:outline-panel-collapsed') === 'true')
-const outlinePanelPreview = ref(false)
-const outlinePanelPreviewPosition = ref({ top: 0, left: 0 })
-const outlinePanel = ref<HTMLElement | null>(null)
-const outlinePanelExpandButton = ref<HTMLButtonElement | null>(null)
-const outlinePanelToggleButton = ref<HTMLButtonElement | null>(null)
-const outlinePanelResizing = ref(false)
-let outlinePanelHoverTimer: number | undefined
-let outlinePanelPointerInside = false
 const readerViewport = ref<HTMLElement | null>(null)
 const searchOpen = ref(false)
 const searchDialog = ref<InstanceType<typeof SearchDialog> | null>(null)
@@ -224,7 +213,24 @@ const readerTabStatus = computed(() => {
   return { icon: 'check', label: '自动保存', tone: 'idle' } as const
 })
 const fullscreenActive = ref(typeof document !== 'undefined' && Boolean(document.fullscreenElement))
-const settingsTab = ref('reading')
+const settingsCategories = [
+  { value: 'reading', label: '阅读偏好' },
+  { value: 'editing', label: '编辑与导出' },
+  { value: 'shortcuts', label: '快捷键' },
+  { value: 'extensions', label: '插件扩展' },
+  { value: 'storage', label: '存储管理' },
+  { value: 'association', label: '文件关联' },
+  { value: 'sync', label: '同步与备份' },
+] as const
+type SettingsCategory = typeof settingsCategories[number]['value']
+const settingsTab = ref<SettingsCategory>('reading')
+
+function selectSettingsCategory(category: SettingsCategory) {
+  if (category === 'association') return notify('文件关联设置将在桌面端接入')
+  if (category === 'sync') return notify('同步与备份暂不启用')
+  settingsTab.value = category
+}
+
 type AdvancedSettings = {
   showReadingProgress: boolean
   defaultExtension: 'md' | 'markdown'
@@ -391,24 +397,21 @@ const aiError = ref('')
 let aiSettingsRevision = 0
 let aiModelsRequest = 0
 const orderedRecentFolders = computed(() => orderRecentFolders(recentFolders.value))
-const viewer = ref<{ type: ViewerType; region: ReaderRegion } | null>(null)
-const viewerTab = ref<'preview' | 'source' | 'data'>('preview')
-const viewerFlowPlaying = ref(false)
-const viewerHasFlowchart = computed(() => viewer.value?.type === 'mermaid'
-  && isMermaidFlowchart(String(viewer.value.region.metadata?.code ?? viewer.value.region.textContent)))
-const viewerFullscreen = ref(false)
+const {
+  viewer, viewerTab, viewerFlowPlaying, viewerHasFlowchart, viewerFullscreen,
+  viewerZoom, viewerImageNaturalSize, viewerImageFailed, viewerDragging, viewerStage,
+  activeViewerTree, viewerCanZoom, viewerCanPan, viewerMinZoom, viewerStageStyle,
+  viewerImageStyle, setViewerZoom, resetViewerView, openViewer, closeViewer,
+  viewerKind, viewerTitle, viewerSubtitle, fitViewer, fitViewerImage,
+  onViewerImageLoad, toggleViewerFullscreen, mermaidSource, copyViewerSource, copyViewerHtml,
+  onViewerWheel, onViewerPointerDown, onViewerPointerMove, onViewerPointerUp, onViewerDoubleClick,
+  exportViewer, copyRegionAsImage,
+} = useRegionViewer(notify)
 const wordCountOpen = ref(false)
 const selectionToolbar = ref<{ text: string; html: string; regionId: string; rect: { top: number; left: number; width: number; height: number } } | null>(null)
 const annotationEditor = ref<{ text: string; regionId: string } | null>(null)
 const annotationNote = ref('')
 const annotationColor = ref('#e1a85b')
-const viewerZoom = ref(1)
-const viewerPan = ref({ x: 0, y: 0 })
-const viewerImageNaturalSize = ref({ width: 0, height: 0 })
-const viewerImageFailed = ref(false)
-const viewerDragging = ref(false)
-const viewerStage = ref<HTMLElement | null>(null)
-let viewerPointer = { x: 0, y: 0 }
 const customProvider = ref('')
 const translationProviderBusy = ref(true)
 const translationProviderError = ref('')
@@ -628,7 +631,10 @@ const editorSourceStats = computed(() => {
   }
 })
 const wordCountStats = computed(() => getDocumentStatistics(editorOpen.value ? editorPreviewDocument.value : store.currentDocument))
-const editorImages = computed(() => [...editorSource.value.matchAll(/!\[([^\]\n]*)\]\((<[^>\n]+>|[^)\n]+)\)/g)].map((match, index) => ({ index, alt: match[1] || `图片 ${index + 1}`, url: match[2].replace(/^<|>$/g, ''), remote: /^https?:\/\//i.test(match[2].replace(/^<|>$/g, '')) })))
+const stagedAssets = new Set<string>()
+const editorImages = computed(() => inlineImages(editorSource.value).map(({ url, alt }, index) => ({
+  index, alt: alt || `图片 ${index + 1}`, url, remote: /^https?:/i.test(url),
+})))
 const emojiChoices = [{ code: 'smile', value: '😊' }, { code: 'joy', value: '😂' }, { code: 'heart', value: '❤️' }, { code: 'thumbsup', value: '👍' }, { code: 'warning', value: '⚠️' }, { code: 'check', value: '✅' }, { code: 'bulb', value: '💡' }, { code: 'rocket', value: '🚀' }]
 const editorSymbolChoices = ['😊', '😂', '❤️', '👍', '🎉', '💡', '⚠️', '✅', '❌', '⭐', '→', '←', '↑', '↓', '©', '®', '™', '°', '±', '×', '÷', '≤', '≥', '≠', '∞', '√', '∑', 'π', '∫', '∴']
 const editorEmojiSuggestions = computed(() => {
@@ -651,12 +657,8 @@ const focusRunning = ref(false)
 let focusTimer: number | null = null
 let scrollFrame: number | null = null
 let readerHighlightTimer: number | null = null
-let progressTimer: number | null = null
+
 let searchTimer: number | null = null
-let regionLayoutObserver: ResizeObserver | null = null
-let regionMeasurementObserver: ResizeObserver | null = null
-const observedReaderRegions = new Set<HTMLElement>()
-let viewportResizeObserver: ResizeObserver | null = null
 let regionLayoutDocumentId: string | null = null
 let regionLayoutStateKey: string | null = null
 let regionLayoutCache: Array<{ id: string; top: number; bottom: number }> = []
@@ -674,7 +676,13 @@ let stopNativeClose: (() => void) | null = null
 const documentWatchers = new Map<string, () => void>()
 const documentReloadTimers = new Map<string, number>()
 let documentWatchRequest = 0
-let pendingProgress: { documentId: string; scrollPercent: number; regionId: string | null; headingId: string | null } | null = null
+const readingProgress = createProgressWriter(async next => {
+  try {
+    await store.setProgress(next.scrollPercent, next.regionId, next.headingId, next.documentId)
+    saveFailed.value = false
+  } catch { saveFailed.value = true; notify('阅读位置保存失败，请检查本地存储权限') }
+})
+watch(() => store.currentDocumentId, () => { void readingProgress.flush() }, { flush: 'sync' })
 const focusThemes = computed(() => {
   const themes = store.themes.filter((theme) => theme.builtIn !== false)
   const active = store.activeTheme
@@ -738,23 +746,6 @@ const searchPattern = computed(() => {
 const searchPatternError = computed(() => Boolean(searchNeedle.value.trim()) && !searchPattern.value)
 const activeViewerRegion = computed(() => viewer.value?.region ?? null)
 const viewerDocument = computed(() => store.documents.find(document => document.id === activeViewerRegion.value?.documentId))
-const activeViewerTree = computed(() => viewer.value?.type === 'tree' ? viewer.value.region.asciiTree : null)
-const viewerCanZoom = computed(() => (viewer.value?.type === 'mermaid' || viewer.value?.type === 'image') && viewerTab.value === 'preview')
-const viewerCanPan = computed(() => viewerCanZoom.value)
-const viewerMinZoom = computed(() => viewer.value?.type === 'image' ? .01 : .1)
-const viewerStageStyle = computed<Record<string, string>>(() => ({
-  '--viewer-zoom': String(viewerZoom.value),
-  '--viewer-pan-x': `${viewerPan.value.x}px`,
-  '--viewer-pan-y': `${viewerPan.value.y}px`,
-}))
-const viewerImageStyle = computed<Record<string, string>>((): Record<string, string> => {
-  const { width, height } = viewerImageNaturalSize.value
-  if (!width || !height) return {}
-  return {
-    width: `${width * viewerZoom.value}px`,
-    height: `${height * viewerZoom.value}px`,
-  }
-})
 const currentProgress = computed(() => store.currentDocument ? store.progress[store.currentDocument.id] : undefined)
 const currentDocumentFileName = computed(() => store.currentDocument ? fileNameOf(store.currentDocument.path) : '')
 const currentAnnotations = computed(() => store.annotations.slice().sort((a, b) => b.createdAt - a.createdAt))
@@ -939,6 +930,13 @@ const mindmapPan = new WeakMap<HTMLElement, MindmapPan>()
 let mindmapClickGuard: AbortController | undefined
 let mindmapSourcePosition: { documentId: string; top: number; left: number } | undefined
 const readerSidebarAvailable = computed(() => store.mode !== 'focus' && store.mode !== 'clean')
+const {
+  outlinePanelMinWidth, outlinePanelMaxWidth, outlinePanelDefaultWidth, outlinePanelWidth,
+  outlinePanelCollapsed, outlinePanelPreview, outlinePanelPreviewPosition, outlinePanel,
+  outlinePanelExpandButton, outlinePanelToggleButton, outlinePanelResizing, setOutlinePanelWidth,
+  toggleOutlinePanel, scheduleOutlinePanelPreview, enterOutlinePanel, leaveOutlinePanel,
+  scheduleOutlinePanelPreviewClose, closeOutlinePanelPreview, setOutlinePanelResizing,
+} = useOutlinePanel(view, readerSidebarAvailable, editorOpen)
 const readerContextVisible = computed(() => contextPanelOpen.value && readerSidebarAvailable.value && readerDisplayMode.value !== 'html' && !hasWebPreviews.value)
 const readerWebPreviewColumns = computed(() => {
   if (!hasWebPreviews.value) return undefined
@@ -978,7 +976,8 @@ const mindmapRootTitle = computed(() => {
   if (!mindmapOverview.value || !root || !document) return undefined
   const firstChapter = root.children.find(node => node.detail === undefined)
   const comparable = (label: string) => label.normalize('NFKC').replace(/[\s\u200b-\u200d\uFEFF]/g, '')
-  if (firstChapter && comparable(root.label) === comparable(firstChapter.label)) return fileNameOf(document.path)
+  if (firstChapter && (comparable(root.label) === comparable(firstChapter.label)
+    || (document.headings[0]?.depth > 1 && comparable(root.label) === comparable(document.headings[0].text)))) return fileNameOf(document.path)
 })
 const mindmapSections = computed(() => store.currentDocument ? indexMindmapSections(store.currentDocument, currentMindmap.value) : null)
 const mindmapEditPath = computed(() => mindmapSelectedPath.value || '0')
@@ -1403,7 +1402,8 @@ function changeMindmapLayout(event: Event) {
     catch { /* Keep the choice in the current session. */ }
   }
   mindmapLayoutOverride.value = value === 'matrix' ? 'modules' : value
-  centerMindmapRoot()
+  if (value === 'balanced' && mindmapSelectedPath.value) revealMindmapNode(mindmapSelectedPath.value)
+  else centerMindmapRoot()
 }
 function stepMindmapChapter(direction: -1 | 1) {
   const path = mindmapChapterPaths.value[mindmapChapterIndex.value + direction]
@@ -1457,21 +1457,14 @@ function resolveMindmapUrl(url: string) {
   const document = store.currentDocument
   return document ? resolveMarkdownAssetUrl(document.path, url, store.getDocumentAssets(document.id)) : url
 }
-const editorPreviewResult = computed(() => {
-  const source = editorPreviewSource.value
-  if (!source.trim()) return { document: null, failed: false }
-  try {
-    const path = editorDocumentPath.value
-    const readerDocument = store.currentDocument
-    if (readerDocument?.path === path && readerDocument.source === source && !Object.keys(editorInlineAssets.value).length) {
-      return { document: readerDocument, failed: false }
-    }
-    const renderHtml = editorMode.value === 'split' || editorMode.value === 'preview'
-    const resolveUrl = (url: string) => resolveEditorAssetUrl(path, url)
-    return { document: parseMarkdown(path, source, resolveUrl, { renderHtml }), failed: false }
-  } catch (error) {
-    console.error('编辑文档解析失败', error)
-    return { document: null, failed: true }
+const editorPreviewResult = useMarkdownPreview(() => {
+  const path = editorDocumentPath.value
+  const assets = editorInlineAssets.value
+  return {
+    path, source: editorPreviewSource.value,
+    cached: Object.keys(assets).length ? null : store.currentDocument,
+    renderHtml: editorMode.value === 'split' || editorMode.value === 'preview',
+    resolveUrl: url => resolveEditorAssetUrl(path, url),
   }
 })
 const editorPreviewDocument = computed(() => editorPreviewResult.value.document)
@@ -1481,6 +1474,9 @@ const readerRegions = computed(() => store.currentDocument?.regions ?? [])
 const hasReaderDirectoryTrees = computed(() => readerRegions.value.some(region => region.asciiTree))
 const readerTreeExpansionRequest = ref<{ open: boolean }>()
 const virtualizedReader = computed(() => readerRegions.value.length > virtualRegionThreshold)
+const { observeRenderedRegionSizes, observeReaderLayout } = useReaderMeasurements(
+  readerViewport, virtualizedReader, virtualMeasuredHeights, invalidateRegionLayout, syncVirtualViewport,
+)
 const virtualLayout = computed(() => buildRegionLayout(readerRegions.value, virtualMeasuredHeights.value,
   compactCourseOutline.value && store.mode !== 'focus' ? 4 : 8))
 const virtualRange = computed<{ start: number; end: number; before: number; after: number; regions: readonly ReaderRegion[] }>((previous) => {
@@ -1761,6 +1757,8 @@ async function openEditor() {
   }
   if (editorOpen.value || store.currentDocumentId !== document.id) return
   clearEditorInlineAssets()
+  stagedAssets.clear()
+  lastMediaAction.value = null
   imageDownloadPendingSave.value = false
   const migratedToFile = migrated.count > 0
   if (!migratedToFile) migrated = compactEmbeddedEditorImages(originalSource)
@@ -1869,6 +1867,8 @@ async function closeEditor() {
     }
     if (!editorOpen.value || editorDocumentId.value !== documentId) return false
     if (source !== editorSourceForSave.value || baseline !== editorOriginalSource.value || editorSaveTask.value) continue
+    stagedAssets.clear()
+    lastMediaAction.value = null
     editorOpen.value = false
     imageDownloadPendingSave.value = false
     pendingEditorHeading = null
@@ -2250,6 +2250,7 @@ function saveEditor() {
 }
 
 async function persistEditorChanges(document: ReaderDocument) {
+  const assets = [...stagedAssets]
   const sourceToSave = editorSourceForSave.value
   const original = editorOriginalSource.value
   const documentId = document.id
@@ -2264,6 +2265,15 @@ async function persistEditorChanges(document: ReaderDocument) {
       const draft = await readEditorDraft(document.path)
       if (draft?.source === sourceToSave) await removeEditorDraft(document.path)
       else if (draft) await saveEditorDraft({ ...draft, baseSource: sourceToSave })
+    }
+    if (assets.length && editorDocumentId.value === documentId) {
+      for (const url of assets) stagedAssets.delete(url)
+      try {
+        const sources = store.documents.map(item => item.source)
+        sources.push(editorSource.value, comparisonDraft.value?.source ?? '')
+        const removed = await cleanupEditorAssets(document.path, assets, sources, assetScanRoot(document.path))
+        if (removed < assets.length) { notify('已保存，仍被引用的图片已保留'); return true }
+      } catch { notify('已保存，部分旧图片未清理'); return true }
     }
     notify('Markdown 已保存')
     return true
@@ -2526,6 +2536,7 @@ async function copyEditorAs(kind: 'plain' | 'markdown' | 'html', target = editor
       if (kind === 'html') notify('此环境无法复制 HTML，已复制 Markdown')
       return
     }
+    await import('./markdown/mathRenderer')
     const html = parseMarkdown('clipboard.md', markdown).regions.map(region => region.html).join('\n')
     await navigator.clipboard.write([new ClipboardItem({
       'text/html': new Blob([html], { type: 'text/html' }),
@@ -2869,7 +2880,7 @@ async function copyEditorMathMl(target = editorInputTarget()) {
   let source = target.source.slice(target.input.selectionStart, target.input.selectionEnd).trim()
   const display = source.startsWith('$$') && source.endsWith('$$')
   source = display ? source.slice(2, -2).trim() : source.replace(/^\$(.+)\$$/s, '$1')
-  try { await writeTextToClipboard(renderMathMl(source, display)); notify('MathML 已复制') }
+  try { await writeTextToClipboard((await import('./markdown/mathRenderer')).renderMathMl(source, display)); notify('MathML 已复制') }
   catch { notify('复制 MathML 失败，请检查剪贴板权限') }
 }
 
@@ -3086,7 +3097,7 @@ async function undoLastMediaAction() {
   const document = store.currentDocument
   if (!action || !document) return
   try {
-    if (action.path) await removeMarkdownAsset(document.path, action.path)
+    if (action.path) stagedAssets.add(action.path)
     editorSource.value = action.source
     imageDownloadPendingSave.value = false
     lastMediaAction.value = null
@@ -3102,19 +3113,25 @@ async function renameEditorImage(url: string) {
   const nextName = (await promptAppText({ title: '重命名图片', inputLabel: '图片新文件名', defaultValue: currentName, confirmLabel: '重命名' }))?.trim()
   if (!nextName) return
   try {
+    if (editorDocumentId.value !== document.id || !inlineImages(editorSource.value).some(image => image.url === url)) return
     const nextUrl = await renameMarkdownAsset(document.path, url, nextName, advancedSettings.value.relativeImagePathPrefix)
-    editorSource.value = editorSource.value.split(url).join(nextUrl)
+    if (editorDocumentId.value !== document.id || nextUrl === url) return
+    editorSource.value = editImageReferences(editorSource.value, url, nextUrl)
+    stagedAssets.add(url)
     notify(`图片已重命名为 ${nextName}`)
   } catch (error) { notify(error instanceof Error ? error.message : '图片重命名失败') }
 }
 
 async function deleteEditorImage(url: string) {
   const document = store.currentDocument
-  if (!document || !(await confirmAppAction({ title: '删除图片并移除引用？', description: '图片文件和文档中的引用都会被删除。', confirmLabel: '删除', destructive: true }))) return
+  if (!document || !(await confirmAppAction({ title: '删除图片并移除引用？', description: '先移除当前文档中的图片引用，保存后仅清理当前目录树和已载入文档中未引用的图片。', confirmLabel: '删除', destructive: true }))) return
   try {
-    await removeMarkdownAsset(document.path, url)
-    editorSource.value = editorSource.value.replace(new RegExp(`!\\[[^\\]\\n]*\\]\\(${escapeRegExp(url)}\\)\\s*`, 'g'), '')
-    notify('图片文件和引用已删除')
+    if (editorDocumentId.value !== document.id) return
+    const next = editImageReferences(editorSource.value, url)
+    if (next === editorSource.value) return
+    stagedAssets.add(url)
+    editorSource.value = next
+    notify('已移除图片引用，保存后清理未引用的图片')
   } catch (error) { notify(error instanceof Error ? error.message : '图片删除失败') }
 }
 
@@ -3714,7 +3731,8 @@ async function chooseDocxReference() {
 }
 
 async function exportHtmlSource(document: ReaderDocument, styled = true, includePreviewOutline = false) {
-  const { prepareExportDiagrams } = await import('./exportDiagrams')
+  const [{ prepareExportDiagrams }, { rasterizeExportImages }, { createPortableHtml, createExportCss }] =
+    await Promise.all([import('./exportDiagrams'), import('./exportImages'), import('./exportPresentation')])
   const source = await prepareExportDiagrams(document.source, exportAppContext)
   const assets = await rasterizeExportImages(await readMarkdownExportAssets(document.path, source))
   return createPortableHtml(document.title, source, assets, styled ? createExportCss(store.activeTheme, store.readerSettings) : '',
@@ -3739,6 +3757,19 @@ async function showReaderHtmlPreview() {
   } finally {
     if (request === readerHtmlPreviewRequest) readerHtmlPreviewLoading.value = false
   }
+}
+
+const readerViewTabs = computed(() => [
+  { value: 'markdown', label: 'Markdown' },
+  { value: 'mindmap', label: '思维导图' },
+  { value: 'split', label: '并排', title: '正文并排导图（Ctrl/Cmd + Alt + M）', shortcut: 'Control+Alt+M Meta+Alt+M' },
+  { value: 'html', label: 'HTML', disabled: readerHtmlPreviewLoading.value },
+] as const)
+
+function selectReaderView(mode: typeof readerDisplayMode.value) {
+  if (mode === 'html') return showReaderHtmlPreview()
+  setReaderDisplayMode(mode)
+  if (mode === 'split') leftPanelTab.value = 'outline'
 }
 
 function setReaderDisplayMode(mode: 'markdown' | 'mindmap' | 'split') {
@@ -3811,7 +3842,8 @@ async function exportDocument(format: 'markdown' | 'html' | 'html-clean' | 'imag
   try {
     let path: string | null = null
     if (isTauriRuntime() && ['docx', 'latex', 'odt', 'rtf', 'mediawiki'].includes(format)) {
-      const { prepareExportDiagrams } = await import('./exportDiagrams')
+      const [{ prepareExportDiagrams }, { embedExportImages, rasterizeExportImages }, { createExportCss }] =
+        await Promise.all([import('./exportDiagrams'), import('./exportImages'), import('./exportPresentation')])
       let source = await prepareExportDiagrams(normalizeLatexDelimiters(document.source), exportAppContext)
       if (format === 'docx' || format === 'latex') source = embedExportImages(source, await rasterizeExportImages(await readMarkdownExportAssets(document.path, source), true))
       path = await exportDocumentWithPandoc(source, document.title || '文档', format as PandocExportFormat, document.path, { css: createExportCss(store.activeTheme, store.readerSettings), referenceDocx: advancedSettings.value.referenceDocx, chapterDepth: advancedSettings.value.epubChapterDepth, title: document.title })
@@ -3819,7 +3851,7 @@ async function exportDocument(format: 'markdown' | 'html' | 'html-clean' | 'imag
       const { prepareExportDiagrams } = await import('./exportDiagrams')
       const source = await prepareExportDiagrams(document.source, exportAppContext)
       const assets = await readMarkdownExportAssets(document.path, source)
-      const { createDocx, createEpub } = await import('./exportService')
+      const [{ createDocx, createEpub }, { createExportCss }] = await Promise.all([import('./exportService'), import('./exportPresentation')])
       const bytes = format === 'docx' ? createDocx(document.title, source, assets) : createEpub(document.title, source, assets, { chapterDepth: advancedSettings.value.epubChapterDepth, css: createExportCss(store.activeTheme, store.readerSettings) })
       path = await saveBinaryExportFile(bytes, document.title || '文档', format, format === 'docx' ? 'Word 文档' : 'EPUB 电子书', format === 'docx' ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' : 'application/epub+zip')
     } else if (format === 'image') {
@@ -3881,6 +3913,7 @@ async function exportPdfDocument(print = false, comparisonId?: string) {
   exportIssue.value = undefined
   const settings = advancedSettings.value
   try {
+    const { createPrintHtml, printPortableHtml } = await import('./exportPrint')
     const html = createPrintHtml(await exportHtmlSource(document), settings)
     if (print || !isTauriRuntime()) { await printPortableHtml(html); return }
     const path = await savePdfExportFile(html, document.title || '文档')
@@ -4074,7 +4107,10 @@ function renameReaderDocument(id: string, nextPath: string, nextSource?: string)
     const previous = store.documents.find(document => document.id === id)
     const next = await store.renameDocument(id, nextPath, nextSource)
     if (!previous || !next || previous.id === next.id) return next
-    if (editorOpen.value && editorDocumentId.value === id) editorDocumentId.value = next.id
+    if (editorOpen.value && editorDocumentId.value === id) {
+      if (directoryOf(previous.path) !== directoryOf(next.path)) stagedAssets.clear()
+      editorDocumentId.value = next.id
+    }
     if (comparisonDraft.value?.document.id === id) {
       const draft = comparisonDraft.value
       draft.document = next
@@ -4740,68 +4776,6 @@ function toggleNavCollapsed() {
   navCollapsed.value = !navCollapsed.value
   localStorage.setItem('moyue:nav-collapsed', String(navCollapsed.value))
 }
-function setOutlinePanelWidth(width: number) {
-  outlinePanelWidth.value = Math.round(Math.min(outlinePanelMaxWidth, Math.max(outlinePanelMinWidth, width)))
-  localStorage.setItem('moyue:outline-panel-width', String(outlinePanelWidth.value))
-}
-function toggleOutlinePanel() {
-  closeOutlinePanelPreview()
-  outlinePanelCollapsed.value = !outlinePanelCollapsed.value
-  localStorage.setItem('moyue:outline-panel-collapsed', String(outlinePanelCollapsed.value))
-  void nextTick(() => (outlinePanelCollapsed.value ? outlinePanelExpandButton : outlinePanelToggleButton).value?.focus())
-}
-function cancelOutlinePanelHoverTimer() {
-  window.clearTimeout(outlinePanelHoverTimer)
-  outlinePanelHoverTimer = undefined
-}
-function scheduleOutlinePanelPreview(event: PointerEvent) {
-  if (event.pointerType !== 'mouse') return
-  enterOutlinePanel(event)
-  if (!outlinePanelCollapsed.value || editorOpen.value || outlinePanelPreview.value) return
-  cancelOutlinePanelHoverTimer()
-  outlinePanelHoverTimer = window.setTimeout(() => {
-    outlinePanelHoverTimer = undefined
-    const trigger = outlinePanelExpandButton.value
-    const panel = outlinePanel.value
-    if (!trigger || !panel) return
-    const triggerBounds = trigger.getBoundingClientRect()
-    const panelBounds = panel.getBoundingClientRect()
-    outlinePanelPreviewPosition.value = {
-      top: Math.max(0, Math.ceil(triggerBounds.bottom - panelBounds.top)),
-      left: Math.max(0, Math.floor(triggerBounds.left - panelBounds.left)),
-    }
-    outlinePanelPreview.value = true
-  }, 140)
-}
-function enterOutlinePanel(event: PointerEvent) {
-  if (event.pointerType !== 'mouse') return
-  outlinePanelPointerInside = true
-  if (outlinePanelPreview.value) cancelOutlinePanelHoverTimer()
-}
-function leaveOutlinePanel(event: PointerEvent) {
-  if (event.pointerType !== 'mouse') return
-  outlinePanelPointerInside = false
-  scheduleOutlinePanelPreviewClose()
-}
-function scheduleOutlinePanelPreviewClose() {
-  if (outlinePanelPointerInside) return
-  cancelOutlinePanelHoverTimer()
-  if (!outlinePanelPreview.value) return
-  outlinePanelHoverTimer = window.setTimeout(() => {
-    outlinePanelHoverTimer = undefined
-    const active = document.activeElement
-    if (active !== outlinePanelExpandButton.value && active?.matches(':focus-visible') && outlinePanel.value?.contains(active)) return
-    closeOutlinePanelPreview()
-  }, 180)
-}
-function closeOutlinePanelPreview() {
-  cancelOutlinePanelHoverTimer()
-  outlinePanelPreview.value = false
-}
-watch([view, readerSidebarAvailable, editorOpen, outlinePanelCollapsed], () => {
-  outlinePanelPointerInside = false
-  closeOutlinePanelPreview()
-})
 function toggleReaderOutline() {
   if (!outlinePanelCollapsed.value && leftPanelTab.value === 'outline') {
     toggleOutlinePanel()
@@ -4809,10 +4783,6 @@ function toggleReaderOutline() {
   }
   leftPanelTab.value = 'outline'
   if (outlinePanelCollapsed.value) toggleOutlinePanel()
-}
-function setOutlinePanelResizing(active: boolean) {
-  outlinePanelResizing.value = active
-  document.body.classList.toggle('is-resizing-outline', active)
 }
 function isTypingTarget(target: EventTarget | null) {
   return target instanceof Element && Boolean(target.closest('input, textarea, select, [contenteditable="true"], [role="combobox"], [role="listbox"], .ant-select'))
@@ -5138,7 +5108,7 @@ function markdownName(value: string) {
 }
 
 function hasCurrentFile(path: string) {
-  return currentDirectoryFiles.value.some((file) => normalizedPath(file.path).toLowerCase() === normalizedPath(path).toLowerCase())
+  return currentDirectoryFiles.value.some((file) => filePathKey(file.path) === filePathKey(path))
 }
 
 function filesystemRoot(path: string) {
@@ -5632,7 +5602,7 @@ async function renameFileContextEntry() {
   const name = markdownName(value)
   if (!validEntryName(name)) { notify('文件名不能为空，且不能包含路径分隔符'); return }
   const nextPath = joinFilePath(fileDirectoryPath(file.path), name)
-  if (normalizedPath(nextPath).toLowerCase() === normalizedPath(file.path).toLowerCase()) return
+  if (filePathKey(nextPath) === filePathKey(file.path)) return
   if (hasCurrentFile(nextPath)) { notify('同名文件已存在'); return }
   busyAction.value = 'file'
   try {
@@ -5640,7 +5610,7 @@ async function renameFileContextEntry() {
       if (comparisonDirty.value || comparisonDraft.value.saving) { notify('请先保存对照文档，再重命名文件'); return }
       if (!(await closeComparisonEditor())) return
     }
-    const renamedSource = await renameMarkdownPath(file.path, nextPath)
+    const renamedSource = await renameMarkdownPath(file.path, nextPath, assetScanRoot(file.path), store.documents)
     if (file.documentId) await renameReaderDocument(file.documentId, nextPath, renamedSource ?? undefined)
     await refreshFileTree()
     await refreshFilesystemDirectory(fileDirectoryPath(file.path))
@@ -5675,7 +5645,7 @@ async function moveFileToDirectory(file: FileTreeEntry, directory: string) {
       if (comparisonDirty.value || comparisonDraft.value.saving) { notify('请先保存对照文档，再移动文件'); return }
       if (!(await closeComparisonEditor())) return
     }
-    const { source: movedSource, retainedAssets } = await moveFilePath(file.path, nextPath)
+    const { source: movedSource, retainedAssets } = await moveFilePath(file.path, nextPath, assetScanRoot(file.path), store.documents)
     const document = store.documents.find(item => filePathKey(item.path) === filePathKey(file.path))
     let syncFailed = false
     try {
@@ -5924,6 +5894,7 @@ async function boot() {
   }
 }
 onMounted(() => {
+  window.addEventListener('pagehide', readingProgress.flush)
   void boot()
   if (isTauriRuntime()) {
     void import('@tauri-apps/api/window').then(({ getCurrentWindow }) => getCurrentWindow().isAlwaysOnTop()).then(value => { editorAlwaysOnTop.value = value }).catch(() => {})
@@ -5931,6 +5902,7 @@ onMounted(() => {
       () => editorDirty.value || comparisonDirty.value,
       async () => (await Promise.all([persistEditorDraft(), comparisonEditor.backup()])).every(Boolean),
       notify,
+      readingProgress.flush,
     ).then(stop => { stopNativeClose = stop }).catch(() => notify('无法启用关闭前草稿保护'))
   }
   void migrateEditorDrafts()
@@ -5958,8 +5930,6 @@ onUnmounted(() => {
   void comparisonEditor.backup()
   if (!isTauriRuntime()) window.removeEventListener('beforeunload', protectUnsavedEditor)
   if (editorAutoSaveTimer !== null) window.clearInterval(editorAutoSaveTimer)
-  setOutlinePanelResizing(false)
-  cancelOutlinePanelHoverTimer()
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('paste', onPaste)
   document.removeEventListener('fullscreenchange', onFullscreenChange)
@@ -5979,11 +5949,8 @@ onUnmounted(() => {
   if (scrollFrame !== null) window.cancelAnimationFrame(scrollFrame)
   cancelReaderHighlight()
   clearReaderTargetTimer()
-  if (progressTimer !== null) window.clearTimeout(progressTimer)
-  regionLayoutObserver?.disconnect()
-  regionMeasurementObserver?.disconnect()
-  observedReaderRegions.clear()
-  viewportResizeObserver?.disconnect()
+  window.removeEventListener('pagehide', readingProgress.flush)
+  void readingProgress.flush()
 })
 watch(editorSource, scheduleEditorDraft, { flush: 'sync' })
 watch(editorTextarea, editor => {
@@ -6645,7 +6612,16 @@ async function syncDirectoryWatcher() {
   }
 }
 function displayTitle(title = '') { return title.replace(/\.(?:md|markdown|qmd)$/i, '') }
-function filePathKey(path: string) { return normalizedPath(path).replace(/\/$/, '').toLowerCase() }
+function assetScanRoot(path: string) {
+  // Bound the scan to the closest workspace the user opened.
+  return recentFolders.value.filter(folder => recentFolderContainsDocument(folder.path, path))
+    .sort((a, b) => b.path.length - a.path.length)[0]?.path ?? directoryOf(path)
+}
+
+function filePathKey(path: string) {
+  const value = normalizedPath(path).replace(/\/$/, '')
+  return /^(?:[a-z]:|\/\/)/i.test(value) ? value.toLowerCase() : value
+}
 function setFileSyncState(state: FileSyncState) { if (store.currentDocument) fileSyncState.value = state }
 function scheduleDocumentReload(path: string) {
   const key = filePathKey(path)
@@ -6734,7 +6710,9 @@ function fileStatus(file: { documentId?: string }) {
   if (!file.documentId) return '点击打开'
   if (store.currentDocumentId === file.documentId) return '正在阅读'
   if (showSecondDocument.value && comparisonDocumentId.value === file.documentId) return '正在对照'
-  return `${store.documents.find((document) => document.id === file.documentId)?.regions.length ?? 0} 个阅读区域`
+  const document = store.documents.find(item => item.id === file.documentId)
+  const count = document?.regionCount ?? document?.regions.length
+  return count ? `${count} 个阅读区域` : '点击打开'
 }
 type FileToOpen = { path: string; name: string; documentId?: string }
 
@@ -6858,7 +6836,7 @@ async function deleteLocalEntry(file: FileTreeEntry, cleanupImages: boolean) {
 
   const parent = parentFilesystemPath(file.path)!
   try {
-    const result = await deleteSystemEntry(file.path, folder, cleanupImages && isMarkdownEntry(file), store.documents)
+    const result = await deleteSystemEntry(file.path, folder, cleanupImages && isMarkdownEntry(file), store.documents, assetScanRoot(file.path))
     const removed = store.documents.filter(document => matches(document.path))
     const removedIds = new Set(removed.map(document => document.id))
     recentlyClosedTabs.value = recentlyClosedTabs.value.filter(id => !removedIds.has(id))
@@ -6907,53 +6885,6 @@ function syncVirtualViewport() {
   viewport.style.setProperty('--reader-end-padding', `${Math.max(96, height - readerTrackingOffset(height))}px`)
   virtualScrollTop.value = viewport.scrollTop
   virtualViewportHeight.value = height
-}
-function observeRenderedRegionSizes() {
-  const observer = regionMeasurementObserver
-  if (!observer) return
-  const mounted = new Set(virtualizedReader.value
-    ? readerViewport.value?.querySelectorAll<HTMLElement>('.reader-markdown [data-region-id]') : undefined)
-  for (const region of observedReaderRegions) {
-    if (mounted.has(region)) continue
-    observer.unobserve(region)
-    observedReaderRegions.delete(region)
-  }
-  for (const region of mounted) {
-    if (observedReaderRegions.has(region)) continue
-    observer.observe(region)
-    observedReaderRegions.add(region)
-  }
-}
-function observeReaderLayout() {
-  invalidateRegionLayout()
-  const content = readerViewport.value?.querySelector<HTMLElement>('.reader-content')
-  regionLayoutObserver?.disconnect()
-  regionMeasurementObserver?.disconnect()
-  observedReaderRegions.clear()
-  viewportResizeObserver?.disconnect()
-  if (!content || typeof ResizeObserver === 'undefined') return
-  regionLayoutObserver = new ResizeObserver(invalidateRegionLayout)
-  regionLayoutObserver.observe(content)
-  regionMeasurementObserver = new ResizeObserver((entries) => {
-    const next = new Map(virtualMeasuredHeights.value)
-    let changed = false
-    for (const entry of entries) {
-      const region = entry.target as HTMLElement
-      const id = region.dataset.regionId
-      if (!id || !region.isConnected) continue
-      const style = getComputedStyle(region)
-      const blockSize = entry.borderBoxSize?.[0]?.blockSize ?? region.offsetHeight
-      const height = blockSize + (parseFloat(style.marginTop) || 0) + (parseFloat(style.marginBottom) || 0)
-      if (height <= 0 || Math.abs((next.get(id) ?? 0) - height) < 0.5) continue
-      next.set(id, height)
-      changed = true
-    }
-    if (changed) virtualMeasuredHeights.value = next
-    invalidateRegionLayout()
-  })
-  viewportResizeObserver = new ResizeObserver(syncVirtualViewport)
-  if (readerViewport.value) viewportResizeObserver.observe(readerViewport.value)
-  observeRenderedRegionSizes()
 }
 function refreshRegionLayout(element: HTMLElement, documentId: string) {
   const viewportRect = element.getBoundingClientRect()
@@ -7146,19 +7077,7 @@ function commitReaderScroll(element: HTMLElement, documentId: string, percent: n
     else store.focusRegion(effectiveRegionId)
   }
   syncActiveHeading(effectiveRegionId)
-  pendingProgress = { documentId, scrollPercent: percent, regionId: effectiveRegionId ?? null, headingId: headingIdForRegion(effectiveRegionId) }
-  if (progressTimer === null) {
-    progressTimer = window.setTimeout(() => {
-      progressTimer = null
-      const next = pendingProgress
-      pendingProgress = null
-      if (next && store.currentDocumentId === next.documentId) {
-        void store.setProgress(next.scrollPercent, next.regionId, next.headingId)
-          .then(() => { saveFailed.value = false })
-          .catch(() => { saveFailed.value = true; notify('阅读位置保存失败，请检查本地存储权限') })
-      }
-    }, 180)
-  }
+  readingProgress.schedule({ documentId, scrollPercent: percent, regionId: effectiveRegionId ?? null, headingId: headingIdForRegion(effectiveRegionId) })
 }
 
 function focusRegion(region: ReaderRegion) {
@@ -7188,276 +7107,6 @@ function toggleCleanMode() {
   restoreViewportPercent(percent)
   notify(store.mode === 'clean' ? '已进入纯净阅读，按 Esc 退出' : '已恢复完整阅读界面')
 }
-function setViewerZoom(value: number, point?: { x: number; y: number }) {
-  const zoom = Math.min(3, Math.max(viewerMinZoom.value, Number(value.toFixed(2))))
-  if (zoom === viewerZoom.value) return
-  viewerZoom.value = zoom
-  const stage = viewerStage.value
-  const image = stage?.querySelector('.image-viewer img')
-  if (stage && image && viewerImageNaturalSize.value.width) {
-    const viewport = stage.getBoundingClientRect()
-    const x = point?.x ?? viewport.left + viewport.width / 2
-    const y = point?.y ?? viewport.top + viewport.height / 2
-    const before = image.getBoundingClientRect()
-    if (before.width && before.height) {
-      const imageX = (x - before.left) / before.width
-      const imageY = (y - before.top) / before.height
-      requestAnimationFrame(() => {
-        if (!image.isConnected || viewerZoom.value !== zoom) return
-        const after = image.getBoundingClientRect()
-        stage.scrollLeft += after.left + imageX * after.width - x
-        stage.scrollTop += after.top + imageY * after.height - y
-      })
-    }
-  }
-}
-function resetViewerView(zoom = 1) {
-  viewerZoom.value = zoom
-  viewerPan.value = { x: 0, y: 0 }
-  const stage = viewerStage.value
-  if (stage) void nextTick(() => { stage.scrollLeft = 0; stage.scrollTop = 0 })
-}
-function openViewer(region: ReaderRegion, playFlow = false) {
-  const language = String(region.metadata?.language ?? 'text')
-  const asciiDiagramCandidate = region.type === 'code' && /^(?:text|plaintext|markdown|md)$/i.test(language)
-  const generatedTree = region.asciiTree ?? (asciiDiagramCandidate ? asciiTreeToTree(region.textContent) : null)
-  const generatedDiagram = !generatedTree && asciiDiagramCandidate ? asciiDiagramToMermaid(region.textContent) : null
-  if (generatedTree) {
-    viewer.value = {
-      type: 'tree',
-      region: { ...region, asciiTree: generatedTree, metadata: { ...(region.metadata ?? {}), sourceCode: region.textContent, autoTree: true } },
-    }
-  } else if (generatedDiagram) {
-    viewer.value = {
-      type: 'mermaid',
-      region: { ...region, metadata: { ...(region.metadata ?? {}), code: generatedDiagram, sourceCode: region.textContent, autoDiagram: true } },
-    }
-  } else {
-    viewer.value = { type: region.type === 'code' ? 'code' : region.type === 'image' ? 'image' : region.type === 'table' ? 'table' : 'mermaid', region }
-  }
-  viewerImageNaturalSize.value = { width: 0, height: 0 }
-  viewerImageFailed.value = false
-  viewerFlowPlaying.value = playFlow
-  resetViewerView(); viewerTab.value = 'preview'; viewerFullscreen.value = false
-  if (viewer.value.type === 'mermaid') void nextTick(() => requestAnimationFrame(fitViewer))
-}
-function closeViewer() { viewer.value = null; viewerDragging.value = false; viewerImageNaturalSize.value = { width: 0, height: 0 }; resetViewerView(); viewerFullscreen.value = false }
-function viewerKind(type: ViewerType) {
-  return type === 'mermaid' ? '图表' : type === 'tree' ? '目录树' : type === 'image' ? '图片' : type === 'code' ? '代码' : '表格'
-}
-function viewerTitle(type: ViewerType, region: ReaderRegion) {
-  if (type === 'image') return region.textContent || '原图预览'
-  if (type === 'code') return String(region.metadata?.language ?? 'text').toUpperCase()
-  if (type === 'tree') return '目录树'
-  if (type === 'table') return '数据表'
-  return region.metadata?.autoDiagram ? '自动流程图' : 'Mermaid 图表'
-}
-function viewerSubtitle(type: ViewerType, region: ReaderRegion) {
-  if (type === 'image') {
-    const { width, height } = viewerImageNaturalSize.value
-    return width && height ? `${width} × ${height} 像素` : ''
-  }
-  if (type === 'code') return `${region.textContent.split(/\r?\n/).length} 行 · 可复制代码`
-  if (type === 'tree') return '从文本树自动生成 · 支持展开与折叠'
-  if (type === 'table') return '完整表格 · 支持横向滚动'
-  return region.metadata?.autoDiagram ? '从文本框图自动生成 · 可缩放画布 · 支持导出' : '可缩放画布 · 支持源码与结构查看'
-}
-function fitViewer() {
-  if (!viewerCanPan.value) return
-  viewerPan.value = { x: 0, y: 0 }
-  requestAnimationFrame(() => {
-    const stage = viewerStage.value
-    const diagram = stage?.querySelector<HTMLElement>('.mermaid-block')
-    if (!stage || !diagram) return
-    const availableWidth = Math.max(stage.clientWidth - 80, 160)
-    const availableHeight = Math.max(stage.clientHeight - 80, 160)
-    const naturalWidth = Math.max(diagram.scrollWidth, 1)
-    const naturalHeight = Math.max(diagram.scrollHeight, 1)
-    setViewerZoom(Math.min(3, Math.max(.1, Math.min(availableWidth / naturalWidth, availableHeight / naturalHeight))))
-  })
-}
-function fitViewerImage(mode: 'auto' | 'width' | 'whole') {
-  const stage = viewerStage.value
-  const { width, height } = viewerImageNaturalSize.value
-  if (!stage || !width || !height) return
-  const style = getComputedStyle(stage)
-  const widthScale = (stage.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)) / width
-  const heightScale = (stage.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)) / height
-  const target = mode === 'width' ? Math.min(3, widthScale)
-    : Math.min(1, widthScale, mode === 'auto' && height >= 2 * width ? 1 : heightScale)
-  resetViewerView(Math.max(.01, Math.floor(target * 100) / 100))
-}
-function onViewerImageLoad(event: Event) {
-  const { naturalWidth: width, naturalHeight: height } = event.target as HTMLImageElement
-  viewerImageNaturalSize.value = { width, height }
-  fitViewerImage('auto')
-}
-function toggleViewerFullscreen() {
-  viewerFullscreen.value = !viewerFullscreen.value
-  if (viewer.value?.type === 'mermaid') void nextTick(() => requestAnimationFrame(fitViewer))
-}
-function mermaidSource() {
-  return viewer.value?.type === 'mermaid' ? String(viewer.value.region.metadata?.sourceCode ?? viewer.value.region.metadata?.code ?? viewer.value.region.textContent) : ''
-}
-async function copyViewerSource() {
-  const source = mermaidSource()
-  if (!source) return
-  try {
-    await navigator.clipboard.writeText(source)
-    notify('Mermaid 源码已复制')
-  } catch {
-    notify('复制失败，请检查剪贴板权限')
-  }
-}
-function cleanSvgForClipboard(svg: SVGSVGElement) {
-  const copy = svg.cloneNode(true) as SVGSVGElement
-  copy.querySelector('.mermaid-flow-dot')?.remove()
-  copy.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
-  const cleanElement = (element: Element) => {
-    if (['script', 'foreignobject'].includes(element.localName.toLowerCase())) {
-      element.remove()
-      return
-    }
-    for (const attribute of [...element.attributes]) {
-      const name = attribute.name.toLowerCase()
-      if (name.startsWith('on') || ((name === 'href' || name === 'xlink:href') && /^\s*javascript:/i.test(attribute.value))) element.removeAttribute(attribute.name)
-    }
-  }
-  cleanElement(copy)
-  copy.querySelectorAll('*').forEach(cleanElement)
-  return copy.outerHTML
-}
-async function copyViewerHtml() {
-  const svg = viewerStage.value?.querySelector<SVGSVGElement>('svg')
-  if (!svg) {
-    notify('请先等待图表渲染完成')
-    return
-  }
-  const html = cleanSvgForClipboard(svg)
-  try {
-    if (navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
-      await navigator.clipboard.write([new ClipboardItem({
-        'text/html': new Blob([html], { type: 'text/html' }),
-        'text/plain': new Blob([mermaidSource()], { type: 'text/plain' }),
-      })])
-    } else {
-      await navigator.clipboard.writeText(html)
-    }
-    notify('图表 HTML 已复制')
-  } catch {
-    notify('复制失败，请检查剪贴板权限')
-  }
-}
-function downloadBlob(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob)
-  const anchor = document.createElement('a')
-  anchor.href = url
-  anchor.download = filename
-  anchor.click()
-  anchor.remove()
-  URL.revokeObjectURL(url)
-}
-function onViewerWheel(event: WheelEvent) {
-  if (!viewerCanPan.value || event.deltaY === 0) return
-  event.preventDefault()
-  const step = Math.max(.01, viewerZoom.value * .1)
-  setViewerZoom(viewerZoom.value + (event.deltaY < 0 ? step : -step), { x: event.clientX, y: event.clientY })
-}
-function onViewerPointerDown(event: PointerEvent) {
-  if (!viewerCanPan.value || event.button !== 0) return
-  viewerDragging.value = true
-  viewerPointer = { x: event.clientX, y: event.clientY }
-  ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
-}
-function onViewerPointerMove(event: PointerEvent) {
-  if (!viewerDragging.value) return
-  const dx = event.clientX - viewerPointer.x
-  const dy = event.clientY - viewerPointer.y
-  if (viewer.value?.type === 'image' && viewerStage.value) {
-    viewerStage.value.scrollLeft -= dx
-    viewerStage.value.scrollTop -= dy
-  } else viewerPan.value = { x: viewerPan.value.x + dx, y: viewerPan.value.y + dy }
-  viewerPointer = { x: event.clientX, y: event.clientY }
-}
-function onViewerPointerUp(event: PointerEvent) {
-  if (!viewerDragging.value) return
-  viewerDragging.value = false
-  const stage = event.currentTarget as HTMLElement
-  if (stage.hasPointerCapture(event.pointerId)) stage.releasePointerCapture(event.pointerId)
-}
-function onViewerDoubleClick() { if (viewerCanPan.value) resetViewerView() }
-async function exportViewer(format: 'svg' | 'png' = 'svg') {
-  const current = viewer.value
-  if (!current) return
-  if (current.type !== 'mermaid') {
-    downloadBlob(new Blob([current.region.textContent], { type: 'text/plain' }), `moyue-${current.region.type}.txt`)
-    notify('内容已导出')
-    return
-  }
-  const svg = viewerStage.value?.querySelector<SVGSVGElement>('.mermaid-svg svg')
-  if (!svg) { notify('请先打开图表预览并等待渲染完成'); return }
-  try {
-    if (format === 'png') {
-      const shell = document.querySelector<HTMLElement>('.app-shell')
-      const background = getComputedStyle(shell ?? document.documentElement).getPropertyValue('--surface').trim() || '#ffffff'
-      downloadBlob(await createDiagramPng(svg, background), 'moyue-mermaid.png')
-    } else {
-      const { markup } = serializeDiagramSvg(svg)
-      downloadBlob(new Blob([markup], { type: 'image/svg+xml' }), 'moyue-mermaid.svg')
-    }
-    notify(`${format.toUpperCase()} 已导出`)
-  } catch (error) {
-    notify(error instanceof Error ? error.message : '图表导出失败，请导出 SVG')
-  }
-}
-
-async function copyRegionAsImage(region: ReaderRegion) {
-  const root = viewer.value?.type === 'mermaid' && viewer.value.region === region
-    ? viewerStage.value
-    : document.querySelector<HTMLElement>(`[data-region-id="${region.id}"]`)
-  const diagram = root?.querySelector<SVGSVGElement>('.mermaid-svg svg')
-  const math = root?.querySelector<HTMLElement>('.math-block')
-  if (!diagram && !math) { notify('当前内容还没有可复制的图像'); return }
-  try {
-    const blob = diagram ? await createDiagramPng(diagram, '#fff') : await copyableMathPng(math!)
-    if (isTauriRuntime()) {
-      await invoke('write_clipboard_snapshot', { kind: 'image', text: null, bytes: [...new Uint8Array(await blob.arrayBuffer())] })
-    } else {
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
-    }
-    notify('已复制为图片')
-  } catch (error) {
-    notify(error instanceof Error ? error.message : '复制图片失败，请检查剪贴板权限')
-  }
-}
-
-async function copyableMathPng(math: HTMLElement) {
-  const svg = math.querySelector('svg')
-  const target = svg ?? math
-  const bounds = target.getBoundingClientRect()
-  const width = Math.max(1, Math.ceil(bounds.width))
-  const height = Math.max(1, Math.ceil(bounds.height))
-  const markup = svg
-    ? new XMLSerializer().serializeToString(svg)
-    : `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml" style="box-sizing:border-box;width:100%;height:100%;padding:12px;background:white;color:#17211f;font-size:18px">${target.innerHTML}</div></foreignObject></svg>`
-  const image = new Image()
-  image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(markup)}`
-  await image.decode()
-  const canvas = document.createElement('canvas')
-  canvas.width = width * 2
-  canvas.height = height * 2
-  const context = canvas.getContext('2d')
-  if (!context) throw new Error('复制图片失败')
-  context.scale(2, 2)
-  context.fillStyle = '#fff'
-  context.fillRect(0, 0, width, height)
-  context.drawImage(image, 0, 0, width, height)
-  return new Promise<Blob>((resolve, reject) => canvas.toBlob(
-    blob => blob ? resolve(blob) : reject(new Error('复制图片失败')),
-    'image/png',
-  ))
-}
-
 async function deleteViewerDiagram() {
   const document = viewerDocument.value
   const region = viewer.value?.region
@@ -7723,8 +7372,9 @@ async function copySelectionMathMl() {
   if (!selectionToolbar.value) return
   const selected = selectionToolbar.value
   const region = store.currentDocument?.regions.find((item) => item.id === selected.regionId)
-  const mathml = renderMathMl(region?.type === 'math' ? region.textContent : selected.text, region?.type === 'math')
   try {
+    const { renderMathMl } = await import('./markdown/mathRenderer')
+    const mathml = renderMathMl(region?.type === 'math' ? region.textContent : selected.text, region?.type === 'math')
     await navigator.clipboard.writeText(mathml)
     notify('已复制 MathML')
   } catch { notify('当前环境不允许访问剪贴板') }
@@ -8223,7 +7873,8 @@ async function requestFullscreen() {
             <button class="icon-button" type="button" aria-label="关闭知识源管理" @click="closeKnowledgeManager"><AppIcon name="close" :size="16" /></button>
           </header>
           <div class="knowledge-manager-toolbar">
-            <div class="segmented-tabs" aria-label="筛选知识源"><button :class="{ active: knowledgeSourceFilter === 'all' }" type="button" @click="knowledgeSourceFilter = 'all'">全部文档</button><button :class="{ active: knowledgeSourceFilter === 'included' }" type="button" @click="knowledgeSourceFilter = 'included'">已收录 {{ knowledgeDocuments.length }}</button></div>
+            <SlidingTabs label="筛选知识源" :selected="knowledgeSourceFilter" @select="knowledgeSourceFilter = $event"
+              :items="[{ value: 'all', label: '全部文档' }, { value: 'included', label: '已收录', count: knowledgeDocuments.length }] as const" />
             <Input v-model="knowledgeQuery" class="library-search" allow-clear placeholder="搜索文档名称或路径…" :input-attrs="{ 'aria-label': '搜索知识源' }"><template #prefix><AppIcon name="search" :size="14" /></template></Input>
           </div>
           <div class="knowledge-manager-bulk"><p>勾选已收录资料后可批量移出；单篇对话的资料范围不会改变。</p><button class="text-button" type="button" :disabled="!knowledgeDocuments.length" @click="selectAllIncludedKnowledgeSources">全选已收录</button></div>
@@ -8384,10 +8035,8 @@ async function requestFullscreen() {
               title="拖动调整宽度；拖窄可收起；双击恢复默认宽度"
               @resize="setOutlinePanelWidth" @dragging="setOutlinePanelResizing" @collapse="toggleOutlinePanel" />
             <div class="panel-heading panel-switcher">
-              <div class="panel-tabs" role="tablist" aria-label="阅读侧栏">
-            <button type="button" :class="{ active: leftPanelTab === 'files' }" @click="leftPanelTab = 'files'">文件 <span>{{ currentDirectoryFiles.length }}</span></button>
-                <button type="button" :class="{ active: leftPanelTab === 'outline' }" @click="leftPanelTab = 'outline'">大纲</button>
-              </div>
+              <SlidingTabs class="panel-tabs" compact label="阅读侧栏" :selected="leftPanelTab" @select="leftPanelTab = $event"
+                :items="[{ value: 'files', label: '文件', count: currentDirectoryFiles.length }, { value: 'outline', label: '大纲' }] as const" />
               <button ref="outlinePanelToggleButton" class="outline-panel-toggle" type="button"
                 :title="outlinePanelPreview ? '固定阅读侧栏' : '收起阅读侧栏'"
                 :aria-label="outlinePanelPreview ? '固定阅读侧栏' : '收起阅读侧栏'"
@@ -8397,10 +8046,10 @@ async function requestFullscreen() {
             </div>
             <div v-if="leftPanelTab === 'files'" class="file-browser-panel">
               <div class="file-location" :title="fileBrowserMode === 'tree' ? filesystemTree?.path : currentDirectory"><AppIcon name="folder" :size="15" /><span>{{ fileBrowserMode === 'tree' ? '目录树' : currentDirectoryLabel }}</span><button class="file-tree-back" type="button" :aria-label="fileBrowserMode === 'tree' ? '切换到文档列表' : '切换到目录树'" @click="fileBrowserMode === 'tree' ? showDocumentList() : showDocumentTree()">{{ fileBrowserMode === 'tree' ? '列表' : '目录树' }}</button></div>
-              <div v-if="showSecondDocument" class="file-open-target" role="group" aria-label="文件打开目标">
+              <div v-if="showSecondDocument" class="file-open-target">
                 <span>打开到</span>
-                <button type="button" :aria-pressed="fileOpenTarget === 'primary'" @click="fileOpenTarget = 'primary'">主文档</button>
-                <button type="button" :aria-pressed="fileOpenTarget === 'comparison'" @click="fileOpenTarget = 'comparison'">对照文档</button>
+                <SlidingTabs compact group label="文件打开目标" :selected="fileOpenTarget" @select="fileOpenTarget = $event"
+                  :items="[{ value: 'primary', label: '主文档' }, { value: 'comparison', label: '对照文档' }] as const" />
               </div>
               <div class="file-filter-toolbar" aria-label="文件侧栏筛选">
                 <Select v-model:value="sidebarFilter" size="small" label="文件筛选方式" class="file-filter-select" popup-class-name="file-control-dropdown"><Option value="markdown">Markdown 文件</Option><Option value="hidden">包含隐藏文件</Option><Option value="all">全部文件</Option><Option value="glob">自定义 glob</Option></Select>
@@ -8437,7 +8086,7 @@ async function requestFullscreen() {
           </aside>
           <div class="reader-main-column" :class="{ 'has-document-editor': editorOpen || comparisonDraft }">
           <EditorMenuBar v-if="editorOpen || comparisonDraft" v-show="!editorFocusMode" :groups="editorMenuGroups">
-            <button class="editor-menu-trigger editor-download-images-trigger" type="button" title="把文档中的外链图片下载到本地（仅下载外链图片）" :disabled="menuEditorMode === 'preview' || !editorImages.some(image => image.remote)" @click="downloadImagesFromMenu()"><AppIcon name="download" :size="14" />下载外链图片</button>
+            <button class="editor-menu-trigger editor-download-images-trigger" type="button" title="把文档中的外链图片下载到本地（仅下载外链图片）" :disabled="menuEditorMode === 'preview' || !/!\[[^\]\n]*\]\(<?https?:\/\//i.test(editorSource)" @click="downloadImagesFromMenu()"><AppIcon name="download" :size="14" />下载外链图片</button>
             <button class="editor-menu-trigger editor-syntax-guide-trigger" type="button" aria-haspopup="dialog" aria-keyshortcuts="F1" title="Markdown 语法帮助（F1）" @click="editorSyntaxGuideOpen = true"><AppIcon name="info" :size="14" />语法帮助</button>
           </EditorMenuBar>
           <MarkdownSyntaxGuide v-if="(editorOpen || comparisonDraft) && editorSyntaxGuideOpen" :can-insert="menuEditorMode !== 'preview' && !!(comparisonMenuActive ? comparisonSurface?.input : editorTextarea)" :copy="writeTextToClipboard" @close="editorSyntaxGuideOpen = false" @insert="insertFromSyntaxGuide" />
@@ -8536,12 +8185,8 @@ async function requestFullscreen() {
                   </div>
                   <div class="reader-reading-actions">
                     <Button v-if="mindmapReturnPath && readerDisplayMode === 'split'" size="small" type="secondary" @click="returnToMindmapNode">回到导图节点</Button>
-                    <div class="reader-display-switch" role="tablist" aria-label="阅读视图">
-                      <button type="button" role="tab" :aria-selected="readerDisplayMode === 'markdown'" :class="{ active: readerDisplayMode === 'markdown' }" @click="setReaderDisplayMode('markdown')">Markdown</button>
-                      <button type="button" role="tab" :aria-selected="readerDisplayMode === 'mindmap'" :class="{ active: readerDisplayMode === 'mindmap' }" @click="setReaderDisplayMode('mindmap')">思维导图</button>
-                      <button type="button" role="tab" title="正文并排导图（Ctrl/Cmd + Alt + M）" aria-keyshortcuts="Control+Alt+M Meta+Alt+M" :aria-selected="readerDisplayMode === 'split'" :class="{ active: readerDisplayMode === 'split' }" @click="setReaderDisplayMode('split'); leftPanelTab = 'outline'">并排</button>
-                      <button type="button" role="tab" :aria-selected="readerDisplayMode === 'html'" :class="{ active: readerDisplayMode === 'html' }" :disabled="readerHtmlPreviewLoading" @click="showReaderHtmlPreview">HTML</button>
-                    </div>
+                    <SlidingTabs class="reader-display-switch" label="阅读视图" :selected="readerDisplayMode"
+                      :items="readerViewTabs" @select="selectReaderView" />
                     <div v-if="readerDisplayMode !== 'html'" class="reader-navigation" aria-label="阅读位置与跳转">
                       <span v-if="advancedSettings.showReadingProgress" class="reader-progress-label" aria-live="polite">阅读到 {{ Math.round(readerScrollPercent * 100) }}%</span>
                       <button class="reader-zoom-button" type="button" :disabled="store.readerSettings.fontSize <= 15" aria-label="缩小正文字号" title="缩小正文字号" @click="changeReaderZoom(-1, false)">A−</button>
@@ -8847,15 +8492,8 @@ async function requestFullscreen() {
             <div><p class="section-kicker">偏好设置</p><h1>把阅读，调成<br /><em>自己的样子。</em></h1></div>
             <span class="settings-save-note">阅读偏好会自动保存</span>
           </div>
-          <div class="settings-tabs" role="group" aria-label="设置分类">
-            <Button :class="{ active: settingsTab === 'reading' }" :aria-pressed="settingsTab === 'reading'" type="secondary" @click="settingsTab = 'reading'">阅读偏好</Button>
-            <Button :class="{ active: settingsTab === 'editing' }" :aria-pressed="settingsTab === 'editing'" type="secondary" @click="settingsTab = 'editing'">编辑与导出</Button>
-            <Button :class="{ active: settingsTab === 'shortcuts' }" :aria-pressed="settingsTab === 'shortcuts'" type="secondary" @click="settingsTab = 'shortcuts'">快捷键</Button>
-            <Button :class="{ active: settingsTab === 'extensions' }" :aria-pressed="settingsTab === 'extensions'" type="secondary" @click="settingsTab = 'extensions'">插件扩展</Button>
-            <Button :class="{ active: settingsTab === 'storage' }" :aria-pressed="settingsTab === 'storage'" type="secondary" @click="settingsTab = 'storage'">存储管理</Button>
-            <Button type="secondary" @click="notify('文件关联设置将在桌面端接入')">文件关联</Button>
-            <Button type="secondary" @click="notify('同步与备份暂不启用')">同步与备份</Button>
-          </div>
+          <SlidingTabs class="settings-categories" label="设置分类" :selected="settingsTab"
+            :items="settingsCategories" @select="selectSettingsCategory" />
           <div class="settings-grid">
         <StorageSettings v-if="settingsTab === 'storage'" :clear-index="clearKnowledgeIndex" />
         <div v-show="settingsTab === 'reading'" class="settings-card ai-settings-card"><span class="section-kicker">AI 能力</span><h2>连接 AI 服务</h2><p class="muted-copy">支持本地 Ollama，也支持 OpenAI-compatible 接口。API Key 只保留在当前会话，不写入本地配置。</p><div class="setting-input"><span>服务类型</span><Select v-model:value="aiSettings.provider" label="服务类型"><Option value="ollama">Ollama（本地）</Option><Option value="openai-compatible">OpenAI-compatible</Option></Select></div><label class="setting-input">服务地址<Input v-model="aiSettings.baseUrl" spellcheck="false" @keydown.enter="submitOnEnter($event, saveAiSettings)" placeholder="http://127.0.0.1:11434" /></label><div v-if="aiSettings.provider === 'ollama'" class="setting-input"><span>模型名称</span><div class="ai-model-picker"><Select v-model:value="aiSettings.model" :options="ollamaChatOptions.map(model => ({ value: model, label: model }))" show-search option-filter-prop="label" :loading="aiModelsBusy" popup-class-name="ai-model-dropdown" label="Ollama 模型" @dropdown-visible-change="$event && loadOllamaModels(false)" /><Button class="ghost-button" type="secondary" :disabled="aiModelsBusy" @click="refreshOllamaModels()">{{ aiModelsBusy ? '读取中…' : '读取模型' }}</Button></div></div><label v-else class="setting-input">模型名称<Input v-model="aiSettings.model" spellcheck="false" @keydown.enter="submitOnEnter($event, saveAiSettings)" placeholder="模型名称" /></label><label v-if="aiSettings.provider === 'openai-compatible'" class="setting-input">API Key（可选）<InputPassword v-model:value="aiSettings.apiKey" autocomplete="off" @keydown.enter="submitOnEnter($event, saveAiSettings)" placeholder="仅当前会话使用" /></label><Checkbox class="setting-check" v-model:checked="aiSettings.enabled">在知识库问答中启用 AI 生成</Checkbox>
@@ -8934,12 +8572,11 @@ async function requestFullscreen() {
                 @keydown.enter.stop @click="closeAiWebModel(preview.id)"><AppIcon name="close" :size="12" /></button>
             </div>
           </div>
-          <div v-if="aiWebPreviews.length > 1" class="ai-web-layout" role="group" aria-label="AI 网页布局"
-            :title="canCompareAiWeb ? undefined : '拖宽右侧区域即可并排对比'">
-            <button type="button" :aria-pressed="visibleAiWebPreviews.length === 1" @keydown.enter.stop @click="aiWebCompare = false">单窗</button>
-            <button type="button" :aria-pressed="visibleAiWebPreviews.length === 2" :disabled="!canCompareAiWeb"
-              @keydown.enter.stop @click="aiWebCompare = true">并排对比</button>
-          </div>
+          <SlidingTabs v-if="aiWebPreviews.length > 1" class="ai-web-layout" compact group label="AI 网页布局"
+            :title="canCompareAiWeb ? undefined : '拖宽右侧区域即可并排对比'"
+            :selected="visibleAiWebPreviews.length === 2 ? 'compare' : 'single'"
+            :items="[{ value: 'single', label: '单窗' }, { value: 'compare', label: '并排对比', disabled: !canCompareAiWeb }] as const"
+            @keydown.enter.stop @select="aiWebCompare = $event === 'compare'" />
         </div>
       </template>
       <WebPreviewPanel v-for="tab in webTabs" :key="tab.id" :url="tab.url" :session="tab.id" :active="hasWebPreviews && tab.id === activeWebTabId"
@@ -8976,11 +8613,9 @@ async function requestFullscreen() {
       :placeholder="searchScope === 'current' ? '搜索当前文档…' : '搜索文档、标题、内容…'" :result-count="searchResults.length"
       @close="closeSearch" @choose="chooseSearchResult(searchResults[$event].document.id, searchResults[$event].region.id)">
       <div class="search-scope-row">
-        <div class="search-scope-tabs" role="group" aria-label="搜索范围与替换">
-          <Button type="text" :class="{ active: searchScope === 'all' }" :aria-pressed="searchScope === 'all'" @click="searchScope = 'all'">全部文档</Button>
-          <Button type="text" :class="{ active: searchScope === 'current' }" :aria-pressed="searchScope === 'current'" :disabled="!store.currentDocument" @click="searchScope = 'current'">当前文档</Button>
-          <Button type="text" :class="{ active: replaceOpen }" :aria-expanded="replaceOpen" @click="replaceOpen = !replaceOpen">查找替换</Button>
-        </div>
+        <SlidingTabs compact group label="搜索范围" :selected="searchScope" @select="searchScope = $event"
+          :items="[{ value: 'all', label: '全部文档' }, { value: 'current', label: '当前文档', disabled: !store.currentDocument }] as const" />
+        <Button type="text" :class="{ active: replaceOpen }" :aria-expanded="replaceOpen" @click="replaceOpen = !replaceOpen">查找替换</Button>
         <span class="search-count" aria-live="polite">{{ searchResults.reduce((total, result) => total + result.matchCount, 0) }} 个匹配</span>
         <small>Ctrl/Cmd + F 搜当前文档</small>
       </div>
@@ -9063,9 +8698,8 @@ async function requestFullscreen() {
           </div>
         </header>
         <nav v-if="viewer.type === 'mermaid'" class="viewer-tabs" aria-label="图表查看方式">
-          <Button type="text" size="small" :class="{ active: viewerTab === 'preview' }" @click="viewerTab = 'preview'">图表预览</Button>
-          <Button type="text" size="small" :class="{ active: viewerTab === 'source' }" @click="viewerTab = 'source'">源代码</Button>
-          <Button type="text" size="small" :class="{ active: viewerTab === 'data' }" @click="viewerTab = 'data'">结构</Button>
+          <SlidingTabs compact label="图表查看方式" :selected="viewerTab" @select="viewerTab = $event"
+            :items="[{ value: 'preview', label: '图表预览' }, { value: 'source', label: '源代码' }, { value: 'data', label: '结构' }] as const" />
           <Button v-if="viewerTab === 'preview' && viewerHasFlowchart" type="text" size="small" @click="viewerFlowPlaying = !viewerFlowPlaying">{{ viewerFlowPlaying ? '停止数据流' : '播放数据流' }}</Button>
         </nav>
         <div ref="viewerStage" class="viewer-stage" :class="{ 'is-image-viewer': viewer.type === 'image', 'is-pan-enabled': viewerCanPan, 'is-dragging': viewerDragging }" :style="viewerStageStyle" @wheel="onViewerWheel" @pointerdown="onViewerPointerDown" @pointermove="onViewerPointerMove" @pointerup="onViewerPointerUp" @pointercancel="onViewerPointerUp" @dblclick="onViewerDoubleClick">
@@ -9128,7 +8762,7 @@ async function requestFullscreen() {
 .ai-web-tab.active { border-color: var(--accent); background: var(--accent-soft); }
 .ai-web-tab.compared { border-color: var(--accent); }
 .ai-web-switcher button { min-height: 28px; padding: 3px 8px; border: 0; border-radius: 5px; background: transparent; color: var(--ink); font: inherit; }
-.ai-web-switcher button:hover:not(:disabled), .ai-web-layout button[aria-pressed='true'] { background: var(--accent-soft); }
+.ai-web-tab button:hover:not(:disabled) { background: var(--accent-soft); }
 .ai-web-switcher button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .ai-web-switcher button:disabled { opacity: .45; }
 .ai-web-tab-name { display: flex; align-items: center; gap: 5px; }

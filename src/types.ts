@@ -41,6 +41,7 @@ export interface ReaderDocument {
   title: string
   headings: HeadingItem[]
   regions: ReaderRegion[]
+  regionCount?: number
   wordCount: number
   estimatedReadMinutes: number
   sourceHash: string

@@ -3088,8 +3088,6 @@ a:active > .app-icon-vector { transform: scale(.92); }
 .reader-document-panes.has-second-document:not(.is-primary-on-right) > .reader-column { order: -2; }
 .reader-document-panes > .is-file-open-target { outline: 1px solid color-mix(in srgb, var(--accent) 25%, var(--border)); outline-offset: -1px; }
 .file-open-target { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 8px; color: var(--muted); font: 12px/1.4 var(--ui-font); }
-.file-open-target button { padding: 4px 7px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--ink); }
-.file-open-target button[aria-pressed="true"] { border-color: color-mix(in srgb, var(--accent) 35%, var(--border)); background: var(--accent-soft); color: var(--accent); }
 @container document-panes (max-width: 760px) {
   .reader-document-panes.has-second-document > :is(.reader-column, .second-document-pane) { grid-column: 1 / -1; }
   .reader-document-panes > .document-pane-divider { display: none; }
@@ -3661,25 +3659,11 @@ body .app-shell.is-editor-studio .reader-layout {
   border-bottom: 1px solid var(--border);
 }
 
-.panel-switcher .panel-tabs { gap: 4px; }
-
-.app-shell:not(.is-editor-studio):not(.is-focus) .panel-tabs button {
-  display: inline-flex;
-  min-height: 34px;
-  align-items: center;
-  gap: 4px;
-  padding-inline: 5px;
-  color: var(--muted);
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-.panel-switcher .panel-tabs button span { margin-inline-start: 0; }
-
-.app-shell:not(.is-editor-studio):not(.is-focus) .panel-tabs button.active {
-  color: var(--ink);
-  font-weight: 650;
-}
+.panel-switcher .panel-tabs { min-width: 0; overflow-x: auto; }
+.theme-editor .theme-sections { grid-column: 1; grid-row: 1 / span 4; align-self: start; margin-top: 12px; }
+.viewer-tabs { align-items: center; }
+.viewer-tabs .sliding-tabs button { border: 0; }
+.search-scope-row > button[aria-expanded="true"] { background: var(--accent-soft); color: var(--accent); }
 
 .app-shell:not(.is-editor-studio) .reader-meta {
   min-height: 42px;
@@ -4095,7 +4079,7 @@ body .app-shell.is-editor-studio .reader-layout {
   display: flex;
   min-width: 0;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 10px;
 }
 
@@ -4330,7 +4314,7 @@ body .app-shell.is-editor-studio .reader-layout {
   margin-left: 0;
 }
 
-@container reader-main (max-width: 1100px) {
+@container reader-main (max-width: 1560px) {
   .app-shell:not(.is-editor-studio) .reader-toolbar-slot > .reader-meta-topbar .reader-meta-tools {
     grid-template-columns: minmax(0, 1fr) max-content;
   }
@@ -4873,7 +4857,7 @@ body .app-shell.is-editor-studio .reader-layout {
 
 .app-shell:not(.is-editor-studio) .reader-reading-actions {
   min-height: 34px;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 0;
 }
 
@@ -4927,10 +4911,10 @@ body .app-shell.is-editor-studio .reader-layout {
 
 /* Wide reader: turn the tab shelf and command rail into one workspace row.
    The container query keeps the two-row version for narrower windows. */
-@container reader-main (min-width: 1280px) {
+@container reader-main (min-width: 1960px) {
   .app-shell:not(.is-editor-studio) .reader-main-column:not(.has-document-editor) {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(820px, 1.3fr);
+    grid-template-columns: minmax(0, 1fr) minmax(1560px, 1.3fr);
     grid-template-rows: 52px minmax(0, 1fr);
   }
 
@@ -4977,7 +4961,7 @@ body .app-shell.is-editor-studio .reader-layout {
 
 /* Narrow reader: the command rail becomes two internal rows, so let the
    header grow with it instead of letting the second row cover the document. */
-@container reader-main (max-width: 1100px) {
+@container reader-main (max-width: 1560px) {
   .app-shell:not(.is-editor-studio) .reader-toolbar-slot > .reader-meta-topbar {
     height: auto;
     min-height: 88px;

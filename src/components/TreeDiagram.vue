@@ -531,7 +531,7 @@ watch([summaryOpen, () => props.summaryPanel?.id], ([open, docked], _, onCleanup
   </div>
   <li v-else class="tree-item" :class="{ 'is-mindmap-dimmed': outsideFocus, 'tree-matrix-current-chapter': nodePath && matrixChapterControls?.current === nodePath }">
     <div v-if="node.children.length || node.blockPreview" class="tree-node-row"
-      :class="{ 'has-block-preview': node.blockPreview && node.blockPreview.type !== 'table' }">
+      :class="{ 'has-block-preview': node.blockPreview && (node.blockPreview.type !== 'table' || clustered || radial) }">
       <button v-if="navigation" class="tree-branch-label" :class="{ 'is-mindmap-selected': selected }" type="button" draggable="true" :data-mindmap-node="nodePath" :aria-current="matrixChapterControls?.current === nodePath && nodePath ? 'true' : undefined" :title="nodeLabel" @click="selectNode">
         <span class="tree-node-label">
           {{ nodeLabel }}
@@ -563,7 +563,7 @@ watch([summaryOpen, () => props.summaryPanel?.id], ([open, docked], _, onCleanup
         @click="matrixChapterControls.togglePin(nodePath)">
         <AppIcon :name="matrixChapterControls.pinned.has(nodePath) ? 'pin-filled' : 'pin'" :size="13" />
       </button>
-      <div v-if="node.blockPreview && node.blockPreview.type !== 'table'" class="tree-block-preview" :data-preview-type="node.blockPreview.type">
+      <div v-if="node.blockPreview && (node.blockPreview.type !== 'table' || clustered || radial)" class="tree-block-preview" :data-preview-type="node.blockPreview.type">
         <div class="tree-block-preview-bar">
           <span>{{ node.blockPreview.type === 'code' ? node.blockPreview.metadata?.language || blockPreviewLabel : blockPreviewLabel }}</span>
           <button type="button" class="text-button" :aria-label="`定位${blockPreviewLabel}`" @click="emit('jump-to-source', node.blockPreview!.id)">定位原文</button>

@@ -2,6 +2,7 @@ use arboard::{Clipboard, ImageData};
 mod web_preview;
 mod file_open;
 mod file_move;
+mod document_store;
 #[cfg(target_os = "windows")]
 pub use file_open::run_picker_child;
 mod knowledge_embedding;
@@ -37,7 +38,10 @@ fn tracked_directory(path: String, marker_paths: Option<Vec<String>>, stop: bool
         return handle_path(&files[&path]);
     }
     #[cfg(not(target_os = "windows"))]
-    Ok(path)
+    {
+        let _ = marker_paths;
+        Ok(path)
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -1206,7 +1210,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_sql::Builder::default().build())
-        .invoke_handler(tauri::generate_handler![file_open::take_open_files, file_open::pick_markdown_files, file_move::move_path_without_overwrite, file_move::move_markdown_with_assets, knowledge_embedding::knowledge_embedding_digest, knowledge_embedding::knowledge_embed, tracked_directory, write_markdown_checked, remove_managed_asset, delete_system_entry, exit_app, allow_asset_directory, read_local_image, read_clipboard_image, read_clipboard_snapshot, read_clipboard_rich_text, read_clipboard_signature, write_clipboard_snapshot, read_remote_image, download_remote_image, upload_piclist_image, ollama_models, openai_models, ollama_model_thinking, prepare_knowledge_voice, start_knowledge_voice, ai_chat, tool_fetch, open_directory, reveal_file, open_external_url, web_preview::web_preview, web_preview::ai_web_storage, pandoc_import_document, pandoc_export_document, export_html_to_pdf])
+        .invoke_handler(tauri::generate_handler![document_store::change_document, file_open::take_open_files, file_open::pick_markdown_files, file_move::move_path_without_overwrite, file_move::move_markdown_with_assets, knowledge_embedding::knowledge_embedding_digest, knowledge_embedding::knowledge_embed, tracked_directory, write_markdown_checked, remove_managed_asset, delete_system_entry, exit_app, allow_asset_directory, read_local_image, read_clipboard_image, read_clipboard_snapshot, read_clipboard_rich_text, read_clipboard_signature, write_clipboard_snapshot, read_remote_image, download_remote_image, upload_piclist_image, ollama_models, openai_models, ollama_model_thinking, prepare_knowledge_voice, start_knowledge_voice, ai_chat, tool_fetch, open_directory, reveal_file, open_external_url, web_preview::web_preview, web_preview::ai_web_storage, pandoc_import_document, pandoc_export_document, export_html_to_pdf])
         .build(tauri::generate_context!())
         .expect("error while building Moyue application")
         .run(|_app, _event| {

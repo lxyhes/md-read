@@ -1,7 +1,8 @@
+import { sharedAssets as findSharedAssets } from './assetReferences'
 import { convertFileSrc, invoke, isTauri as tauriIsTauri } from '@tauri-apps/api/core'
 import { appDataDir, configDir } from '@tauri-apps/api/path'
 import { open, save } from '@tauri-apps/plugin-dialog'
-import { copyFile, mkdir, readDir, readFile, readTextFile, rename, stat, watch, writeFile, writeTextFile } from '@tauri-apps/plugin-fs'
+import { copyFile, mkdir, readDir, readFile, readTextFile, stat, watch, writeFile, writeTextFile } from '@tauri-apps/plugin-fs'
 import { renderMarkdownFragment } from './markdown/fragment'
 import { markdownMediaDestinations } from './markdown/mediaDestinations'
 import { isQuarkImageUrl } from './markdown/shared'
@@ -86,6 +87,7 @@ export async function createTauriAssetMap(markdownPath: string, urls: Iterable<s
     const localPath = localAssetPath(decodeUrlPath(rawPath))
     if (!localPath || !isImagePath(localPath)) continue
     const absolutePath = resolveLocalAssetPath(markdownPath, localPath)
+    if (assets[assetKey(absolutePath)]) continue
     const isTyporaImage = isAssetInsideDirectory(typoraAssetRoot, absolutePath)
     if (!isLocalMarkdownAssetPath(markdownPath, absolutePath) && !isInternalSessionAssetPath(sessionAssetRoot, absolutePath) && !isTyporaImage) continue
     try {
@@ -262,7 +264,7 @@ export async function markdownPathExists(path: string): Promise<boolean> {
 export async function createMarkdownFile(path: string, source = ''): Promise<void> {
   if (!isTauri()) throw new Error('浏览器预览无法新建文件，请使用桌面端打开')
   if (!/\.(md|markdown|qmd)$/i.test(path)) throw new Error('只能创建 Markdown / Quarto 文件')
-  await writeTextFile(path, source)
+  await writeTextFile(path, source, { createNew: true })
 }
 
 export async function saveMarkdownFile(source: string, suggestedPath = '剪贴板'): Promise<string | null> {
@@ -273,7 +275,9 @@ export async function saveMarkdownFile(source: string, suggestedPath = '剪贴�
   })
   if (!selected) return null
   const path = /\.(md|markdown|qmd)$/i.test(selected) ? selected : `${selected}.md`
-  await createMarkdownFile(path, source)
+  // Only the exact path shown in the native save dialog can be confirmed for replacement.
+  if (selected === path) await writeMarkdownFile(path, source)
+  else await createMarkdownFile(path, source)
   return path
 }
 
@@ -489,8 +493,12 @@ export async function renameMarkdownAsset(markdownPath: string, markdownUrl: str
   const safeName = nextName.trim().replace(/[\\/:*?"<>|]/g, '-')
   if (!safeName || !/\.(?:avif|bmp|gif|jiff?|jfif|jpe?g|png|svg|webp)$/i.test(safeName)) throw new Error('请输入带图片扩展名的有效文件名')
   const targetPath = `${sourcePath.slice(0, sourcePath.lastIndexOf('/') + 1)}${safeName}`
-  await rename(sourcePath, targetPath)
-  return withRelativePathPrefix(`.moyue-assets/${safeName}`, relativePathPrefix || markdownUrl.trim().startsWith('./'))
+  if (assetKey(sourcePath) === assetKey(targetPath)) return markdownUrl
+  // Keep the original valid for other documents and for an abandoned edit.
+  await writeFile(targetPath, await readFile(sourcePath), { createNew: true })
+  const folder = sourcePath.slice(dirnameOf(markdownPath).replace(/\/$/, '').length + 1, sourcePath.lastIndexOf('/') + 1)
+  const encoded = (folder + safeName).split('/').map(part => encodeURIComponent(part).replace(/\(/g, '%28').replace(/\)/g, '%29')).join('/')
+  return withRelativePathPrefix(encoded, relativePathPrefix || markdownUrl.trim().startsWith('./')) + (markdownUrl.match(/[?#].*$/)?.[0] ?? '')
 }
 
 export async function removeMarkdownAsset(markdownPath: string, markdownUrl: string): Promise<void> {
@@ -502,8 +510,8 @@ export async function organizeMarkdownAssets(markdownPath: string, source: strin
   if (!isTauri()) throw new Error('媒体整理需要桌面端')
   const directory = dirnameOf(markdownPath)
   if (!directory) throw new Error('请先将 Markdown 保存到本地，再整理媒体')
-  const pattern = /(!\[[^\]\n]*\]\(|\[(?:视频|video)\]\()(<[^>\n]+>|[^)\n]+)(\))/gi
-  const urls = [...source.matchAll(pattern)].map((match) => match[2].trim()).filter(Boolean)
+  const destinations = markdownMediaDestinations(source)
+  const urls = destinations.map(item => item.url)
   const replacements = new Map<string, string>()
   const assetDirectory = `${directory}/.moyue-assets`
   let count = 0
@@ -521,18 +529,17 @@ export async function organizeMarkdownAssets(markdownPath: string, source: strin
     const extension = dot > 0 ? originalName.slice(dot + 1).toLowerCase() : 'bin'
     const fileName = `${stem}-${Date.now().toString(36)}-${count + 1}.${extension}`
     const targetPath = `${assetDirectory}/${fileName}`
-    const insideDocumentDirectory = assetKey(absolutePath).startsWith(`${assetKey(directory)}/`)
-    if (insideDocumentDirectory) {
-      try { await rename(absolutePath, targetPath) } catch { await copyFile(absolutePath, targetPath) }
-    } else {
-      await copyFile(absolutePath, targetPath)
-    }
+    await writeFile(targetPath, await readFile(absolutePath), { createNew: true })
     replacements.set(original, withRelativePathPrefix(`.moyue-assets/${fileName}${pathPart?.[2] ?? ''}`, relativePathPrefix))
     count += 1
   }
   if (!count) return { source, count: 0 }
   await authorizeMarkdownAssets(markdownPath)
-  return { source: source.replace(pattern, (match, before: string, url: string, after: string) => `${before}${replacements.get(url.trim()) ?? url}${after}`), count }
+  for (const { from, to, url } of destinations.reverse()) {
+    const replacement = replacements.get(url)
+    if (replacement) source = source.slice(0, from) + replacement + source.slice(to)
+  }
+  return { source, count }
 }
 
 export async function readMarkdownExportAssets(markdownPath: string, source: string): Promise<MarkdownExportAsset[]> {
@@ -574,6 +581,7 @@ export async function deleteSystemEntry(
   isDirectory: boolean,
   cleanupImages: boolean,
   openDocuments: ReadonlyArray<Pick<OpenedFile, 'path' | 'source'>>,
+  scanRoot = dirnameOf(path),
 ) {
   if (!isTauri()) throw new Error('从系统删除需要桌面端')
   let expectedSource: string | null = null
@@ -592,12 +600,9 @@ export async function deleteSystemEntry(
         if (asset === `${assetDirectory}${name}` && isImagePath(name) && /^download-[0-9a-f-]{36}-\d+\./i.test(name)) candidates.add(name)
       }
       if (candidates.size) {
-        const siblings = (await readDir(directory)).filter(entry => !entry.isDirectory && /\.(md|markdown|qmd)$/i.test(entry.name))
-          .map(entry => `${directory.replace(/\/$/, '')}/${entry.name}`).filter(entry => assetKey(entry) !== assetKey(path))
-        const otherSources = await Promise.all(siblings.map(entry => readTextFile(entry)))
-        for (const document of openDocuments) if (assetKey(document.path) !== assetKey(path)) otherSources.push(document.source)
-        const references = otherSources.map(source => source.replace(/%[0-9a-f]{2}/gi, code => decodeUrlPath(code)).toLowerCase())
-        images = [...candidates].filter(name => !references.some(source => source.includes(name.toLowerCase())))
+        const sources = openDocuments.filter(doc => doc.path !== path).map(doc => doc.source)
+        const shared = await findSharedAssets(scanRoot, [...candidates], sources, path)
+        images = [...candidates].filter(name => !shared.has(name))
         if (images.length) expectedSource = source
       }
     } catch {
@@ -608,15 +613,15 @@ export async function deleteSystemEntry(
   return { ...result, imageCheckFailed }
 }
 
-export async function renameMarkdownPath(path: string, nextPath: string): Promise<string | null> {
+export async function renameMarkdownPath(path: string, nextPath: string, scanRoot = dirnameOf(path), openDocuments: readonly OpenedFile[] = []): Promise<string | null> {
   if (!isTauri()) throw new Error('浏览器预览无法重命名文件，请使用桌面端打开')
   if (!/\.(md|markdown|qmd)$/i.test(path) || !/\.(md|markdown|qmd)$/i.test(nextPath)) throw new Error('只能重命名 Markdown / Quarto 文件')
-  await rename(path, nextPath)
-  const updatedSource = await moveRenamedMediaDirectory(path, nextPath)
+  await invoke('move_path_without_overwrite', { path, nextPath })
+  const updatedSource = await moveRenamedMediaDirectory(path, nextPath, scanRoot, openDocuments)
   return updatedSource
 }
 
-export async function moveFilePath(path: string, nextPath: string): Promise<{ source: string | null; retainedAssets: number }> {
+export async function moveFilePath(path: string, nextPath: string, scanRoot = dirnameOf(path), openDocuments: readonly OpenedFile[] = []): Promise<{ source: string | null; retainedAssets: number }> {
   if (!isTauri()) throw new Error('浏览器预览无法移动文件，请使用桌面端打开')
   if (/\.(md|markdown|qmd)$/i.test(path)) {
     const source = await readTextFile(path)
@@ -653,14 +658,8 @@ export async function moveFilePath(path: string, nextPath: string): Promise<{ so
       let sharedAssets = assets
       if (assets.length) {
         try {
-          const directory = dirnameOf(path)
-          const siblings = (await readDir(directory))
-            .filter(entry => !entry.isDirectory && /\.(md|markdown|qmd)$/i.test(entry.name))
-            .map(entry => `${directory.replace(/[\\/]$/, '')}/${entry.name}`)
-            .filter(sibling => assetKey(sibling) !== assetKey(path))
-          const otherSources = await Promise.all(siblings.map(sibling => readTextFile(sibling)))
-          const references = otherSources.map(text => text.replace(/(?:%[0-9a-f]{2})+/gi, decodeUrlPath).toLowerCase())
-          sharedAssets = assets.filter(asset => references.some(text => text.includes(asset.split('/').pop()!.toLowerCase())))
+          const sources = openDocuments.filter(doc => doc.path !== path).map(doc => doc.source)
+          sharedAssets = [...await findSharedAssets(scanRoot, assets, sources, path)]
         } catch { /* Preserve originals if we cannot check nearby documents. */ }
       }
       const retainedAssets = await invoke<number>('move_markdown_with_assets', { path, nextPath, expectedSource: source, nextSource, assetFolder, assets, sharedAssets })
@@ -674,7 +673,7 @@ export async function moveFilePath(path: string, nextPath: string): Promise<{ so
 export async function copyMarkdownPath(path: string, nextPath: string): Promise<void> {
   if (!isTauri()) throw new Error('浏览器预览无法创建文件副本，请使用桌面端打开')
   if (!/\.(md|markdown|qmd)$/i.test(path) || !/\.(md|markdown|qmd)$/i.test(nextPath)) throw new Error('只能复制 Markdown / Quarto 文件')
-  await copyFile(path, nextPath)
+  await writeFile(nextPath, await readFile(path), { createNew: true })
 }
 
 export async function openMarkdownDirectory(path: string): Promise<void> {
@@ -832,7 +831,7 @@ async function readFileStats(path: string): Promise<Pick<WorkspaceFile, 'size' |
   }
 }
 
-async function moveRenamedMediaDirectory(path: string, nextPath: string): Promise<string | null> {
+async function moveRenamedMediaDirectory(path: string, nextPath: string, scanRoot: string, openDocuments: readonly OpenedFile[]): Promise<string | null> {
   const oldDirectory = dirnameOf(path)
   const nextDirectory = dirnameOf(nextPath)
   if (!oldDirectory || !nextDirectory) return null
@@ -845,24 +844,48 @@ async function moveRenamedMediaDirectory(path: string, nextPath: string): Promis
     { old: `${oldDirectory}/${oldStem}_files`, next: `${nextDirectory}/${nextStem}_files`, oldReference: `${oldStem}_files/`, nextReference: `${nextStem}_files/` },
     { old: `${oldDirectory}/${oldStem}.files`, next: `${nextDirectory}/${nextStem}.files`, oldReference: `${oldStem}.files/`, nextReference: `${nextStem}.files/` },
   ]
-  const replacements: Array<{ old: string; next: string }> = []
-  for (const folder of folders) {
-    try {
-      if (!(await stat(folder.old)).isDirectory) continue
-      await mkdir(dirnameOf(folder.next), { recursive: true })
-      await invoke('move_path_without_overwrite', { path: folder.old, nextPath: folder.next })
-      replacements.push({ old: folder.oldReference, next: folder.nextReference })
-    } catch {
-      // A missing or conflicting asset folder should not block file rename.
-    }
-  }
-  if (!replacements.length) return null
+  const moved: typeof folders = []
   try {
+    const present = []
+    for (const folder of folders) {
+      if ((await stat(folder.old).catch(() => null))?.isDirectory) present.push(folder)
+    }
+    if (!present.length) return null
+    const sources = openDocuments.filter(doc => doc.path !== path).map(doc => doc.source)
+    const shared = await findSharedAssets(scanRoot, present.map(folder => folder.old), sources, nextPath)
     const source = await readTextFile(nextPath)
-    const updatedSource = replacements.reduce((value, replacement) => value.split(replacement.old).join(replacement.next), source)
-    if (updatedSource !== source) await writeTextFile(nextPath, updatedSource)
-    return updatedSource
-  } catch {
+    const destinations = markdownMediaDestinations(source)
+    const edits: { from: number; to: number; value: string }[] = []
+    for (const folder of present) {
+      if (shared.has(folder.old)) continue
+      const references = destinations.filter(({ url }) => url.startsWith(folder.oldReference) || url.startsWith('./' + folder.oldReference))
+      // Leave the directory where it is if a reference cannot be rewritten safely.
+      const occurrences = decodeUrlPath(source).split(folder.oldReference).length - 1
+      if (!references.length || occurrences !== references.length) continue
+      const replacement = folder.nextReference.split('/').map(part =>
+        encodeURIComponent(part).replace(/\(/g, '%28').replace(/\)/g, '%29')).join('/')
+      const changes = references.map(({ from, to }) => {
+        const value = source.slice(from, to)
+        return { from, to, value: value.replace(folder.oldReference, () => replacement) }
+      })
+      if (changes.some(edit => edit.value === source.slice(edit.from, edit.to))) continue
+      await invoke('move_path_without_overwrite', { path: folder.old, nextPath: folder.next })
+      moved.push(folder)
+      edits.push(...changes)
+    }
+    if (!edits.length) return null
+    let updated = source
+    for (const { from, to, value } of edits.sort((a, b) => b.from - a.from)) {
+      updated = updated.slice(0, from) + value + updated.slice(to)
+    }
+    await writeMarkdownFile(nextPath, updated, source)
+    return updated
+  } catch (error) {
+    for (const folder of moved.reverse()) {
+      try { await invoke('move_path_without_overwrite', { path: folder.next, nextPath: folder.old }) }
+      catch (rollback) { console.warn('媒体目录恢复失败', folder.next, rollback) }
+    }
+    console.warn('文档已重命名，媒体目录未能同步改名', error)
     return null
   }
 }
@@ -870,4 +893,15 @@ async function moveRenamedMediaDirectory(path: string, nextPath: string): Promis
 function baseNameWithoutExtension(path: string) {
   const name = path.replace(/\\/g, '/').split('/').pop() ?? ''
   return name.replace(/\.[^.]+$/, '')
+}
+
+// Only remove a staged file after the new Markdown is on disk. A failed scan
+// leaves the asset intact, including when a sibling is unreadable.
+export async function cleanupEditorAssets(path: string, urls: string[], openSources: string[], scanRoot = dirnameOf(path)) {
+  const candidates = new Map(urls.map(url => [managedAssetPath(path, url), url]))
+  const shared = await findSharedAssets(scanRoot, [...candidates.keys()], openSources)
+  for (const [file, url] of candidates) {
+    if (!shared.has(file)) await removeMarkdownAsset(path, url)
+  }
+  return candidates.size - shared.size
 }

@@ -1,5 +1,6 @@
 import { liteAdaptor } from '@mathjax/src/js/adaptors/liteAdaptor.js'
-import { escapeHtml, renderMathMl } from './markdown/shared'
+import { escapeHtml } from './markdown/shared'
+import { renderMathMl } from './markdown/mathRenderer'
 
 const adaptor = liteAdaptor()
 type MathElement = ReturnType<typeof adaptor.body>

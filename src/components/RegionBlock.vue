@@ -9,7 +9,6 @@ import CodeFoldButton from './CodeFoldButton.vue'
 import MarkdownContent from './MarkdownContent.vue'
 import { asciiDiagramToMermaid, asciiTreeToTree } from '../asciiDiagram'
 import { parseComparisonLayout } from '../comparisonLayout'
-import { renderMathMl } from '../markdown/shared'
 import { canHighlightCode, codeLineAtPoint, isLongCodeBlock } from '../codeDisplay'
 
 const props = defineProps<{ region: ReaderRegion; annotations?: Annotation[]; focused: boolean; active: boolean; focusDistance?: number; themeMode?: ThemeManifest['mode']; themeKey?: string; treeExpansionRequest?: { open: boolean }; aiPreviews?: readonly { id: AiWebModel['id'] }[] }>()
@@ -151,8 +150,9 @@ async function copyCodeText(text: string) {
 function copySelectedCode() { void copyCodeText(selectedCodeText.value) }
 function copyActiveCodeLine() { void copyCodeText(activeCodeLine.value) }
 async function copyMathMl() {
-  const mathMl = renderMathMl(props.region.textContent, true)
   try {
+    const { renderMathMl } = await import('../markdown/mathRenderer')
+    const mathMl = renderMathMl(props.region.textContent, true)
     if (navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
       await navigator.clipboard.write([new ClipboardItem({
         'text/html': new Blob([mathMl], { type: 'text/html' }),

@@ -48,3 +48,16 @@ it('exits a clean native window without writing a draft', async () => {
   expect(persist).not.toHaveBeenCalled()
   expect(native.invoke).toHaveBeenCalledWith('exit_app')
 })
+
+it('waits for pending reading progress even with a clean editor', async () => {
+  let release!: () => void
+  const flush = vi.fn(() => new Promise<void>(resolve => { release = resolve }))
+  const backup = vi.fn(async () => true)
+  await bindNativeClose(() => false, backup, vi.fn(), flush)
+  const closing = native.handler?.({ preventDefault: vi.fn() })
+  expect(backup).not.toHaveBeenCalled()
+  expect(native.invoke).not.toHaveBeenCalled()
+  release()
+  await closing
+  expect(native.invoke).toHaveBeenCalledWith('exit_app')
+})

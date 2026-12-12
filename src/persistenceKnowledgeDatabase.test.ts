@@ -8,7 +8,7 @@ const execute = vi.fn(async (sql: string, params?: unknown[]) => {
   if (sql.includes('DELETE FROM app_data')) appData.delete(String(params?.[0]))
   return { rowsAffected: 1 }
 })
-const select = vi.fn(async (sql: string, params?: unknown[]) => {
+const select = vi.fn(async (sql: string, params?: unknown[]): Promise<unknown[]> => {
   if (sql.includes('FROM app_data')) {
     const value = appData.get(String(params?.[0]))
     return value === undefined ? [] : [{ value }]
@@ -21,7 +21,7 @@ vi.mock('@tauri-apps/plugin-sql', () => ({ default: { load: async () => ({ execu
 
 const storage = {
   getItem: (key: string) => localValues.get(key) ?? null,
-  setItem: () => { throw new DOMException('quota exceeded', 'QuotaExceededError') },
+  setItem: (_key: string, _value: string): void => { throw new DOMException('quota exceeded', 'QuotaExceededError') },
   removeItem: (key: string) => { localValues.delete(key) },
 }
 vi.stubGlobal('localStorage', storage)
@@ -48,4 +48,33 @@ describe('desktop knowledge persistence', () => {
     expect(appData.has('moyue:clipboard-history')).toBe(true)
     expect(localValues.has('moyue:clipboard-history')).toBe(false)
   })
+})
+
+it('replays a newer fallback over stale SQLite data and does not resurrect a deleted draft', async () => {
+  const { loadDurableData, saveDurableData, deleteDurableData } = await import('./persistence')
+  const key = 'moyue:editor-draft:recovery'
+  const validate = (value: unknown) => typeof value === 'string' ? value : null
+  const writable = vi.spyOn(storage, 'setItem').mockImplementation((key, value) => {
+    localValues.set(key, value)
+  })
+  try {
+    await saveDurableData(key, 'old')
+    execute.mockRejectedValueOnce(new Error('busy'))
+    await saveDurableData(key, 'new')
+    expect(appData.get(key)).toBe('"old"')
+    expect(await loadDurableData(key, validate)).toBe('new')
+    expect(appData.get(key)).toBe('"new"')
+    execute.mockRejectedValueOnce(new Error('busy'))
+    await deleteDurableData(key)
+    expect(await loadDurableData(key, validate)).toBeNull()
+    expect(await loadDurableData(key, validate)).toBeNull()
+  } finally { writable.mockRestore() }
+})
+
+it('recovers annotations when the WebView cache is missing', async () => {
+  const { recoverAnnotations } = await import('./persistence')
+  const annotation = { id: 'a', documentId: 'doc', regionId: 'r', selectedText: 'text', color: 'yellow', note: '', createdAt: 1 }
+  select.mockResolvedValueOnce([annotation])
+  expect(await recoverAnnotations('doc')).toEqual([annotation])
+  expect(select).toHaveBeenLastCalledWith(expect.stringContaining('FROM annotations'), ['doc'])
 })

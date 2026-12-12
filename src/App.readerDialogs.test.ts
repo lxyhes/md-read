@@ -148,7 +148,7 @@ it.each([
   }
 
   await vi.waitFor(() => expect(store.documents.some(document => document.path === path)).toBe(false))
-  if (system) expect(deleteSystemEntry).toHaveBeenCalledExactlyOnceWith(path, false, false, expect.any(Array))
+  if (system) expect(deleteSystemEntry).toHaveBeenCalledExactlyOnceWith(path, false, false, expect.any(Array), 'E:/notes')
   else expect(deleteSystemEntry).not.toHaveBeenCalled()
 })
 

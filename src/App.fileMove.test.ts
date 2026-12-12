@@ -83,7 +83,7 @@ it('moves an open file from the tree into a collapsed folder and keeps the tree 
     pointer(tree, 'pointerup', 40)
 
     await vi.waitFor(() => {
-      expect(moveFilePath).toHaveBeenCalledExactlyOnceWith(source, destination)
+      expect(moveFilePath).toHaveBeenCalledExactlyOnceWith(source, destination, root, expect.any(Array))
       expect(store.currentDocument?.path).toBe(destination)
       expect(row(source)).toBeNull()
       expect(row(root)).not.toBeNull()

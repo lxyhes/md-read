@@ -296,7 +296,7 @@
 }
 
 :root .app-shell:not(.is-focus) .reader-display-switch button.active {
-  background: var(--accent-soft);
+  background: transparent;
   color: var(--ink);
   box-shadow: none;
 }

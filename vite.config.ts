@@ -1,8 +1,13 @@
+import { createRequire } from 'node:module'
 import { defineConfig } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
 
 export default defineConfig({
   plugins: [vue()],
+  // Micromark's browser decoder uses document.createElement, unavailable in Workers.
+  resolve: { alias: {
+    'decode-named-character-reference': createRequire(import.meta.url).resolve('decode-named-character-reference'),
+  } },
   clearScreen: false,
   server: {
     port: 1420,

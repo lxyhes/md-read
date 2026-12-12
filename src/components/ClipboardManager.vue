@@ -4,6 +4,7 @@ import { invoke } from '@tauri-apps/api/core'
 import Button from './AppButton.vue'
 import Input from './AppInput.vue'
 import AppIcon from './AppIcon.vue'
+import SlidingTabs from './SlidingTabs.vue'
 import ContentSkeleton from './ContentSkeleton.vue'
 import { confirmAppAction } from '../appDialog'
 import { loadDurableData, saveDurableData } from '../persistence'
@@ -350,11 +351,11 @@ onUnmounted(() => {
           <div class="clipboard-counts"><span>{{ textCount }} 文本</span><span>{{ imageCount }} 图片</span></div>
         </div>
         <div class="clipboard-filter-row">
-          <div class="clipboard-filters" role="tablist" aria-label="剪贴板类型">
-            <Button type="text" :class="{ active: filter === 'all' }" @click="filter = 'all'">全部 <b>{{ items.length }}</b></Button>
-            <Button type="text" :class="{ active: filter === 'text' }" @click="filter = 'text'"><template #icon><AppIcon name="type" :size="12" /></template>文本 <b>{{ textCount }}</b></Button>
-            <Button type="text" :class="{ active: filter === 'image' }" @click="filter = 'image'"><template #icon><AppIcon name="image" :size="12" /></template>图片 <b>{{ imageCount }}</b></Button>
-          </div>
+          <SlidingTabs compact label="剪贴板类型" :selected="filter" @select="filter = $event" :items="[
+            { value: 'all', label: '全部', count: items.length },
+            { value: 'text', label: '文本', icon: 'type', count: textCount },
+            { value: 'image', label: '图片', icon: 'image', count: imageCount },
+          ] as const" />
           <Input v-model="query" class="clipboard-search" allow-clear placeholder="搜索历史内容…" :input-attrs="{ 'aria-label': '搜索剪贴板历史' }">
             <template #prefix><AppIcon name="search" :size="13" /></template>
           </Input>
@@ -426,7 +427,7 @@ onUnmounted(() => {
 .clipboard-toolbar-actions { gap: 8px; }.clipboard-quiet-action, .clipboard-clear-action { display: inline-flex; align-items: center; gap: 6px; padding: 8px 10px; border: 1px solid transparent; border-radius: 5px; background: transparent; color: var(--muted); font-size: 11px; }.clipboard-quiet-action:hover, .clipboard-clear-action:hover { border-color: var(--border); background: var(--surface-raised); color: var(--ink); }.clipboard-clear-action { color: color-mix(in srgb, #df7c7c 75%, var(--muted)); }.clipboard-clear-action:disabled { opacity: .45; cursor: not-allowed; }
 .clipboard-workspace { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(260px, .7fr); gap: 20px; margin-top: 27px; }
 .clipboard-library { min-width: 0; }.clipboard-library-heading { justify-content: space-between; gap: 20px; }.clipboard-library-heading h2 { margin: 7px 0 0; color: var(--ink); font-size: 24px; font-weight: 400; letter-spacing: -.035em; }.clipboard-library-heading h2 b { margin-left: 5px; color: var(--accent); font: 11px var(--mono); }.clipboard-counts { gap: 10px; color: var(--muted); font: 11px var(--ui-font); }.clipboard-counts span + span { padding-left: 10px; border-left: 1px solid var(--border); }
-.clipboard-filter-row { justify-content: space-between; gap: 14px; margin: 20px 0 10px; }.clipboard-filters { display: inline-flex; gap: 3px; padding: 3px; border: 1px solid var(--border); border-radius: 8px; background: color-mix(in srgb, var(--surface) 75%, transparent); }.clipboard-filters button { display: inline-flex; align-items: center; gap: 5px; padding: 7px 9px; border-radius: 5px; background: transparent; color: var(--muted); font-size: 12px; }.clipboard-filters button:hover, .clipboard-filters button.active { background: color-mix(in srgb, var(--accent) 17%, var(--surface)); color: var(--ink); }.clipboard-filters b { color: var(--accent); font: 12px var(--mono); }
+.clipboard-filter-row { justify-content: space-between; gap: 14px; margin: 20px 0 10px; }
 .clipboard-search { width: 196px; height: 42px; padding-inline: 10px; }
 .clipboard-search :deep(.ant-input-affix-wrapper) { width: 100%; gap: 7px; padding: 0; }
 .clipboard-search :deep(.ant-input-prefix) { margin: 0; color: var(--muted); }
@@ -438,8 +439,8 @@ onUnmounted(() => {
 @media (max-width: 920px) { .clipboard-hero { min-height: 230px; }.clipboard-principles { width: min(280px, 36vw); }.clipboard-workspace { grid-template-columns: minmax(0, 1fr); }.clipboard-detail { padding: 18px 0 0; border-top: 1px solid var(--border); border-left: 0; } }
 @media (max-width: 680px) { .clipboard-page { padding: 30px 18px; }.clipboard-hero { align-items: start; flex-direction: column; gap: 24px; }.clipboard-principles { width: 100%; }.clipboard-toolbar, .clipboard-filter-row { align-items: start; flex-direction: column; }.clipboard-toolbar-actions { flex-wrap: wrap; }.clipboard-search { width: 100%; }.clipboard-item-actions { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .clipboard-item, .clipboard-item-actions, .clipboard-copy-button { transition: none; } }
-.clipboard-quiet-action, .clipboard-clear-action, .clipboard-copy-button, .clipboard-filters button { min-height: 34px; font-size: 12px; }
+.clipboard-quiet-action, .clipboard-clear-action, .clipboard-copy-button { min-height: 34px; font-size: 12px; }
 .clipboard-toolbar-status small { font-size: 11px; }
-.clipboard-filters b { font-size: 11px; }
+
 .clipboard-item-body > small, .clipboard-empty p, .clipboard-detail-type small { font-size: 11px; }
 </style>

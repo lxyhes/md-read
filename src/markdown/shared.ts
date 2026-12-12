@@ -1,20 +1,3 @@
-import { mathjax } from '@mathjax/src/js/mathjax.js'
-import { liteAdaptor } from '@mathjax/src/js/adaptors/liteAdaptor.js'
-import { RegisterHTMLHandler } from '@mathjax/src/js/handlers/html.js'
-import { TeX } from '@mathjax/src/js/input/tex.js'
-import { SVG } from '@mathjax/src/js/output/svg.js'
-import { SerializedMmlVisitor } from '@mathjax/src/js/core/MmlTree/SerializedMmlVisitor.js'
-
-function createMathRenderer() {
-  const adaptor = liteAdaptor()
-  RegisterHTMLHandler(adaptor)
-  const document = mathjax.document('', { InputJax: new TeX(), OutputJax: new SVG({ fontCache: 'local' }) })
-  return { adaptor, document }
-}
-
-let mathRenderer: ReturnType<typeof createMathRenderer> | undefined
-let mathMlVisitor: SerializedMmlVisitor | undefined
-
 export type MdastNode = {
   type: string
   value?: string
@@ -106,23 +89,22 @@ export function resolveMarkdownReferences(tree: MdastNode) {
 
 export type MarkdownUrlResolver = (url: string) => string
 
-export function renderMath(value: string, displayMode: boolean): string {
-  try {
-    const { adaptor, document } = mathRenderer ??= createMathRenderer()
-    return adaptor.outerHTML(document.convert(value, { display: displayMode }))
-  } catch {
-    return `<code class="math-error">${escapeHtml(value)}</code>`
-  }
-}
+type MathRenderer = (value: string, displayMode: boolean) => string
+let mathRenderer: MathRenderer | undefined
+export function registerMathRenderer(renderer: MathRenderer) { mathRenderer = renderer }
 
-export function renderMathMl(value: string, displayMode: boolean): string {
-  try {
-    const { document } = mathRenderer ??= createMathRenderer()
-    const item = new document.options.MathItem(value, document.inputJax[0], displayMode)
-    item.compile(document)
-    return (mathMlVisitor ??= new SerializedMmlVisitor()).visitTree(item.root)
-  } catch {
-    const display = displayMode ? ' display="block"' : ''
-    return `<math xmlns="http://www.w3.org/1998/Math/MathML"${display}><mtext>${escapeHtml(value)}</mtext></math>`
+export function renderMath(value: string, displayMode: boolean): string {
+  if (mathRenderer) return mathRenderer(value, displayMode)
+  // Live previews can introduce a formula after a plain document has opened.
+  if (typeof customElements !== 'undefined' && !customElements.get('moyue-formula')) {
+    customElements.define('moyue-formula', class extends HTMLElement {
+      async connectedCallback() {
+        try {
+          const { renderMath } = await import('./mathRenderer')
+          if (this.isConnected) this.outerHTML = renderMath(this.textContent ?? '', this.hasAttribute('display'))
+        } catch { this.classList.add('math-error') }
+      }
+    })
   }
+  return `<moyue-formula${displayMode ? ' display' : ''}>${escapeHtml(value)}</moyue-formula>`
 }

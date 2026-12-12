@@ -1,3 +1,4 @@
+import './markdown/mathRenderer'
 import { liteAdaptor } from '@mathjax/src/js/adaptors/liteAdaptor.js'
 import { renderMarkdownFragment } from './parser'
 import { escapeHtml, type MdastNode } from './markdown/shared'

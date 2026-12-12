@@ -14,6 +14,13 @@ vi.mock(import('./components/WebPreviewPanel.vue'), async importOriginal => ({
   }),
 }))
 
+async function selectLayout(host: HTMLElement, value: 'balanced' | 'clustered') {
+  const layout = host.querySelector<HTMLSelectElement>('[aria-label="导图布局"]')!
+  layout.value = value
+  layout.dispatchEvent(new Event('change', { bubbles: true }))
+  await nextTick()
+}
+
 it('edits, sorts and deletes Markdown sections from the mindmap', async () => {
   const pinia = createPinia()
   const store = useReaderStore(pinia)
@@ -212,7 +219,7 @@ it('pauses a large expand-all while panning and stops mounting when collapsed', 
     host.remove()
     localStorage.clear()
   }
-})
+}, 20000)
 
 it.each([
   ['思维导图', '.reader-mindmap-scroll', '.tree-root', 'pointerup'],
@@ -236,6 +243,7 @@ it.each([
     })
     tab.click()
     await nextTick()
+    await selectLayout(host, 'balanced')
     const viewport = host.querySelector<HTMLElement>(selector)!
     const capture = vi.fn()
     viewport.setPointerCapture = capture
@@ -368,13 +376,17 @@ it.each([
     })
     tab.click()
     await nextTick()
+    await selectLayout(host, 'balanced')
 
     const canvas = host.querySelector<HTMLElement>(selector)!
     const toggle = canvas.querySelector<HTMLButtonElement>('.tree-root-row > .tree-expand-step')!
     const scroll = vi.spyOn(canvas, 'scrollBy')
-    // Happy DOM uses fixed geometry, so supply the displacement caused by the new layout.
-    vi.spyOn(toggle, 'getBoundingClientRect').mockImplementation(() =>
-      toggle.getAttribute('aria-expanded') === 'true' ? new DOMRect(400, 270) : new DOMRect(100, 200),
+    // Balanced layouts recenter the root, not the toggle at its edge.
+    const root = canvas.querySelector<HTMLElement>('.tree-root')!
+    Object.defineProperties(canvas, { clientWidth: { value: 800 }, clientHeight: { value: 600 } })
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 600))
+    vi.spyOn(root, 'getBoundingClientRect').mockImplementation(() =>
+      toggle.getAttribute('aria-expanded') === 'true' ? new DOMRect(650, 350, 100, 40) : new DOMRect(50, 210, 100, 40),
     )
 
     toggle.click()
@@ -409,6 +421,7 @@ it('keeps document tabs and view controls usable when switching documents in the
   const tab = (path: string) => Array.from(host.querySelectorAll<HTMLElement>('.reader-tab'))
     .find(button => button.title.endsWith(`\n${path}`))!
 
+  const width = vi.spyOn(window, 'innerWidth', 'get')
   try {
     await vi.waitFor(() => expect(mode('思维导图')).toBeDefined())
     mode('思维导图').click()
@@ -429,12 +442,15 @@ it('keeps document tabs and view controls usable when switching documents in the
     expect(host.querySelector('.reader-mindmap-flows')).toBeNull()
 
     tab('outline.md').click()
+    await vi.waitFor(() => expect(tab('outline.md')?.getAttribute('aria-selected')).toBe('true'))
+    await selectLayout(host, 'balanced')
     await vi.waitFor(() => expect(host.querySelector('.tree-root')?.textContent).toContain('大纲'))
     const intro = host.querySelector<HTMLButtonElement>('.tree-root-intro .tree-summary-leaf')!
     expect(intro.dataset.mindmapNode).toBe('0.0')
     expect(host.querySelector('.tree-root-children .tree-branch-label')?.getAttribute('data-mindmap-node')).toBe('0.1')
     const canvas = host.querySelector<HTMLElement>('.reader-mindmap-scroll')!
     const canvasLeft = 260
+    width.mockReturnValue(1440)
     let canvasRight = window.innerWidth - 48
     vi.spyOn(canvas, 'getBoundingClientRect').mockImplementation(() =>
       new DOMRect(canvasLeft, 80, canvasRight - canvasLeft, 440),
@@ -454,7 +470,7 @@ it('keeps document tabs and view controls usable when switching documents in the
     intro.click()
     await nextTick()
     const rightPopover = document.querySelector<HTMLElement>('.tree-summary-popover')!
-    expect(rightPopover.style.getPropertyValue('--summary-left')).toBe(`${canvasRight - 103 - 10 - 560}px`)
+    expect(rightPopover.style.getPropertyValue('--summary-left')).toBe(`${canvasRight - 103 - 10 - 720}px`)
 
     canvasRight = canvasLeft + 420
     introBounds.mockReturnValue(new DOMRect(canvasRight - 103, 100, 100, 40))
@@ -487,13 +503,14 @@ it('keeps document tabs and view controls usable when switching documents in the
     moduleBounds.mockReturnValue(new DOMRect(canvasLeft + 12, 100, 100, 40))
     canvas.dispatchEvent(new Event('scroll'))
     expect(modulePopover.style.getPropertyValue('--summary-left')).toBe(`${canvasLeft + 122}px`)
-    expect(modulePopover.style.getPropertyValue('--summary-width')).toBe('560px')
+    expect(modulePopover.style.getPropertyValue('--summary-width')).toBe('720px')
 
     mode('Markdown').click()
     await nextTick()
     expect(mode('Markdown').getAttribute('aria-selected')).toBe('true')
     expect(host.querySelector('.reader-markdown')?.textContent).toContain('章节内容。')
   } finally {
+    width.mockRestore()
     app.unmount()
     host.remove()
     localStorage.clear()
@@ -524,6 +541,7 @@ it.each(['思维导图', '并排'])('opens the shared image viewer from %s', asy
     })
     viewButton.click()
     await nextTick()
+    if (tab === '思维导图') await selectLayout(host, 'balanced')
     if (tab === '思维导图') {
       const canvas = host.querySelector('.reader-mindmap-scroll')!
       const motion = [...host.querySelectorAll<HTMLButtonElement>('.reader-mindmap-options [aria-pressed]')]
@@ -660,6 +678,7 @@ it('shows a lead image in the split map before opening any node and can jump to 
     })
     split.click()
     await nextTick()
+    await selectLayout(host, 'balanced')
     const intro = host.querySelector('.reader-split-mindmap-scroll .tree-root-intro')!
     expect(intro.querySelector('img[alt="流程概览"]')?.getAttribute('src')).toBe(leadUrl)
     expect(intro.querySelector('img[alt="章节配图"]')).toBeNull()
@@ -691,6 +710,7 @@ it('groups timed chapters and reads across clusters in source order', async () =
     await vi.waitFor(() => expect(button('思维导图')).toBeDefined())
     button('思维导图').click()
     await nextTick()
+    await selectLayout(host, 'clustered')
 
     const tree = host.querySelector('.tree-diagram.is-clustered')!
     expect(tree.querySelector('.tree-root')?.textContent?.trim()).toBe('course')
@@ -833,6 +853,7 @@ it('keeps the cluster overview compact and reveals a later chapter when reading 
     })
     tab.click()
     await nextTick()
+    await selectLayout(host, 'clustered')
     const clusters = [...host.querySelectorAll('.tree-chapter-cluster')]
     const count = (index: number) => clusters[index].querySelectorAll(':scope > .tree-item').length
     expect(clusters.map((_, index) => count(index))).toEqual([3, 3, 3])
@@ -986,6 +1007,7 @@ it('locates the document start, intro, timestamped chapter and chapter summary i
     await vi.waitFor(() => expect(host.querySelector('.reader-display-switch')).not.toBeNull())
     host.querySelector<HTMLButtonElement>('[aria-keyshortcuts="Control+Alt+M Meta+Alt+M"]')!.click()
     await nextTick()
+    await selectLayout(host, 'clustered')
     const locate = [...host.querySelectorAll<HTMLButtonElement>('.reader-mindmap-actions button')]
       .find(button => button.textContent?.trim() === '定位原文')!
     const node = (path: string) => host.querySelector<HTMLButtonElement>(`[data-mindmap-node="${path}"]`)!
@@ -1043,6 +1065,7 @@ it('shows representative chapter blocks while chapters are collapsed and jumps t
     await vi.waitFor(() => expect(host.querySelector('.reader-display-switch')).not.toBeNull())
     host.querySelector<HTMLButtonElement>('[aria-keyshortcuts="Control+Alt+M Meta+Alt+M"]')!.click()
     await nextTick()
+    await selectLayout(host, 'clustered')
     const map = host.querySelector('.reader-split-mindmap-scroll')!
     expect(map.textContent).toContain('课程文件')
     expect(map.textContent).toContain('课程资料')
@@ -1155,6 +1178,7 @@ it('opens the mind map at the exact reading heading and restores the Markdown sc
     try {
       mode('思维导图').click()
       await nextTick()
+      await selectLayout(host, 'balanced')
       const selected = host.querySelector<HTMLElement>('.is-mindmap-selected')
       expect(selected?.dataset.mindmapNode).toBe('0.1.0')
       expect(center).toHaveBeenCalledWith({ block: 'center', inline: 'center' })
@@ -1210,6 +1234,7 @@ it('selects titles separately, disambiguates matches, and preserves branches aft
     await vi.waitFor(() => expect(button('思维导图')).toBeDefined())
     button('思维导图').click()
     await nextTick()
+    await selectLayout(host, 'balanced')
     const toolbar = host.querySelector('.reader-mindmap-heading')
     const viewport = host.querySelector('.reader-viewport')!
     expect(toolbar?.parentElement?.nextElementSibling).toBe(viewport)

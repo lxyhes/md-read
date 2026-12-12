@@ -5,6 +5,7 @@ export async function bindNativeClose(
   hasUnsavedDraft: () => boolean,
   persistDraft: () => Promise<boolean>,
   reportError: (message: string) => void,
+  flushProgress?: () => Promise<void>,
 ): Promise<() => void> {
   if (!isTauri()) return () => {}
   const appWindow = getCurrentWindow()
@@ -18,6 +19,7 @@ export async function bindNativeClose(
       reportError('草稿备份失败，已取消关闭；请先保存或另存副本')
       return
     }
+    if (flushProgress) await flushProgress()
     await invoke('exit_app')
   })
 }

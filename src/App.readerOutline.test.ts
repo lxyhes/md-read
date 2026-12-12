@@ -321,7 +321,7 @@ it.each(['Markdown', '并排'])('keeps an explicitly selected timestamped chapte
     await vi.waitFor(() => expect(store.progress[store.currentDocumentId!]?.headingId).toBe(target.id))
     const saveProgress = vi.spyOn(store, 'setProgress')
     viewport.dispatchEvent(new Event('scroll'))
-    await vi.waitFor(() => expect(saveProgress).toHaveBeenCalledWith(1, target.regionId, target.id))
+    await vi.waitFor(() => expect(saveProgress).toHaveBeenCalledWith(1, target.regionId, target.id, store.currentDocumentId))
     expect(outline(target.id).getAttribute('aria-current')).toBe('location')
     viewport.scrollTop = 390
     viewport.dispatchEvent(new Event('scroll'))

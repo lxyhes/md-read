@@ -991,44 +991,6 @@ html, body, #app { background: var(--app-bg, #070d22); }
   align-items: center;
   gap: 10px;
 }
-.panel-tabs {
-  display: flex;
-  gap: 14px;
-  align-items: center;
-}
-.panel-tabs button {
-  position: relative;
-  padding: 0 0 8px;
-  background: transparent;
-  color: var(--muted);
-  font: 12px var(--ui-font);
-}
-.panel-tabs button::after {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  height: 2px;
-  border-radius: 2px;
-  background: var(--accent);
-  content: "";
-  opacity: 0;
-  transform: scaleX(.45);
-  transition: opacity .2s ease, transform .2s ease;
-}
-.panel-tabs button:hover,
-.panel-tabs button.active {
-  color: var(--ink);
-}
-.panel-tabs button.active::after {
-  opacity: 1;
-  transform: scaleX(1);
-}
-.panel-tabs button span {
-  margin-left: 4px;
-  color: var(--accent);
-  font: 12px var(--mono);
-}
 .file-browser-panel {
   min-height: 0;
   display: flex;

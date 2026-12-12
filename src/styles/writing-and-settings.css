@@ -365,40 +365,21 @@
   letter-spacing: -.055em;
   white-space: nowrap;
 }
-.app-shell:not(.is-focus) .settings-tabs {
+.settings-page .settings-categories {
+  display: flex;
   width: min(1120px, 100%);
-  max-width: none;
+  min-width: 0;
   margin: 0 auto;
-  padding: 0;
-  flex-wrap: wrap;
-  border: 0;
-  border-bottom: 1px solid var(--border);
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
+  overflow-x: auto;
+  scrollbar-width: thin;
 }
-.app-shell:not(.is-focus) .settings-tabs button {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: center;
-  min-width: 112px;
-  height: 40px;
-  padding: 0 18px;
-  border: 0;
-  border-block: 2px solid transparent;
-  border-radius: 0;
-  font-size: 11px;
+.settings-page .settings-categories button {
+  flex: 1 0 96px;
+  min-height: 34px;
+  font-weight: 500;
 }
-.app-shell:not(.is-focus) .settings-tabs button.active,
-.app-shell:not(.is-focus) .settings-tabs button:hover {
-  border-bottom-color: var(--accent);
-  background: transparent;
-  color: var(--ink);
-  box-shadow: none;
-}
-.app-shell:not(.is-focus) .settings-tabs button:focus-visible {
-  outline-offset: -2px;
+.settings-page .settings-categories button.active {
+  font-weight: 600;
 }
 .app-shell:not(.is-focus) .settings-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -578,17 +559,6 @@
   margin-bottom: 0;
 }
 
-@media (max-width: 900px) {
-  .app-shell:not(.is-focus) .settings-tabs {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  .app-shell:not(.is-focus) .settings-tabs button {
-    min-width: 0;
-    padding-inline: 6px;
-    white-space: normal;
-  }
-}
 
 @media (max-width: 760px) {
   .app-shell:not(.is-focus) .settings-page .page-heading {
@@ -605,11 +575,6 @@
   }
 }
 
-@media (max-width: 520px) {
-  .app-shell:not(.is-focus) .settings-tabs {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
 
 /* Theme workshop: a paper index beside the working controls, not a card shop. */
 .themes-page .theme-layout {

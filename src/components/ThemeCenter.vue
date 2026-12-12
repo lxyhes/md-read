@@ -9,6 +9,7 @@ import type { MoyueTheme } from '../types'
 import ThemeEditor from './ThemeEditor.vue'
 import ThemePicker from './ThemePicker.vue'
 import AppIcon from './AppIcon.vue'
+import SlidingTabs from './SlidingTabs.vue'
 
 const props = defineProps<{
   themes: MoyueTheme[]
@@ -21,6 +22,11 @@ const emit = defineEmits<{
   notify: [message: string]
 }>()
 
+const themeCategories = [
+  { value: 'official', label: '官方主题', icon: 'palette' },
+  { value: 'mine', label: '我的主题', icon: 'edit' },
+] as const
+const appliedCategory = computed(() => props.activeTheme.builtIn === false ? 'mine' : 'official')
 const themeTab = ref<'official' | 'mine'>('official')
 const themeSearch = ref('')
 const themeModeFilter = ref<'all' | 'dark' | 'light'>('all')
@@ -84,16 +90,17 @@ async function onThemeFile(event: Event) {
       </div>
     </div>
     <div class="theme-center-toolbar">
-      <div class="segmented-tabs">
-        <Button :class="{ active: themeTab === 'official' }" type="text" @click="themeTab = 'official'">官方主题</Button>
-        <Button :class="{ active: themeTab === 'mine' }" type="text" @click="themeTab = 'mine'">我的主题</Button>
-      </div>
+      <SlidingTabs label="主题分类" :selected="themeTab" :applied="appliedCategory"
+        :items="themeCategories" @select="themeTab = $event" />
       <label class="theme-search"><AppIcon name="search" :size="14" /><Input v-model="themeSearch" placeholder="搜索主题、风格、作者…" allow-clear /></label>
       <Select v-model:value="themeModeFilter" class="theme-filter" label="主题风格">
         <Option value="all">全部风格</Option>
         <Option value="dark">深色阅读</Option>
         <Option value="light">浅色阅读</Option>
       </Select>
+    </div>
+    <div v-if="themeTab !== appliedCategory" class="theme-status" role="status">
+      当前使用「{{ activeTheme.manifest.name }}」，浏览其他分类不会切换主题。
     </div>
     <div class="theme-layout">
       <div class="theme-gallery">
@@ -105,3 +112,17 @@ async function onThemeFile(event: Event) {
     </div>
   </section>
 </template>
+
+<style scoped>
+.themes-page .theme-center-toolbar { margin-bottom: 0; }
+.theme-status {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: var(--app-bg);
+  color: var(--ink);
+  font: 13px/1.5 var(--ui-font);
+}
+.theme-center-toolbar .sliding-tabs :deep(button) { min-width: 112px; }
+</style>

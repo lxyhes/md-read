@@ -3,7 +3,7 @@ import { editorDirectoryTrees, hashText, makeImplicitMarkdownHeadingsExplicit, p
 import { asciiDiagramToMermaid, asciiTreeToTree, markdownToTree } from './asciiDiagram'
 import { formatClipboardImage, formatClipboardToMarkdown, formatPastedText, isLikelyProseBlock, normalizeMixedOrderedListSource, suggestPastedMarkdownName } from './pasteMarkdown'
 import { resolveMarkdownAssetUrl, splitMarkdownLinkTarget, withRelativePathPrefix } from './fileService'
-import { renderMathMl } from './markdown/shared'
+import { renderMathMl } from './markdown/mathRenderer'
 
 describe('Moyue markdown region parser', () => {
   const source = '# Title\n\nA paragraph.\n\n```mermaid\nflowchart LR\nA --> B\n```'
@@ -52,7 +52,7 @@ describe('Moyue markdown region parser', () => {
     expect(document.regions[0].metadata?.code).toBe('flowchart TD\nA --> B')
   })
 
-  it('renders inline and block math with KaTeX', () => {
+  it('renders inline and block math with MathJax', () => {
     const document = parseMarkdown('math.md', String.raw`Inline $x^2$.
 
 $$

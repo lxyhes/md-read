@@ -1,6 +1,6 @@
 import type { Annotation, DocumentRecord, ReaderDocument, ReadingProgress } from './types'
 import type { KnowledgeActivity, KnowledgeConversation } from './knowledgeConversations'
-import { isTauri as tauriIsTauri } from '@tauri-apps/api/core'
+import { invoke, isTauri as tauriIsTauri } from '@tauri-apps/api/core'
 
 const isTauri = () => tauriIsTauri()
 const SNAPSHOT_INDEX_KEY = 'moyue:documents:index'
@@ -43,6 +43,17 @@ function browserSnapshotRequest<T>(request: IDBRequest<T>): Promise<T> {
   })
 }
 
+async function mutateBrowserStore(name: string, mutate: (store: IDBObjectStore) => void): Promise<boolean> {
+  const db = await openBrowserSnapshotDatabase()
+  if (!db) return false
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(name, 'readwrite')
+    transaction.oncomplete = () => resolve(true)
+    transaction.onabort = () => reject(transaction.error ?? new Error('本地存储提交失败'))
+    mutate(transaction.objectStore(name))
+  })
+}
+
 async function readBrowserSnapshots(): Promise<ReaderDocument[]> {
   const database = await openBrowserSnapshotDatabase()
   if (!database) return []
@@ -54,21 +65,11 @@ async function readBrowserSnapshots(): Promise<ReaderDocument[]> {
 }
 
 async function writeBrowserSnapshot(document: ReaderDocument): Promise<boolean> {
-  const database = await openBrowserSnapshotDatabase()
-  if (!database) return false
-  try {
-    await browserSnapshotRequest(database.transaction(BROWSER_SNAPSHOT_STORE, 'readwrite').objectStore(BROWSER_SNAPSHOT_STORE).put(document))
-    return true
-  } catch {
-    return false
-  }
+  return mutateBrowserStore(BROWSER_SNAPSHOT_STORE, store => store.put(document)).catch(() => false)
 }
 
 async function deleteBrowserSnapshot(documentId: string): Promise<void> {
-  const database = await openBrowserSnapshotDatabase()
-  if (!database) return
-  try { await browserSnapshotRequest(database.transaction(BROWSER_SNAPSHOT_STORE, 'readwrite').objectStore(BROWSER_SNAPSHOT_STORE).delete(documentId)) }
-  catch { /* Local storage cleanup below remains best effort. */ }
+  await mutateBrowserStore(BROWSER_SNAPSHOT_STORE, store => store.delete(documentId))
 }
 
 async function readBrowserKnowledgeConversations(): Promise<KnowledgeConversation[]> {
@@ -81,21 +82,11 @@ async function readBrowserKnowledgeConversations(): Promise<KnowledgeConversatio
 }
 
 async function writeBrowserKnowledgeConversation(conversation: KnowledgeConversation): Promise<boolean> {
-  const database = await openBrowserSnapshotDatabase()
-  if (!database) return false
-  try {
-    await browserSnapshotRequest(database.transaction(BROWSER_KNOWLEDGE_STORE, 'readwrite').objectStore(BROWSER_KNOWLEDGE_STORE).put(conversation))
-    return true
-  } catch { return false }
+  return mutateBrowserStore(BROWSER_KNOWLEDGE_STORE, store => store.put(conversation)).catch(() => false)
 }
 
 async function deleteBrowserKnowledgeConversation(conversationId: string): Promise<boolean> {
-  const database = await openBrowserSnapshotDatabase()
-  if (!database) return false
-  try {
-    await browserSnapshotRequest(database.transaction(BROWSER_KNOWLEDGE_STORE, 'readwrite').objectStore(BROWSER_KNOWLEDGE_STORE).delete(conversationId))
-    return true
-  } catch { return false }
+  return mutateBrowserStore(BROWSER_KNOWLEDGE_STORE, store => store.delete(conversationId)).catch(() => false)
 }
 
 async function getDatabase() {
@@ -143,72 +134,80 @@ export async function saveAppSetting(key: string, value: unknown): Promise<void>
   try { localStorage.setItem(key, serialized) } catch { /* SQLite remains authoritative when WebView storage is full. */ }
 }
 
-async function readBrowserAppData(key: string): Promise<string | null> {
+type DurableRow = { value: string; updatedAt: number }
+const pendingKey = (key: string) => `moyue:pending:${key}`
+let lastVersion = 0
+const durableQueues = new Map<string, Promise<unknown>>()
+
+// A migration must not finish after a newer edit or deletion for the same key.
+function sequential<T>(key: string, action: () => Promise<T>): Promise<T> {
+  const task = (durableQueues.get(key) ?? Promise.resolve()).catch(() => {}).then(action)
+  durableQueues.set(key, task)
+  const clear = () => { if (durableQueues.get(key) === task) durableQueues.delete(key) }
+  void task.then(clear, clear)
+  return task
+}
+
+async function readBrowserAppData(key: string): Promise<DurableRow | null> {
   const database = await openBrowserSnapshotDatabase()
   if (!database) return null
-  try {
-    const row = await browserSnapshotRequest<{ key: string; value: string } | undefined>(database.transaction(BROWSER_APP_DATA_STORE, 'readonly').objectStore(BROWSER_APP_DATA_STORE).get(key))
-    return row?.value ?? null
-  } catch { return null }
+  const request = database.transaction(BROWSER_APP_DATA_STORE, 'readonly').objectStore(BROWSER_APP_DATA_STORE).get(key)
+  return (await browserSnapshotRequest<DurableRow | undefined>(request)) ?? null
 }
 
-async function writeBrowserAppData(key: string, value: string): Promise<boolean> {
-  const database = await openBrowserSnapshotDatabase()
-  if (!database) return false
-  try {
-    await browserSnapshotRequest(database.transaction(BROWSER_APP_DATA_STORE, 'readwrite').objectStore(BROWSER_APP_DATA_STORE).put({ key, value }))
-    return true
-  } catch { return false }
-}
-
-async function deleteBrowserAppData(key: string): Promise<boolean> {
-  const database = await openBrowserSnapshotDatabase()
-  if (!database) return false
-  try {
-    await browserSnapshotRequest(database.transaction(BROWSER_APP_DATA_STORE, 'readwrite').objectStore(BROWSER_APP_DATA_STORE).delete(key))
-    return true
-  } catch { return false }
-}
-
-// Large, user-created state belongs in SQLite/IndexedDB. A legacy localStorage
-// value is removed only after the durable copy has been written successfully.
-export async function loadDurableData<T>(key: string, validate: (value: unknown) => T | null): Promise<T | null> {
-  const database = await getDatabase().catch(() => null)
-  const stored = database
-    ? (await database.select<Array<{ value: string }>>('SELECT value FROM app_data WHERE key = ?', [key]))[0]?.value ?? null
-    : await readBrowserAppData(key)
-  if (stored !== null) {
-    try { return validate(JSON.parse(stored)) } catch { return null }
+async function persistRow(key: string, row: DurableRow, database: DatabaseConnection | null) {
+  if (database) {
+    try {
+      await database.execute('INSERT OR REPLACE INTO app_data (key, value, updated_at) VALUES (?, ?, ?)', [key, row.value, row.updatedAt])
+      await mutateBrowserStore(BROWSER_APP_DATA_STORE, store => store.delete(key)).catch(() => {})
+    } catch {
+      database = null
+    }
   }
-  const legacy = typeof localStorage === 'undefined' ? null : localStorage.getItem(key)
-  if (legacy === null) return null
-  let value: T | null = null
-  try { value = validate(JSON.parse(legacy)) } catch { return null }
-  if (value === null) return null
-  const serialized = JSON.stringify(value)
-  const saved = database
-    ? Boolean(await database.execute('INSERT OR REPLACE INTO app_data (key, value, updated_at) VALUES (?, ?, ?)', [key, serialized, Date.now()]))
-    : await writeBrowserAppData(key, serialized)
-  if (saved) localStorage.removeItem(key)
-  return value
-}
-
-export async function saveDurableData(key: string, value: unknown): Promise<void> {
-  const serialized = JSON.stringify(value)
-  const database = await getDatabase().catch(() => null)
-  if (database) await database.execute('INSERT OR REPLACE INTO app_data (key, value, updated_at) VALUES (?, ?, ?)', [key, serialized, Date.now()])
-  else if (!(await writeBrowserAppData(key, serialized))) {
-    localStorage.setItem(key, serialized)
-    return
+  if (!database && !await mutateBrowserStore(BROWSER_APP_DATA_STORE, store => store.put({ key, ...row })).catch(() => false)) {
+    localStorage.setItem(pendingKey(key), JSON.stringify(row))
+  } else {
+    try { localStorage.removeItem(pendingKey(key)) } catch { /* Older versions are ignored. */ }
   }
-  try { localStorage.removeItem(key) } catch { /* Durable copy is authoritative. */ }
+  try { localStorage.removeItem(key) } catch { /* Legacy copy only. */ }
 }
 
-export async function deleteDurableData(key: string): Promise<void> {
-  const database = await getDatabase().catch(() => null)
-  if (database) await database.execute('DELETE FROM app_data WHERE key = ?', [key])
-  else await deleteBrowserAppData(key)
-  try { localStorage.removeItem(key) } catch { /* Durable copy is already deleted. */ }
+export function loadDurableData<T>(key: string, validate: (value: unknown) => T | null): Promise<T | null> {
+  return sequential(key, async () => {
+    const database = await getDatabase().catch(() => null)
+    const sql = database ? (await database.select<DurableRow[]>('SELECT value, updated_at AS updatedAt FROM app_data WHERE key = ?', [key]))[0] : undefined
+    const browser = await readBrowserAppData(key).catch(() => null)
+    const local = readJson<DurableRow | null>(pendingKey(key), null)
+    let legacy: string | null = null
+    try { legacy = localStorage.getItem(key) } catch { /* WebView storage can be unavailable. */ }
+    const rows = [sql, browser, local, legacy === null ? null : { value: legacy, updatedAt: 0 }]
+      .filter((row): row is DurableRow => typeof row?.value === 'string')
+      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+    for (const row of rows) {
+      lastVersion = Math.max(lastVersion, row.updatedAt || 0)
+      let value: T | null
+      try { value = row.value === 'null' ? null : validate(JSON.parse(row.value)) } catch { continue }
+      if (value === null && row.value !== 'null') continue
+      if (row !== (database ? sql : browser)) {
+        await persistRow(key, { value: row.value, updatedAt: row.updatedAt || Date.now() }, database)
+      }
+      return value
+    }
+    return null
+  })
+}
+
+export function saveDurableData(key: string, value: unknown): Promise<void> {
+  const serialized = JSON.stringify(value)
+  return sequential(key, async () => {
+    lastVersion = Math.max(Date.now(), lastVersion + 1)
+    await persistRow(key, { value: serialized, updatedAt: lastVersion }, await getDatabase().catch(() => null))
+  })
+}
+
+export function deleteDurableData(key: string): Promise<void> {
+  // Keep a timestamped tombstone so an unavailable store cannot resurrect the old draft.
+  return saveDurableData(key, null)
 }
 
 function snapshotIndex() {
@@ -361,7 +360,7 @@ export async function saveDocument(document: DocumentRecord): Promise<void> {
 export async function saveDocumentSnapshot(document: ReaderDocument): Promise<void> {
   // Dragged browser files have no reusable path after refresh. Keep their source,
   // but rebuild derived HTML/regions on startup.
-  const snapshot: ReaderDocument = { ...document, headings: [], regions: [], wordCount: 0, estimatedReadMinutes: 0 }
+  const snapshot: ReaderDocument = { ...document, regionCount: document.regions.length, headings: [], regions: [] }
   if (await writeBrowserSnapshot(snapshot)) return
   const ids = snapshotIndex()
   writeJson(snapshotKey(document.id), snapshot)
@@ -415,7 +414,33 @@ export async function compactDatabase() {
   }
 }
 
+export async function persistRenamedDocument(oldId: string, document: ReaderDocument, progress: ReadingProgress | undefined, annotations: Annotation[]) {
+  const { id, path, title, sourceHash, source, updatedAt } = document
+  const record = { id, path, title, sourceHash, source, updatedAt }
+  if (await getDatabase()) {
+    await invoke('change_document', { oldId, replacement: { ...record, progress: progress ?? null, annotations } })
+  } else {
+    await saveDocument(record)
+  }
+  // The new snapshot is already durable. Keep the old one until SQLite commits.
+  const updateMirror = () => {
+    if (progress) writeJson(`moyue:progress:${id}`, progress)
+    if (annotations.length) writeJson(`moyue:annotations:${id}`, annotations)
+  }
+  try { updateMirror() }
+  catch (error) {
+    if (!isTauri()) throw error
+    console.warn('标注与进度已保存在数据库，无法更新本地缓存', error)
+  }
+  if (oldId !== id) await removeDocumentCache(oldId)
+}
+
 export async function deleteDocument(documentId: string): Promise<void> {
+  if (await getDatabase()) await invoke('change_document', { oldId: documentId, replacement: null })
+  await removeDocumentCache(documentId)
+}
+
+async function removeDocumentCache(documentId: string) {
   await deleteBrowserSnapshot(documentId)
   const ids = snapshotIndex()
   writeJson(SNAPSHOT_INDEX_KEY, ids.filter((id) => id !== documentId))
@@ -423,11 +448,6 @@ export async function deleteDocument(documentId: string): Promise<void> {
   localStorage.removeItem(`moyue:document:${documentId}`)
   localStorage.removeItem(`moyue:progress:${documentId}`)
   localStorage.removeItem(`moyue:annotations:${documentId}`)
-  const db = await getDatabase()
-  await db?.execute('DELETE FROM documents WHERE id = ?', [documentId])
-  await db?.execute('DELETE FROM progress WHERE document_id = ?', [documentId])
-  await db?.execute('DELETE FROM annotations WHERE document_id = ?', [documentId])
-  await deleteKnowledgeVectors(documentId)
 }
 
 export function loadDocumentSnapshots(): ReaderDocument[] {
@@ -447,7 +467,7 @@ export async function loadDocumentSnapshotsAsync(): Promise<ReaderDocument[]> {
 export async function saveProgress(progress: ReadingProgress): Promise<void> {
   writeJson(`moyue:progress:${progress.documentId}`, progress)
   const db = await getDatabase()
-  await db?.execute('INSERT OR REPLACE INTO progress (document_id, region_id, heading_id, scroll_percent, reading_time, updated_at) VALUES (?, ?, ?, ?, ?, ?)', [progress.documentId, progress.regionId, progress.headingId, progress.scrollPercent, progress.readingTime, progress.updatedAt])
+  await db?.execute('INSERT INTO progress (document_id, region_id, heading_id, scroll_percent, reading_time, updated_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(document_id) DO UPDATE SET region_id=excluded.region_id, heading_id=excluded.heading_id, scroll_percent=excluded.scroll_percent, reading_time=excluded.reading_time, updated_at=excluded.updated_at WHERE excluded.updated_at >= progress.updated_at', [progress.documentId, progress.regionId, progress.headingId, progress.scrollPercent, progress.readingTime, progress.updatedAt])
 }
 
 export async function getProgress(documentId: string): Promise<ReadingProgress | null> {
@@ -481,4 +501,19 @@ export async function deleteAnnotation(annotation: Annotation): Promise<void> {
 
 export function loadAnnotations(documentId: string): Annotation[] {
   return readJson<Annotation[]>(`moyue:annotations:${documentId}`, [])
+}
+
+export async function recoverAnnotations(documentId: string): Promise<Annotation[]> {
+  const key = `moyue:annotations:${documentId}`
+  const cached = readJson<Annotation[] | null>(key, null)
+  if (Array.isArray(cached)) return cached
+  const db = await getDatabase()
+  if (!db) return []
+  const rows = await db.select<Annotation[]>('SELECT id, document_id AS documentId, region_id AS regionId, selected_text AS selectedText, color, note, created_at AS createdAt FROM annotations WHERE document_id = ? ORDER BY created_at', [documentId])
+  const latest = readJson<Annotation[] | null>(key, null)
+  if (Array.isArray(latest)) return latest
+  if (rows.length) {
+    try { writeJson(key, rows) } catch { /* Database remains readable when storage is full. */ }
+  }
+  return rows
 }

@@ -1,10 +1,12 @@
-import { computed, ref, shallowRef } from 'vue'
+import { computed, onScopeDispose, ref, shallowRef } from 'vue'
+import { createDocumentAssets } from '../documentAssets'
 import { defineStore } from 'pinia'
-import { deleteAnnotation, deleteDocument, getLocalProgress, getProgress, loadAnnotations, loadDocumentSnapshots, loadDocumentSnapshotsAsync, saveAnnotation, saveDocument, saveDocumentSnapshot, saveProgress } from '../persistence'
+import { deleteAnnotation, deleteDocument, persistRenamedDocument, getLocalProgress, getProgress, loadAnnotations, recoverAnnotations, loadDocumentSnapshots, loadDocumentSnapshotsAsync, saveAnnotation, saveDocument, saveDocumentSnapshot, saveProgress } from '../persistence'
 import { authorizeMarkdownAssets, createRemoteAssetMap, createTauriAssetMap, downloadMarkdownImages, openMarkdownFile, openMarkdownFolder, readMarkdownPath, resolveMarkdownAssetUrl, writeMarkdownFile, type OpenedFile } from '../fileService'
 import { builtInThemes, cssVariables, defaultTokens } from '../themes'
 import { interfaceFont } from '../fonts'
-import { parseMarkdown } from '../parser'
+import { parseMarkdown, parseMarkdownAsync, type MarkdownUrlResolver } from '../parser'
+import { workerThreshold } from '../markdown/parseWorker'
 const SESSION_KEY = 'moyue:reader-session'
 const HIDDEN_RECENT_DOCUMENTS_KEY = 'moyue:hidden-recent-documents'
 const THEME_KEY = 'moyue:theme'
@@ -35,7 +37,8 @@ export const useReaderStore = defineStore('reader', () => {
   const documents = shallowRef<ReaderDocument[]>([])
   const hiddenRecentDocuments = shallowRef(readHiddenRecentDocuments())
   const recentDocuments = computed(() => documents.value.filter((document) => !hiddenRecentDocuments.value.has(document.id)))
-  const documentAssets = new Map<string, Record<string, string>>()
+  const documentAssets = createDocumentAssets()
+  onScopeDispose(documentAssets.clear)
   const pendingImports = new Map<string, ReaderDocument>()
   const restoredDocuments = new Map<string, Promise<void> | null>()
   let openDocumentRequest = 0
@@ -111,10 +114,12 @@ export const useReaderStore = defineStore('reader', () => {
   }
 
   async function parseOpenedFile(file: OpenedFile) {
-    const { parseMarkdown } = await import('../parser')
     try { await authorizeMarkdownAssets(file.path) } catch { /* binary loading below does not require the asset protocol */ }
+    if (/\$|\\[(\[]|(?:```|~~~)\s*math/i.test(file.source)) await import('../markdown/mathRenderer')
     const urls: string[] = []
-    const firstDocument = parseMarkdown(file.path, file.source, (url) => { urls.push(url); return url })
+    const collect: MarkdownUrlResolver = url => { urls.push(url); return url }
+    const large = file.source.length >= workerThreshold
+    const firstDocument = large ? await parseMarkdownAsync(file.path, file.source, collect) : parseMarkdown(file.path, file.source, collect)
     const hasMedia = firstDocument.regions.some((region) => region.type === 'image' || region.type === 'video' || /<(?:img|video)\b/i.test(region.html))
     if (!hasMedia) { documentAssets.delete(firstDocument.id); return firstDocument }
     const assets = { ...documentAssets.get(firstDocument.id), ...await createTauriAssetMap(file.path, urls), ...await createRemoteAssetMap(urls), ...file.assets }
@@ -124,7 +129,8 @@ export const useReaderStore = defineStore('reader', () => {
       return Boolean(value) && !value.startsWith('#') && !/^(?:https?:|mailto:|tel:|data:|blob:|\/\/)/i.test(value)
     })
     if (!Object.keys(assets).length && !hasPotentialLocalAsset) return firstDocument
-    return parseMarkdown(file.path, file.source, (url) => resolveMarkdownAssetUrl(file.path, url, assets))
+    const resolve: MarkdownUrlResolver = url => resolveMarkdownAssetUrl(file.path, url, assets)
+    return large ? parseMarkdownAsync(file.path, file.source, resolve) : parseMarkdown(file.path, file.source, resolve)
   }
 
   function publishImports() {
@@ -207,7 +213,6 @@ export const useReaderStore = defineStore('reader', () => {
     await saveDocumentSnapshot(document)
     await saveDocument({ id: document.id, path: document.path, title: document.title, sourceHash: document.sourceHash, updatedAt: document.updatedAt, source: document.source })
     if (currentDocumentId.value === id) {
-      annotations.value = loadAnnotations(id)
       activeRegionId.value = progress.value[id]?.regionId ?? null
       activeHeadingId.value = progress.value[id]?.headingId ?? null
     }
@@ -258,19 +263,24 @@ export const useReaderStore = defineStore('reader', () => {
     if (nextSource === undefined) {
       try { await authorizeMarkdownAssets(nextPath) } catch { /* Keep the path update even if asset authorization fails. */ }
     }
+    let nextProgress: ReadingProgress | undefined
     if (previousProgress) {
-      const nextProgress = {
+      nextProgress = {
         ...previousProgress, documentId: document.id,
         regionId: regionIds.get(previousProgress.regionId ?? '') ?? null,
         headingId: headingIds.get(previousProgress.headingId ?? '') ?? null,
       }
       delete progress.value[id]
       progress.value[document.id] = nextProgress
-      await saveProgress(nextProgress)
     }
-    for (const annotation of previousAnnotations) await saveAnnotation({ ...annotation, documentId: document.id })
-    await saveDocument({ id: document.id, path: document.path, title: document.title, sourceHash: document.sourceHash, updatedAt: document.updatedAt, source: document.source })
-    if (id !== document.id) await deleteDocument(id)
+    if (!previousAnnotations.length && id !== document.id) {
+      const recovered = await recoverAnnotations(id)
+      for (const annotation of recovered) previousAnnotations.push({ ...annotation, regionId: regionIds.get(annotation.regionId) ?? annotation.regionId })
+      if (currentDocumentId.value === document.id && !annotations.value.length) {
+        annotations.value = previousAnnotations.map(item => ({ ...item, documentId: document.id }))
+      }
+    }
+    await persistRenamedDocument(id, document, nextProgress, previousAnnotations.map(item => ({ ...item, documentId: document.id })))
     persistSession()
     return document
   }
@@ -284,22 +294,26 @@ export const useReaderStore = defineStore('reader', () => {
     const initialSavedId = session.currentDocumentId && openIds.includes(session.currentDocumentId)
       ? session.currentDocumentId : openIds[0] ?? saved[0]?.id
     if (saved.length) {
-      const recovered: ReaderDocument[] = []
-      let batchStarted = performance.now()
-      for (const document of saved) {
-        if (document.id === initialSavedId || document.regions.length || !document.source) {
-          recovered.push(document)
-          continue
+      // Inactive snapshots stay cheap until search or the knowledge index needs their content.
+      documents.value = saved.map(document => {
+        if (document.id === initialSavedId || document.regions.length || !document.source) return document
+        let parsed: ReaderDocument | undefined
+        function materialize() {
+          if (!parsed) {
+            try { parsed = parseMarkdown(document.path, document.source) }
+            catch { parsed = document }
+          }
+          return parsed
         }
-        if (performance.now() - batchStarted >= 24) {
-          // Return control between documents to keep the startup window responsive.
-          await new Promise<void>(resolve => window.setTimeout(resolve, 0))
-          batchStarted = performance.now()
+        return {
+          ...document,
+          regionCount: document.regionCount ?? 0,
+          get regions() { return materialize().regions },
+          get headings() { return materialize().headings },
+          get wordCount() { return document.wordCount || materialize().wordCount },
+          get estimatedReadMinutes() { return document.estimatedReadMinutes || materialize().estimatedReadMinutes },
         }
-        try { recovered.push(parseMarkdown(document.path, document.source)) }
-        catch { recovered.push(document) }
-      }
-      documents.value = recovered
+      })
       saved.forEach((document) => restoredDocuments.set(document.id, null))
     }
     else {
@@ -376,6 +390,12 @@ export const useReaderStore = defineStore('reader', () => {
     focusedRegionId.value = null
     selection.value = null
     annotations.value = loadAnnotations(id)
+    if (!annotations.value.length) {
+      const request = openDocumentRequest
+      void recoverAnnotations(id).then(rows => {
+        if (request === openDocumentRequest && currentDocumentId.value === id && !annotations.value.length) annotations.value = rows
+      }).catch(error => console.warn('无法恢复阅读标注', error))
+    }
     const applyProgress = (saved: ReadingProgress | null) => {
       if (!saved) return
       progress.value[id] = saved
@@ -435,10 +455,10 @@ export const useReaderStore = defineStore('reader', () => {
     }
   }
 
-  async function setProgress(scrollPercent: number, regionId: string | null, headingId: string | null) {
-    if (!currentDocumentId.value) return
-    const value = { documentId: currentDocumentId.value, regionId, headingId, scrollPercent, readingTime: progress.value[currentDocumentId.value]?.readingTime ?? 0, updatedAt: Date.now() }
-    progress.value[currentDocumentId.value] = value
+  async function setProgress(scrollPercent: number, regionId: string | null, headingId: string | null, id = currentDocumentId.value) {
+    if (!id || !documents.value.some(document => document.id === id)) return
+    const value = { documentId: id, regionId, headingId, scrollPercent, readingTime: progress.value[id]?.readingTime ?? 0, updatedAt: Date.now() }
+    progress.value[id] = value
     await saveProgress(value)
   }
 

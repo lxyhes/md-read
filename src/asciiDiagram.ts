@@ -134,7 +134,7 @@ export function scanMindmapHeadings(source: string, title: string): MarkdownHead
     const label = match ? mindmapHeading(match.label) : ''
     const href = match ? mindmapHref(line) ?? mindmapHref(match.label) : undefined
     const linkText = linkedTime?.text ?? (href ? label.match(/\[\d{1,2}:\d{2}\]/)?.[0] : undefined)
-    if (match && label && label !== normalizedTitle) headings.push({ depth: match.depth, label, href, linkText, line: lineIndex })
+    if (match && label && (label !== normalizedTitle || match.depth > 1)) headings.push({ depth: match.depth, label, href, linkText, line: lineIndex })
   }
   return headings
 }
@@ -149,7 +149,7 @@ export function markdownToTree(source: string, title: string, regions: readonly 
   const root: AsciiTreeNode = { label: title || '未命名文档', children: [] }
   const titleRegion = regions.find(region => region.type === 'heading')
   const normalizedTitle = mindmapHeading(title)
-  const documentTitleRegion = titleRegion && mindmapHeading(titleRegion.textContent) === normalizedTitle ? titleRegion : undefined
+  const documentTitleRegion = titleRegion && !headings.some(item => item.label === normalizedTitle) && mindmapHeading(titleRegion.textContent) === normalizedTitle ? titleRegion : undefined
   const rootRegion = documentTitleRegion ?? regions[0]
   if (rootRegion) root.regionId = rootRegion.id
   const regionSource = normalizeMixedOrderedListSource(normalizeLatexDelimiters(source)).source

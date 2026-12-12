@@ -2670,7 +2670,7 @@ body.is-resizing-outline * {
   white-space: nowrap;
 }
 .app-shell .reader-display-switch button.active {
-  background: var(--accent-soft);
+  background: transparent;
   color: var(--ink);
   font-weight: 600;
 }

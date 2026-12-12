@@ -4,7 +4,7 @@ import type MarkdownEditor from './MarkdownEditor.vue'
 import DocumentEditorSurface from './DocumentEditorSurface.vue'
 import EditorFindPanel from './EditorFindPanel.vue'
 import { findEditorMatches, replaceEditorMatches } from '../editorFind'
-import { parseMarkdown } from '../parser'
+import { useMarkdownPreview } from '../useMarkdownPreview'
 import type { HeadingItem, ReaderDocument, ThemeManifest } from '../types'
 
 const props = defineProps<{
@@ -51,14 +51,12 @@ const matchIndex = ref(-1)
 const options = ref({ caseSensitive: false, regex: false, wholeWord: false })
 const scope = ref<{ start: number; end: number }>()
 const results = computed(() => findEditorMatches(source.value, query.value, { ...options.value, scope: scope.value }))
-const preview = computed(() => {
-  const { path, readerDocument } = props
-  const text = previewSource.value
-  if (readerDocument?.path === path && readerDocument.source === text) return readerDocument
-  const renderHtml = mode.value === 'split' || mode.value === 'preview'
-  try { return parseMarkdown(path, text, props.resolveUrl, { renderHtml }) }
-  catch { return null }
-})
+const previewResult = useMarkdownPreview(() => ({
+  path: props.path, source: previewSource.value, cached: props.readerDocument,
+  renderHtml: mode.value === 'split' || mode.value === 'preview',
+  resolveUrl: props.resolveUrl,
+}))
+const preview = computed(() => previewResult.value.document)
 
 watch(source, (value, _, onCleanup) => {
   const timer = window.setTimeout(() => { previewSource.value = value }, 160)

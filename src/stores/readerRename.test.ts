@@ -3,13 +3,13 @@ import { createPinia, setActivePinia } from 'pinia'
 import { parseMarkdown } from '../parser'
 import * as parser from '../parser'
 import { useReaderStore } from './reader'
-import { saveDocument, deleteDocument, loadAnnotations, loadDocumentSnapshots, loadDocumentSnapshotsAsync, saveDocumentSnapshot, getProgress } from '../persistence'
+import { persistRenamedDocument, saveDocument, deleteDocument, loadAnnotations, loadDocumentSnapshots, loadDocumentSnapshotsAsync, saveDocumentSnapshot, getProgress } from '../persistence'
 import { createRemoteAssetMap, createTauriAssetMap, readMarkdownPath } from '../fileService'
 import type { ReadingProgress } from '../types'
 
 vi.mock('../persistence', () => ({
-  deleteAnnotation: vi.fn(), deleteDocument: vi.fn(), getLocalProgress: vi.fn(),
-  getProgress: vi.fn(), loadAnnotations: vi.fn(() => []), loadDocumentSnapshots: vi.fn(() => []), loadDocumentSnapshotsAsync: vi.fn(async () => []),
+  persistRenamedDocument: vi.fn(), deleteAnnotation: vi.fn(), deleteDocument: vi.fn(), getLocalProgress: vi.fn(),
+  getProgress: vi.fn(), recoverAnnotations: vi.fn(async () => []), loadAnnotations: vi.fn(() => []), loadDocumentSnapshots: vi.fn(() => []), loadDocumentSnapshotsAsync: vi.fn(async () => []),
   saveAnnotation: vi.fn(), saveDocument: vi.fn(), saveDocumentSnapshot: vi.fn(), saveProgress: vi.fn(),
 }))
 vi.mock('../fileService', () => ({
@@ -113,7 +113,7 @@ describe('path-only document rename', () => {
     store.openDocumentIds = [first.id, current.id]
     store.currentDocumentId = current.id
     let rejectWrite!: (error: Error) => void
-    vi.mocked(saveDocument).mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectWrite = reject }))
+    vi.mocked(persistRenamedDocument).mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectWrite = reject }))
 
     const results = Promise.allSettled([
       store.renameDocument(first.id, 'C:/新目录/first.md'),
@@ -229,7 +229,7 @@ describe('restoring saved reader documents', () => {
     }
   })
 
-  it('parses each source-only snapshot once while restoring the active document', async () => {
+  it('defers parsing inactive snapshots until their content is requested', async () => {
     vi.stubGlobal('document', {
       documentElement: { style: { setProperty: vi.fn() } },
       getElementById: () => ({ textContent: '' }),
@@ -242,9 +242,11 @@ describe('restoring saved reader documents', () => {
     try {
       const store = useReaderStore()
       await store.bootstrap()
-      expect(parse.mock.calls.map(([path]) => path)).toEqual(['Second.md', 'First.md'])
+      expect(parse.mock.calls.map(([path]) => path)).toEqual(['First.md'])
       expect(store.currentDocument?.regions).toHaveLength(2)
       expect(store.documents.find(document => document.path === 'Second.md')?.regions).toHaveLength(2)
+      expect(store.documents.find(document => document.path === 'Second.md')?.headings).toHaveLength(1)
+      expect(parse.mock.calls.map(([path]) => path)).toEqual(['First.md', 'Second.md'])
     } finally {
       parse.mockRestore()
       vi.unstubAllGlobals()
