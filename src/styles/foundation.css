@@ -1140,23 +1140,18 @@ html, body, #app { background: var(--app-bg, #070d22); }
   outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent);
   outline-offset: -2px;
 }
-.file-item:hover {
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
-  color: var(--ink);
-  transform: translateX(2px);
-}
-.file-item.active {
-  border-left-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 13%, transparent);
+.file-item:not(.active):hover {
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
   color: var(--ink);
 }
+.file-item.active { color: var(--ink); }
 .file-item.selected {
   border-left-color: color-mix(in srgb, var(--accent) 68%, transparent);
   background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
 .file-item.active.selected {
-  border-left-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  border-left-color: transparent;
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
 }
 .file-item.is-unloaded .file-item-copy small {
   color: var(--accent);

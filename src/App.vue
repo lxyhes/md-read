@@ -21,6 +21,7 @@ import { useReaderStore } from './stores/reader'
 import ReaderMarkdown, { type ReaderMarkdownActions } from './components/ReaderMarkdown.vue'
 import MarkdownContent from './components/MarkdownContent.vue'
 import SecondDocumentPane from './components/SecondDocumentPane.vue'
+import { useRowSelection } from './useRowSelection'
 import ReaderOutline from './components/ReaderOutline.vue'
 import DocumentPaneDivider from './components/DocumentPaneDivider.vue'
 import DocumentEditorSurface from './components/DocumentEditorSurface.vue'
@@ -442,6 +443,10 @@ const fileSort = ref<FileSortMode>(savedFileSort && ['name', 'natural', 'created
 const fileTreeMixFolders = ref(localStorage.getItem('moyue:file-tree-mix-folders') === 'true')
 const filesystemTree = ref<FileSystemTreeNode | null>(null)
 const filesystemTreeTarget = ref('')
+const fileTreePanel = ref<HTMLElement>()
+const fileListPanel = ref<HTMLElement>()
+useRowSelection(fileTreePanel, () => filesystemTreeTarget.value, directoryOf)
+useRowSelection(fileListPanel, () => store.currentDocument?.path, directoryOf)
 const filesystemTreeScope = ref<'system' | 'workspace'>('workspace')
 const filesystemTreeSessionKey = 'moyue:filesystem-tree'
 const restoringFilesystemRoot = shallowRef<FileSystemTreeNode>()
@@ -6069,10 +6074,13 @@ watch(virtualRange, () => {
 }, { flush: 'post' })
 watch([editorOpen, readerDisplayMode, readerViewport], observeReaderLayout, { flush: 'post' })
 watch(() => store.openDocuments.map((document) => document.path).join('\n'), () => { void syncDocumentWatchers() }, { immediate: true })
-watch(() => [store.activeHeadingId, leftPanelTab.value, store.mode], () => {
-  if (!store.activeHeadingId) return
-  nextTick(() => document.querySelector<HTMLElement>(`[data-outline-id="${store.activeHeadingId}"], [data-focus-outline-id="${store.activeHeadingId}"]`)?.scrollIntoView({ behavior: 'auto', block: 'nearest' }))
-})
+watch([() => store.activeHeadingId, () => store.mode], ([headingId, mode]) => {
+  if (mode !== 'focus' || !headingId) return
+  document.querySelector<HTMLElement>('.focus-sidebar [data-focus-outline-id].active')?.scrollIntoView({
+    behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+    block: 'nearest',
+  })
+}, { flush: 'post' })
 
 function onKeydown(event: KeyboardEvent) {
   if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return
@@ -7135,7 +7143,7 @@ async function scrollToHeading(regionId: string, fromOutline = false) {
       }
       const heading = frameDocument?.querySelector(`[data-preview-heading="${CSS.escape(headingId)}"]`)
       if (heading) {
-        syncActiveHeading(regionId, true)
+        syncActiveHeading(regionId)
         const scrolling = frameDocument?.scrollingElement
         if (fromOutline && scrolling) {
           const top = scrolling.scrollTop + heading.getBoundingClientRect().top - readerOutlineTopMargin
@@ -7154,7 +7162,7 @@ async function scrollToHeading(regionId: string, fromOutline = false) {
     void nextTick(() => scrollToHeading(regionId, fromOutline))
     return
   }
-  syncActiveHeading(regionId, true)
+  syncActiveHeading(regionId)
   const viewport = readerViewport.value
   if (!viewport) return
   const selector = `.reader-markdown .virtual-regions > [data-region-id="${CSS.escape(regionId)}"]`
@@ -7237,12 +7245,8 @@ function clearRegionFocus() {
 function headingIdForRegion(regionId: string | null) {
   return regionId ? headingIdByRegion.value.get(regionId) ?? null : null
 }
-function syncActiveHeading(regionId: string | null, ensureVisible = false) {
-  const headingId = headingIdForRegion(regionId)
-  const changed = store.activeHeadingId !== headingId
-  store.activeHeadingId = headingId
-  if (!headingId || (!changed && !ensureVisible)) return
-  nextTick(() => document.querySelector<HTMLElement>(`[data-outline-id="${headingId}"]`)?.scrollIntoView({ behavior: ensureVisible ? 'smooth' : 'auto', block: 'nearest' }))
+function syncActiveHeading(regionId: string | null) {
+  store.activeHeadingId = headingIdForRegion(regionId)
 }
 function focusHeading(regionId: string) { scrollToHeading(regionId, true) }
 
@@ -8058,7 +8062,7 @@ async function requestFullscreen() {
                 <div v-if="fileBrowserMode === 'tree'" class="file-tree-mix"><span>文件夹与文件混排</span><Switch v-model:checked="fileTreeMixFolders" size="small" aria-label="文件夹与文件混排" /></div>
               </div>
               <div v-if="fileBrowserMode === 'tree'" class="filesystem-tree-panel">
-                <div v-if="filesystemTree" class="filesystem-tree" :class="{ 'is-moving-file': filesystemDragging }" :aria-label="filesystemTreeScope === 'system' ? '当前目录文档树' : '当前目录已载入文档'"
+                <div v-if="filesystemTree" ref="fileTreePanel" class="filesystem-tree" :class="{ 'is-moving-file': filesystemDragging }" :aria-label="filesystemTreeScope === 'system' ? '当前目录文档树' : '当前目录已载入文档'"
                   @dragstart.prevent @pointerdown="startFilesystemDrag" @pointermove="updateFilesystemDrag" @pointerup="finishFilesystemDrag"
                   @pointerleave="!filesystemDragging && cancelFilesystemDrag($event)" @pointercancel="cancelFilesystemDrag" @lostpointercapture="cancelFilesystemDrag">
                   <FileSystemTree :node="filesystemTree" :selected-path="filesystemTreeTarget" :drop-path="filesystemDropPath" @toggle="toggleFilesystemNode" @open="openFilesystemTreeNode" @contextmenu="openFilesystemContextMenu" />
@@ -8071,15 +8075,16 @@ async function requestFullscreen() {
                   <Checkbox class="file-select-all" :checked="allFilesSelected" :indeterminate="selectedFiles.length > 0 && !allFilesSelected" aria-label="全选可移除文档" @change="toggleAllFileSelection">全选</Checkbox>
                   <div class="file-list-actions"><span v-if="selectedFiles.length" class="file-selection-count" aria-live="polite">已选 {{ selectedFiles.length }}</span><Button v-if="selectedFiles.length" type="text" status="danger" size="mini" html-type="button" class="file-batch-delete" :disabled="busyAction !== null" @click="requestDeleteFiles(selectedFiles)"><template #icon><AppIcon name="trash" :size="12" /></template>删除</Button></div>
                 </div>
-                <div class="file-list" role="list" :aria-label="sidebarFilter === 'markdown' ? '当前文件夹中的 Markdown 文件' : '当前文件夹中的文件'">
+                <div ref="fileListPanel" class="file-list" role="list" :aria-label="sidebarFilter === 'markdown' ? '当前文件夹中的 Markdown 文件' : '当前文件夹中的文件'">
                   <div role="listitem" v-for="file in currentDirectoryFiles" :key="file.path" class="file-item" :class="{ active: store.currentDocumentId === file.documentId, selected: isFileSelected(file), 'is-unloaded': !file.documentId }">
+                    <span v-if="store.currentDocumentId === file.documentId" class="row-selection" aria-hidden="true" />
                     <Checkbox v-if="batchDeletableFiles.length && isBatchDeletableFile(file)" class="file-select" :aria-label="`选择 ${file.name}`" :checked="isFileSelected(file)" @click.stop @change="toggleFileSelection(file)" /><span v-else-if="batchDeletableFiles.length" class="file-select-spacer" aria-hidden="true" />
-                    <button type="button" class="file-item-open" :aria-label="sidebarFileLabel(file)" @click="openSidebarFile(file)" @contextmenu.prevent="openFileContextMenu($event, file)"><AppIcon name="file" :size="14" /><span class="file-item-copy"><strong>{{ file.name }}</strong><small>{{ fileStatus(file) }}</small></span><i v-if="store.currentDocumentId === file.documentId" class="file-active-mark" /></button><IconButton v-if="isDeletableFile(file)" class="file-delete" icon="trash" size="sm" :label="`删除 ${file.name}`" :disabled="busyAction !== null" @click="deleteFile(file, $event.currentTarget as HTMLElement)" />
+                    <button type="button" class="file-item-open" :aria-current="store.currentDocumentId === file.documentId ? 'page' : undefined" :aria-label="sidebarFileLabel(file)" @click="openSidebarFile(file)" @contextmenu.prevent="openFileContextMenu($event, file)"><AppIcon name="file" :size="14" /><span class="file-item-copy"><strong>{{ file.name }}</strong><small>{{ fileStatus(file) }}</small></span><i v-if="store.currentDocumentId === file.documentId" class="file-active-mark" /></button><IconButton v-if="isDeletableFile(file)" class="file-delete" icon="trash" size="sm" :label="`删除 ${file.name}`" :disabled="busyAction !== null" @click="deleteFile(file, $event.currentTarget as HTMLElement)" />
                   </div>
                 </div>
               </div>
             </div>
-            <ReaderOutline v-else :headings="store.currentDocument?.headings ?? []" :active-heading-id="store.activeHeadingId"
+            <ReaderOutline v-else :key="store.currentDocument?.id" :headings="store.currentDocument?.headings ?? []" :active-heading-id="store.activeHeadingId"
               v-model:query="outlineQuery" v-model:collapsed-ids="collapsedOutlineHeadingIds"
               label="当前文档大纲" @jump="regionId => scrollToHeading(regionId, true)" />
             </template>

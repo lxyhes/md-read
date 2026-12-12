@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import AppIcon from './AppIcon.vue'
 import ContentSkeleton from './ContentSkeleton.vue'
 
@@ -37,6 +37,8 @@ function pathKey(path: string) {
   return path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
 }
 
+const selected = computed(() => pathKey(props.node.path) === pathKey(props.selectedPath))
+
 function selectNode() {
   if (props.node.isDirectory) emit('toggle', props.node)
   else emit('open', props.node)
@@ -68,7 +70,7 @@ function onKeydown(event: KeyboardEvent) {
 }
 
 function revealSelectedRow() {
-  if (pathKey(props.node.path) !== pathKey(props.selectedPath)) return
+  if (!selected.value) return
   void nextTick(() => selectedRow.value?.scrollIntoView({ behavior: 'auto', block: 'nearest', inline: 'nearest' }))
 }
 
@@ -83,17 +85,18 @@ watch(() => props.node.expanded, revealSelectedRow)
       type="button"
       class="filesystem-tree-row"
       ref="selectedRow"
-      :class="{ directory: node.isDirectory, expanded: node.expanded, selected: pathKey(node.path) === pathKey(selectedPath), 'drop-target': node.path === dropPath }"
+      :class="{ directory: node.isDirectory, expanded: node.expanded, selected, 'drop-target': node.path === dropPath }"
       :data-filesystem-path="node.path"
       :style="{ paddingLeft: `${4 + depth * 14}px` }"
       :title="node.path"
-      :aria-current="!node.isDirectory && pathKey(node.path) === pathKey(selectedPath) ? 'page' : undefined"
+      :aria-current="!node.isDirectory && selected ? 'page' : undefined"
       :aria-expanded="node.isDirectory ? node.expanded || node.loading : undefined"
       :aria-label="node.isDirectory ? `${node.loading ? '正在读取' : node.expanded ? '收起' : '展开'} ${node.name}` : `打开 ${node.name}`"
       @click="selectNode"
       @contextmenu="openContextMenu"
       @keydown="onKeydown"
     >
+      <span v-if="selected" class="row-selection" aria-hidden="true" />
       <span class="filesystem-tree-chevron"><AppIcon v-if="node.isDirectory" :name="node.expanded || node.loading ? 'chevron-down' : 'chevron-right'" :size="11" /></span>
       <AppIcon :name="node.isDirectory ? (node.expanded ? 'folder-open' : 'folder') : 'file'" :size="13" />
       <span class="filesystem-tree-name">{{ node.name }}</span>
