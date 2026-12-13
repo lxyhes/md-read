@@ -1,0 +1,130 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>墨阅 · 圈点试读</title>
+<style>
+body{background:#eeeae1;color:#283731;margin:0;font:15px system-ui}
+main{max-width:660px;margin:5vh auto;background:#fffdf6;padding:32px clamp(22px,7vw,90px) 60px;box-shadow:0 12px 50px #47352210}
+header,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap;color:#676859;font-size:14px;user-select:none}
+b{padding:6px;background:#ac4231;color:white;border-radius:4px;font-family:serif}
+nav{margin-left:auto}
+button{font:inherit;color:inherit;background:none;border:none;padding:8px;border-radius:6px;cursor:pointer}
+button:hover,button[aria-pressed=true]{background:#f7e4da;color:#9e3320}
+button:active{transform:scale(.94)}
+button:disabled{opacity:.4}
+article{position:relative;font:20px/2.1 'Songti SC',serif;padding:30px 0;cursor:text}
+h1{font-size:38px;margin:0;letter-spacing:.12em}
+small{color:#877d69;letter-spacing:.2em}
+footer{border-top:1px solid #ddd7ca;padding-top:18px}
+::selection{background:#c9ded2}
+svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+path{fill:none;stroke:#b03f2b;stroke-width:2.3;stroke-linecap:round;stroke-linejoin:round}
+.draw{user-select:none;touch-action:none;cursor:crosshair}
+aside{position:fixed;background:#273d35;color:white;padding:3px 8px;border-radius:10px;font-size:14px;box-shadow:0 5px 16px #15281e30}
+@media(prefers-reduced-motion:no-preference){
+.fresh{stroke-dasharray:1;animation:ink .23s ease-out}
+aside{animation:lift .12s ease-out}
+@keyframes ink{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+@keyframes lift{from{transform:translateY(4px);opacity:0}}
+}
+</style>
+<main>
+<header><b>墨阅</b> 圈点试读<nav><button id="arrow" aria-pressed="false">↗ 箭头</button><button id="undo">↶ 撤销</button></nav></header>
+<article id="paper">
+<h1>记承天寺夜游</h1>
+<small>宋 · 苏轼</small>
+<p>元丰六年十月十二日夜，解衣欲睡，月色入户，欣然起行。念无与为乐者，遂至承天寺寻张怀民。怀民亦未寝，相与步于中庭。</p>
+<p>庭下如积水空明，水中藻、荇交横，盖竹柏影也。</p>
+<p>何夜无月？何处无竹柏？但少闲人如吾两人者耳。</p>
+<svg id="layer" aria-hidden="true"></svg>
+</article>
+<footer id="hint" role="status"></footer>
+</main>
+<aside id="bar" hidden><button id="circle">圈选</button><button id="line">划线</button></aside>
+<script>
+const marks=[], sel=getSelection()
+let drawing=false, draft=null, range=null
+function paint(fresh=false){
+ const box=paper.getBoundingClientRect()
+ layer.replaceChildren()
+ for(const m of draft?[...marks,draft]:marks){
+  function stroke(d){
+   const path=document.createElementNS(layer.namespaceURI,'path')
+   path.setAttribute('d',d)
+   if(fresh&&m===marks.at(-1)){
+    path.setAttribute('pathLength','1')
+    path.classList.add('fresh')
+   }
+   layer.append(path)
+  }
+  if(m.a){
+   const x=m.a[0]*box.width,y=m.a[1]*box.height,X=m.b[0]*box.width,Y=m.b[1]*box.height
+   const cx=(x+X)/2-(Y-y)*.2,cy=(y+Y)/2+(X-x)*.2,t=Math.atan2(Y-cy,X-cx)
+   const tip=a=>[X-12*Math.cos(a),Y-12*Math.sin(a)]
+   stroke('M'+[x,y]+' Q'+[cx,cy,X,Y]+' M'+tip(t-.45)+' L'+[X,Y]+' '+tip(t+.45))
+  }else for(const r of m.range.getClientRects()){
+   if(!r.width||!r.height)continue
+   const x=r.left-box.left-2,y=r.bottom-box.top+2,w=r.width+4,h=r.height+4
+   if(m.kind==='line')stroke(`M${x} ${y} q${w*.55} -3 ${w} 0`)
+   else stroke(`M${x+w*.68} ${y-h} C${x-w*.25} ${y-h-6} ${x-w*.19} ${y+3} ${x+w*.46} ${y+1} S${x+w*1.29} ${y-h-4} ${x+w*.51} ${y-h-2}`)
+  }
+ }
+ undo.disabled=!marks.length
+}
+function reset(){
+ drawing=false;draft=range=null;bar.hidden=true;sel.removeAllRanges()
+ paper.classList.remove('draw');arrow.setAttribute('aria-pressed','false')
+ hint.textContent='选中文字后圈选或划线。点「箭头」后在纸上拖动。'
+}
+function choose(){
+ bar.hidden=true
+ if(drawing||!sel.rangeCount||!sel.toString().trim()||!paper.contains(sel.anchorNode)||!paper.contains(sel.focusNode))return
+ range=sel.getRangeAt(0).cloneRange()
+ const r=range.getBoundingClientRect()
+ bar.hidden=false
+ bar.style.left=Math.max(4,Math.min(innerWidth-bar.offsetWidth-4,r.left+(r.width-bar.offsetWidth)/2))+'px'
+ bar.style.top=(r.top>55?r.top-52:r.bottom+6)+'px'
+}
+paper.onpointerup=()=>{if(!drawing)choose()}
+document.onkeyup=e=>{if(e.shiftKey)choose()}
+document.onselectionchange=()=>{if(sel.isCollapsed)bar.hidden=true}
+bar.onmousedown=e=>e.preventDefault()
+function mark(kind){if(range){marks.push({kind,range});reset();paint(true)}}
+circle.onclick=()=>mark('circle')
+line.onclick=()=>mark('line')
+arrow.onclick=()=>{
+ if(drawing){reset();paint();return}
+ reset();drawing=true;paper.classList.add('draw');arrow.setAttribute('aria-pressed','true')
+ hint.textContent='拖动绘制箭头，松手落笔。按 Esc 取消。'
+}
+function point(e){
+ const b=paper.getBoundingClientRect()
+ return [(e.clientX-b.left)/b.width,(e.clientY-b.top)/b.height].map(n=>Math.min(1,Math.max(0,n)))
+}
+paper.onpointerdown=e=>{
+ bar.hidden=true
+ if(!drawing||e.button||draft)return
+ paper.setPointerCapture(e.pointerId)
+ draft={a:point(e),b:point(e),id:e.pointerId}
+}
+paper.onpointermove=e=>{
+ if(draft?.id===e.pointerId){draft.b=point(e);paint()}
+}
+paper.addEventListener('pointerup',e=>{
+ if(draft?.id!==e.pointerId)return
+ draft.b=point(e)
+ if(Math.hypot((draft.a[0]-draft.b[0])*paper.clientWidth,(draft.a[1]-draft.b[1])*paper.clientHeight)>10)marks.push(draft)
+ reset();paint()
+})
+paper.onlostpointercapture=()=>{if(draft){reset();paint()}}
+undo.onclick=()=>{marks.pop();reset();paint()}
+document.onkeydown=e=>{
+ if(e.key==='Escape'){reset();paint()}
+ if((e.metaKey||e.ctrlKey)&&e.key==='z'){e.preventDefault();undo.click()}
+}
+window.onscroll=()=>{if(!bar.hidden)choose()}
+new ResizeObserver(()=>{paint();if(!bar.hidden)choose()}).observe(paper)
+for(const [i,word,kind] of [[0,'月色入户','line'],[2,'闲人','circle']]){
+ const node=paper.querySelectorAll('p')[i].firstChild,r=document.createRange(),start=node.data.indexOf(word)
+ r.setStart(node,start);r.setEnd(node,start+word.length);marks.push({range:r,kind})
+}
+reset();paint(true)
+</script></html>

@@ -471,7 +471,12 @@ export const useReaderStore = defineStore('reader', () => {
     if (value === 'focus' && !focusedRegionId.value && activeRegionId.value) setFocusedRegion(activeRegionId.value)
     if (value !== 'focus' && value !== 'region-focus') focusedRegionId.value = null
   }
-  async function addAnnotation(annotation: Annotation) { annotations.value.push(annotation); await saveAnnotation(annotation) }
+  async function addAnnotation(annotation: Annotation) {
+    const index = annotations.value.findIndex(item => item.id === annotation.id)
+    if (index < 0) annotations.value.push(annotation)
+    else annotations.value[index] = annotation
+    await saveAnnotation(annotation)
+  }
   async function removeAnnotation(annotation: Annotation) { annotations.value = annotations.value.filter((item) => item.id !== annotation.id); await deleteAnnotation(annotation) }
   function installTheme(theme: MoyueTheme) { themes.value = [...themes.value.filter((item) => item.manifest.id !== theme.manifest.id), theme] }
   function updateSettings(settings: Partial<typeof readerSettings.value>) {

@@ -1,3 +1,4 @@
+import { inkLabels } from './readerInk'
 import type { Annotation, DocumentRecord, ReaderDocument, ReadingProgress } from './types'
 import type { KnowledgeActivity, KnowledgeConversation } from './knowledgeConversations'
 import { invoke, isTauri as tauriIsTauri } from '@tauri-apps/api/core'
@@ -418,7 +419,7 @@ export async function persistRenamedDocument(oldId: string, document: ReaderDocu
   const { id, path, title, sourceHash, source, updatedAt } = document
   const record = { id, path, title, sourceHash, source, updatedAt }
   if (await getDatabase()) {
-    await invoke('change_document', { oldId, replacement: { ...record, progress: progress ?? null, annotations } })
+    await invoke('change_document', { oldId, replacement: { ...record, progress: progress ?? null, annotations: annotations.map(annotationRow) } })
   } else {
     await saveDocument(record)
   }
@@ -483,12 +484,31 @@ export function getLocalProgress(documentId: string): ReadingProgress | null {
   return readJson<ReadingProgress | null>(`moyue:progress:${documentId}`, null)
 }
 
+// Keep the existing SQLite schema and the native rename transaction compatible.
+// Only generated ink IDs use a structured note. Ordinary notes stay literal.
+function annotationRow(item: Annotation): Annotation {
+  if (!item.ink) return item
+  const { ink, ...row } = item
+  return { ...row, note: JSON.stringify({ ink, note: item.note }) }
+}
+
+function decodeAnnotation(row: Annotation): Annotation {
+  if (!row.id.startsWith('ink_')) return row
+  try {
+    const { ink, note } = JSON.parse(row.note)
+    if (Number.isSafeInteger(ink.start) && Object.hasOwn(inkLabels, ink.kind)) {
+      return { ...row, ink, note: typeof note === 'string' ? note : '' }
+    }
+  } catch { /* Preserve legacy plain text. */ }
+  return row
+}
+
 export async function saveAnnotation(annotation: Annotation): Promise<void> {
   const key = `moyue:annotations:${annotation.documentId}`
   const existing = readJson<Annotation[]>(key, [])
   writeJson(key, [...existing.filter((item) => item.id !== annotation.id), annotation])
   const db = await getDatabase()
-  await db?.execute('INSERT OR REPLACE INTO annotations (id, document_id, region_id, selected_text, color, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [annotation.id, annotation.documentId, annotation.regionId, annotation.selectedText, annotation.color, annotation.note, annotation.createdAt])
+  await db?.execute('INSERT OR REPLACE INTO annotations (id, document_id, region_id, selected_text, color, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [annotation.id, annotation.documentId, annotation.regionId, annotation.selectedText, annotation.color, annotationRow(annotation).note, annotation.createdAt])
 }
 
 export async function deleteAnnotation(annotation: Annotation): Promise<void> {
@@ -509,7 +529,7 @@ export async function recoverAnnotations(documentId: string): Promise<Annotation
   if (Array.isArray(cached)) return cached
   const db = await getDatabase()
   if (!db) return []
-  const rows = await db.select<Annotation[]>('SELECT id, document_id AS documentId, region_id AS regionId, selected_text AS selectedText, color, note, created_at AS createdAt FROM annotations WHERE document_id = ? ORDER BY created_at', [documentId])
+  const rows = (await db.select<Annotation[]>('SELECT id, document_id AS documentId, region_id AS regionId, selected_text AS selectedText, color, note, created_at AS createdAt FROM annotations WHERE document_id = ? ORDER BY created_at', [documentId])).map(decodeAnnotation)
   const latest = readJson<Annotation[] | null>(key, null)
   if (Array.isArray(latest)) return latest
   if (rows.length) {

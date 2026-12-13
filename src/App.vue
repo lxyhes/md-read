@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, getCurrentInstance, h, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from 'vue'
+import { provide, computed, defineAsyncComponent, getCurrentInstance, h, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from 'vue'
 import { Alert, ConfigProvider, Popover, theme as antTheme, SelectOption as Option } from 'ant-design-vue'
 import zhCN from 'ant-design-vue/es/locale/zh_CN'
 import Select from './components/AppSelect.vue'
@@ -68,7 +68,10 @@ import ContentSkeleton from './components/ContentSkeleton.vue'
 import { inlineImages, editImageReferences } from './markdown/editorImages'
 import { createProgressWriter } from './readingProgress'
 import { cleanupEditorAssets, cachePastedRemoteImages, copyMarkdownPath, createBrowserAssetMap, createMarkdownDirectory, createMarkdownFile, downloadMarkdownImages, exportDocumentWithPandoc, importDocumentWithPandoc, importMarkdownAsset, importMarkdownAssetFromPath, listDirectoryFiles, listFileSystemEntries, markdownPathExists, moveFilePath, openFileSystemDirectory, openMarkdownDirectory, openMarkdownFile, openMarkdownFolderAt, organizeMarkdownAssets, readMarkdownExportAssets, readMarkdownPath, renameMarkdownAsset, renameMarkdownPath, resolveMarkdownAssetUrl, resolveMarkdownPath, saveBinaryExportFile, saveClipboardImage, saveExportFile, saveMarkdownFile, savePdfExportFile, selectDocxReference, selectFileSystemDirectory, selectMarkdownFolder, splitMarkdownLinkTarget, uploadMarkdownImage, watchDirectoryPath, watchMarkdownPath, writeMarkdownFile, type PandocExportFormat, type WorkspaceFile } from './fileService'
-import type { Annotation, HeadingItem, ReaderDocument, ReaderRegion } from './types'
+import InkBox from './components/InkBox.vue'
+import MarginNote from './components/MarginNote.vue'
+import { peekInk, type Pen, type PenStyle, quickPens, inkPaths, inkGroup, activeInk, arrowDraft, editInk, type ArrowDraft, inkColors, inkLabels, inkSelection, moveInk } from './readerInk'
+import type { Annotation, InkMark, HeadingItem, ReaderDocument, ReaderRegion } from './types'
 import { escapeHtml, isQuarkImageUrl } from './markdown/shared'
 import { makeImplicitMarkdownHeadingsExplicit, parseMarkdown } from './parser'
 import { getDocumentStatistics } from './documentStats'
@@ -105,7 +108,7 @@ import { aiEndpoint, aiPayload, aiRequestErrorMessage, aiResponseText, aiTempera
 import type { AiWebModel } from './aiWebModels'
 import { parseWebPreviewAddress } from './webPreviewAddress'
 import { availableKnowledgeSourceIds, citationRegionId, citationState, citationsForMatches, createKnowledgeId, createKnowledgeMessage, filterKnowledgeConversations, isKnowledgeCapabilityQuestion, knowledgeAnswerLines, knowledgeArticleReview, knowledgeCitationContext, knowledgeDocumentOverview, knowledgeRetrievalQuery, localDayKey, messagesForKnowledgeQuestion, migrateKnowledgeCitation, migrateKnowledgeDocument, recentKnowledgeContext, summarizeKnowledgeActivity, titleForKnowledgeQuestion, validatedKnowledgeAnswer, type KnowledgeActivity, type KnowledgeCitation, type KnowledgeConversation, type KnowledgeMessage } from './knowledgeConversations'
-import { deleteKnowledgeConversation, loadAppSetting, loadDurableData, loadKnowledgeActivity, loadKnowledgeConversations, recordKnowledgeAnswer, saveAppSetting, saveDurableData, saveKnowledgeConversation } from './persistence'
+import { deleteKnowledgeConversation, loadAnnotations, loadAppSetting, loadDurableData, loadKnowledgeActivity, loadKnowledgeConversations, recordKnowledgeAnswer, saveAppSetting, saveDurableData, saveKnowledgeConversation } from './persistence'
 import { defaultToolSettings, enabledKnowledgeTools, knowledgeTools, knowledgeToolsSchema, type KnowledgeToolId, type ToolSettings } from './tools'
 import logoAsset from './assets/moyue-logo-256.png'
 
@@ -431,7 +434,7 @@ const {
   exportViewer, copyRegionAsImage,
 } = useRegionViewer(notify)
 const wordCountOpen = ref(false)
-const selectionToolbar = ref<{ text: string; html: string; regionId: string; rect: { top: number; left: number; width: number; height: number } } | null>(null)
+const selectionToolbar = ref<{ ink?: ReturnType<typeof inkSelection>; text: string; html: string; regionId: string; rect: { top: number; left: number; width: number; height: number } } | null>(null)
 const annotationEditor = ref<{ text: string; regionId: string } | null>(null)
 const annotationNote = ref('')
 const annotationColor = ref('#e1a85b')
@@ -776,13 +779,22 @@ const viewerDocument = computed(() => store.documents.find(document => document.
 const currentProgress = computed(() => store.currentDocument ? store.progress[store.currentDocument.id] : undefined)
 const currentDocumentFileName = computed(() => store.currentDocument ? fileNameOf(store.currentDocument.path) : '')
 const currentAnnotations = computed(() => store.annotations.slice().sort((a, b) => b.createdAt - a.createdAt))
-const currentAnnotationsByRegion = computed(() => {
+const inkPreview = shallowRef<Annotation>()
+const savedAnnotationsByRegion = computed(() => {
   const grouped = new Map<string, Annotation[]>()
   for (const annotation of currentAnnotations.value) {
     const list = grouped.get(annotation.regionId)
     if (list) list.push(annotation)
     else grouped.set(annotation.regionId, [annotation])
   }
+  return grouped
+})
+const currentAnnotationsByRegion = computed(() => {
+  const preview = inkPreview.value
+  if (!preview) return savedAnnotationsByRegion.value
+  const grouped = new Map(savedAnnotationsByRegion.value)
+  const items = grouped.get(preview.regionId) ?? []
+  grouped.set(preview.regionId, [preview, ...items.filter(item => item.id !== preview.id)])
   return grouped
 })
 const filteredOpenDocuments = computed(() => {
@@ -1718,9 +1730,11 @@ const deleteConfirmationSummary = computed(() => {
 const focusTimeLabel = computed(() => `${String(Math.floor(focusRemaining.value / 60)).padStart(2, '0')}:${String(focusRemaining.value % 60).padStart(2, '0')}`)
 const focusProgress = computed(() => 1 - focusRemaining.value / (25 * 60))
 
+let toastSerial = 0
 function notify(message: string) {
+  const serial = ++toastSerial
   toast.value = message
-  window.setTimeout(() => { if (toast.value === message) toast.value = '' }, 2600)
+  window.setTimeout(() => { if (serial === toastSerial) toast.value = '' }, 2600)
 }
 
 function escapeRegExp(value: string) {
@@ -6124,6 +6138,23 @@ watch([() => store.activeHeadingId, () => store.mode], ([headingId, mode]) => {
 function onKeydown(event: KeyboardEvent) {
   if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return
   if (activeAppDialog.value) return
+  if (event.key === 'Escape' && marginNote.value) {
+    event.preventDefault()
+    marginNote.value = undefined
+    return
+  }
+  if (event.key === 'Escape' && (boxOpen.value || (activePen.value && !inkEditor.value && !arrowGesture))) {
+    event.preventDefault()
+    if (boxOpen.value) closePenBox()
+    else activePen.value = undefined
+    return
+  }
+  if (event.key === 'Escape' && (inkEditor.value || arrowGesture)) {
+    event.preventDefault()
+    inkEditor.value = undefined
+    cancelArrow()
+    return
+  }
   if (fileProperties.value || deleteConfirmation.value || wordCountOpen.value) {
     // The modal takes focus after its entrance animation.
     if (event.key === 'Escape') {
@@ -6142,6 +6173,15 @@ function onKeydown(event: KeyboardEvent) {
       restoreTableEditorHistory(event.key.toLowerCase() === 'y' || event.shiftKey ? 1 : -1)
     }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') { event.preventDefault(); void saveTableEditor() }
+    return
+  }
+  if (view.value === 'reader' && (readerDisplayMode.value === 'markdown' || readerDisplayMode.value === 'split') &&
+      inkHistory.value.length && !editorOpen.value && !selectionToolbar.value && !viewer.value &&
+      !annotationEditor.value && !searchOpen.value && !quickOpenOpen.value && (event.metaKey || event.ctrlKey) &&
+      !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'z' &&
+      !(event.target instanceof Element && event.target.closest('input, textarea, [contenteditable], [role="dialog"]'))) {
+    event.preventDefault()
+    undoInk()
     return
   }
   if (annotationEditor.value || viewer.value) {
@@ -7082,6 +7122,10 @@ function onReaderPointerDown() {
   readerScrollTargetId = null
 }
 function onReaderScroll() {
+  notePeek.value = undefined
+  if (boxOpen.value) closePenBox()
+  inkEditor.value = undefined
+  if (selectionToolbar.value) selectionToolbar.value = null
   if (readerDisplayMode.value === 'mindmap') return
   cancelReaderHighlight()
   // Fill the viewport before paint, independently of the throttled progress updates.
@@ -7292,7 +7336,7 @@ function focusHeading(regionId: string) { scrollToHeading(regionId, true) }
 function copyableSelectionHtml(range: Range) {
   const host = document.createElement('div')
   host.append(range.cloneContents())
-  host.querySelectorAll('.inline-view-action, .region-more, .code-toolbar, .text-selection-overlay').forEach((element) => element.remove())
+  host.querySelectorAll('.inline-view-action, .region-more, .code-toolbar, .text-selection-overlay, .reader-ink').forEach((element) => element.remove())
   host.querySelectorAll<HTMLElement>('*').forEach((element) => {
     for (const attribute of [...element.attributes]) {
       if (attribute.name === 'style' || attribute.name === 'class' || attribute.name === 'contenteditable' || attribute.name.startsWith('data-') || attribute.name.startsWith('on')) element.removeAttribute(attribute.name)
@@ -7307,8 +7351,11 @@ function dismissSelectionToolbar() {
 }
 
 function onSelectionOutsidePointerDown(event: PointerEvent) {
+  if (event.target instanceof Element && event.target.closest('.ink-box,.margin-note')) return
+  if (boxOpen.value) closePenBox()
+  if (!(event.target instanceof Element && event.target.closest('.ink-editor'))) inkEditor.value = undefined
   if (!selectionToolbar.value) return
-  if (event.target instanceof Element && event.target.closest('.selection-toolbar, .selection-ai-menu')) return
+  if (event.target instanceof Element && event.target.closest('.selection-toolbar, .selection-ai-menu, .selection-more-menu')) return
   dismissSelectionToolbar()
 }
 
@@ -7316,18 +7363,23 @@ async function captureSelection(event: MouseEvent) {
   await nextTick()
   const selection = window.getSelection()
   const text = selection?.toString().trim()
-  if (!text) return
-  const anchor = (event.target as HTMLElement).closest('[data-region-id]') as HTMLElement | null
-  if (!anchor) return
+  if (!text || marginNote.value) return
   const selectedRange = selection?.rangeCount ? selection.getRangeAt(0) : null
+  const anchor = selectedRange?.startContainer.parentElement?.closest<HTMLElement>('[data-region-id]')
+    ?? (event.target as HTMLElement).closest<HTMLElement>('[data-region-id]')
+  if (!anchor || !readerViewport.value?.contains(anchor)) return
   const range = selectedRange?.getBoundingClientRect() ?? null
   if (!range || !selectedRange) return
-  selectionToolbar.value = { text, html: copyableSelectionHtml(selectedRange), regionId: anchor.dataset.regionId ?? '', rect: { top: range.top, left: range.left, width: range.width, height: range.height } }
+  selectionToolbar.value = { ink: inkSelection(anchor, selectedRange), text, html: copyableSelectionHtml(selectedRange), regionId: anchor.dataset.regionId ?? '', rect: { top: range.top, left: range.left, width: range.width, height: range.height } }
+  if (activePen.value && selectionToolbar.value.ink) {
+    applyPen(activePen.value.kind, activePen.value.style)
+    return
+  }
   await nextTick()
-  const toolbar = document.querySelector('.selection-toolbar') as HTMLElement | null
+  const toolbar = document.querySelector('.selection-toolbar:not(.ink-editor)') as HTMLElement | null
   if (toolbar) {
     const { computePosition, flip, offset, shift } = await import('@floating-ui/dom')
-    const position = await computePosition(anchor, toolbar, { placement: 'top', middleware: [offset(8), flip(), shift({ padding: 12 })] })
+    const position = await computePosition({ getBoundingClientRect: () => range, contextElement: anchor }, toolbar, { strategy: 'fixed', placement: 'top', middleware: [offset(8), flip(), shift({ padding: 12 })] })
     Object.assign(toolbar.style, { left: `${position.x}px`, top: `${position.y}px` })
   }
 }
@@ -7453,10 +7505,254 @@ function searchSelection() {
   selectionToolbar.value = null
   openSearch('current')
 }
+const boxOpen = ref(false)
+const activePen = shallowRef<{ kind: Pen; style: PenStyle }>()
+const notePeek = shallowRef<{ text: string; top: number; color: string }>()
+provide(peekInk, (item, y) => {
+  const bounds = readerViewport.value?.parentElement?.getBoundingClientRect()
+  notePeek.value = !marginNote.value && item?.note && bounds && y != null
+    ? { text: item.note, color: item.color, top: Math.max(6, Math.min(bounds.height-125,y-bounds.top-32)) }
+    : undefined
+})
+const marginNote = shallowRef<{ item: Annotation; before?: Annotation; top: number }>()
+const showPens = computed(() => view.value === 'reader' && !!store.currentDocument && !editorOpen.value &&
+  ['markdown', 'split'].includes(readerDisplayMode.value))
+watch([showPens, () => store.currentDocumentId], () => {
+  closePenBox()
+  activePen.value = undefined
+  marginNote.value = undefined
+  notePeek.value = undefined
+})
+function closePenBox() {
+  boxOpen.value = false
+  inkPreview.value = undefined
+}
+function togglePenBox() {
+  if (boxOpen.value) closePenBox()
+  else {
+    inkEditor.value = undefined
+    inkPreview.value = undefined
+    boxOpen.value = true
+  }
+}
+function openMargin(item: Annotation, y: number, before?: Annotation) {
+  const bounds = readerViewport.value?.parentElement?.getBoundingClientRect()
+  const line = y - (bounds?.top ?? 0)
+  const top = bounds && bounds.width < 660
+    ? (line > bounds.height/2 ? line-265 : line+74)
+    : line
+  notePeek.value = undefined
+  marginNote.value = { item, before, top }
+  activePen.value = undefined
+  closePenBox()
+  dismissSelectionToolbar()
+}
+function saveMargin(note?: string) {
+  const state = marginNote.value
+  if (!state) return
+  marginNote.value = undefined
+  if (state.before && note === state.before.note) return
+  void changeInk(state.before, note ? { ...state.item, note } : undefined)
+}
+function styledCandidate(kind: Pen, style: PenStyle, preview: boolean) {
+  const item = selectedInk(kind) ?? inkCandidate(kind, preview)
+  if (!item?.ink) return
+  return { ...item, color: style.color, ink: { ...item.ink, weight: style.weight, opacity: style.opacity } }
+}
+function previewPen(kind?: Pen, style?: PenStyle) {
+  inkPreview.value = kind && style ? styledCandidate(kind,style,true) : undefined
+}
+function applyPen(kind: Pen, style: PenStyle) {
+  closePenBox()
+  const selected = selectionToolbar.value
+  if (!selected?.ink) {
+    activePen.value = { kind, style }
+    return
+  }
+  const before = selectedInk(kind) ?? selectedInk(kind,true)
+  const next = styledCandidate(kind,style,false)
+  if (!next) return
+  if (kind === 'margin') {
+    openMargin(next,selected.rect.top,before)
+    return
+  }
+  dismissSelectionToolbar()
+  void changeInk(before,next)
+}
+
+const inkHistory = shallowRef<{ before?: Annotation; after?: Annotation }[]>([])
+watch(() => store.currentDocumentId, () => {
+  selectionToolbar.value = null
+  inkHistory.value = []
+  inkEditor.value = undefined
+})
+
+function selectedInk(kind: InkMark['kind'], alternate = false) {
+  const selection = selectionToolbar.value
+  const ink = selection?.ink
+  if (!selection || !ink) return
+  return store.annotations.find(item => item.regionId === selection.regionId &&
+    item.ink && (alternate ? inkGroup(kind) === 'line' && inkGroup(item.ink.kind) === 'line' && item.ink.kind !== kind : item.ink.kind === kind) &&
+    item.ink.start === ink.start && item.selectedText === ink.text)
+}
+
+async function changeInk(before?: Annotation, after?: Annotation, undo = false) {
+  const item = after ?? before
+  if (!item?.ink || item.documentId !== store.currentDocumentId) return
+  if (!undo) inkHistory.value = [...inkHistory.value.slice(-49), { before, after }]
+  try {
+    if (after) await store.addAnnotation(after)
+    else await store.removeAnnotation(item)
+  } catch {
+    if (item.documentId !== store.currentDocumentId) return
+    inkHistory.value = []
+    store.annotations = loadAnnotations(item.documentId)
+    notify('批注写入异常，请检查本地存储')
+  }
+}
+provide(moveInk, (before, ink, selectedText = before.selectedText) => {
+  void changeInk(before, { ...before, ink, selectedText })
+})
+
+const inkEditor = shallowRef<Annotation>()
+provide(activeInk, inkEditor)
+const inkMenu = ref<HTMLElement>()
+const choosingColor = ref(false)
+watch(inkEditor, () => { choosingColor.value = false; inkPreview.value = undefined }, { flush: 'sync' })
+function canConvertInk(kind: InkMark['kind']) {
+  const current = inkEditor.value
+  if (!current?.ink || current.ink.kind === kind) return false
+  return !store.annotations.some(item => item.id !== current.id && item.regionId === current.regionId &&
+    item.selectedText === current.selectedText && item.ink && item.ink.start === current.ink?.start &&
+    inkGroup(kind) === inkGroup(item.ink.kind))
+}
+const inkPalette = { 蜜黄: inkColors.marker, 靛蓝: inkColors.circle, 朱砂: inkColors.underline, 胭脂: inkColors.arrow, 松绿: '#29836b', 赭金: '#b38126' }
+provide(editInk, async (item, x, y, bounds) => {
+  if (marginNote.value) return
+  if (item.ink?.kind === 'margin') return openMargin(item,y,item)
+  dismissSelectionToolbar()
+  inkEditor.value = item
+  await nextTick()
+  const menu = inkMenu.value
+  if (!menu) return
+  // Use the empty end of a short line only if the entire toolbar fits.
+  const hit = document.elementFromPoint(x,y)
+  const page = hit?.closest('.reader-viewport')?.getBoundingClientRect()
+  const block = hit?.closest('.reader-ink')?.parentElement?.querySelector('.region-content')
+  if (bounds && page && block && bounds.right+menu.offsetWidth+32 < page.right) {
+    const side = new DOMRect(bounds.right+18, bounds.top+(bounds.height-menu.offsetHeight)/2, menu.offsetWidth, menu.offsetHeight)
+    const region = block.getBoundingClientRect()
+    const overlaps = (r: DOMRect) => r.bottom > side.top && r.top < side.bottom && r.right > side.left && r.left < side.right
+    if (side.top >= Math.max(page.top,region.top) && side.bottom <= Math.min(page.bottom,region.bottom)) {
+      const range = document.createRange()
+      const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT)
+      let occupied = Array.from(block.querySelectorAll('img,svg,video,canvas')).some(el => overlaps(el.getBoundingClientRect()))
+      while (!occupied && walker.nextNode()) {
+        range.selectNodeContents(walker.currentNode)
+        occupied = Array.from(range.getClientRects()).some(overlaps)
+      }
+      if (!occupied) {
+        Object.assign(menu.style, { left: side.left+'px', top: side.top+'px' })
+        return
+      }
+    }
+  }
+  const center = bounds ? bounds.left + bounds.width/2 : x
+  const left = Math.max(8, Math.min(center-menu.offsetWidth/2, innerWidth-menu.offsetWidth-8))
+  const above = (bounds?.top ?? y)-menu.offsetHeight-16
+  const below = (bounds?.bottom ?? y)+16
+  const top = Math.max(8, Math.min(above >= 8 ? above : below, innerHeight-menu.offsetHeight-8))
+  Object.assign(menu.style, { left: left+'px', top: top+'px' })
+})
+function reviseInk(color?: string, kind?: InkMark['kind']) {
+  const before = inkEditor.value
+  if (!before?.ink) return
+  const next = kind ? { ...before, ink: { start: before.ink.start, kind } } : color ? { ...before, color } : undefined
+  inkEditor.value = undefined
+  if (next && next.color === before.color && next.ink?.kind === before.ink.kind) return
+  void changeInk(before, next)
+}
+
+const draft = shallowRef<ArrowDraft>()
+provide(arrowDraft, draft)
+let ignoreArrowClick = false
+let arrowGesture: { id: number; x: number; y: number; tipX: number; tipY: number; height: number; bounds: DOMRect } | undefined
+const pullingArrow = ref(false)
+function beginArrow(e: PointerEvent) {
+  ignoreArrowClick = false
+  if (e.button || arrowGesture || selectedInk('arrow')) return
+  const selection = window.getSelection()
+  if (!selection?.rangeCount) return
+  const range = selection.getRangeAt(0)
+  const region = range.startContainer.parentElement?.closest('.region-block')
+  const first = range.getClientRects()[0]
+  if (!first || !region) return
+  const handle = e.currentTarget as HTMLElement
+  handle.setPointerCapture(e.pointerId)
+  inkPreview.value = inkCandidate('arrow', true)
+  arrowGesture = { id: e.pointerId, x: e.clientX, y: e.clientY, tipX: first.left+first.width/2,
+    tipY: first.top-3, height: first.height+6, bounds: region.getBoundingClientRect() }
+}
+function pullArrow(e: PointerEvent) {
+  const g = arrowGesture
+  if (!g || g.id !== e.pointerId || Math.hypot(e.clientX-g.x, e.clientY-g.y) < 4) return
+  const dx = Math.max(g.bounds.left+10, Math.min(g.bounds.right-10,e.clientX))-g.tipX
+  const dy = e.clientY-g.tipY
+  if (Math.hypot(dx,dy > g.height/2 ? dy-g.height : dy) < 12) return
+  pullingArrow.value = true
+  draft.value = { dx, dy }
+}
+function cancelArrow() {
+  if (arrowGesture) ignoreArrowClick = true
+  arrowGesture = undefined
+  draft.value = undefined
+  pullingArrow.value = false
+  inkPreview.value = undefined
+}
+watch(selectionToolbar, cancelArrow, { flush: 'sync' })
+function releaseArrow(e: PointerEvent) {
+  if (arrowGesture?.id !== e.pointerId) return
+  const offset = draft.value
+  const next = inkCandidate('arrow')
+  cancelArrow()
+  ignoreArrowClick = !!offset
+  if (!offset || !next?.ink) return
+  dismissSelectionToolbar()
+  void changeInk(undefined, { ...next, ink: { ...next.ink, ...offset } })
+}
+
+function undoInk() {
+  inkEditor.value = undefined
+  const last = inkHistory.value.at(-1)
+  if (!last) return
+  inkHistory.value = inkHistory.value.slice(0, -1)
+  void changeInk(last.after, last.before, true)
+}
+
+function inkCandidate(kind: InkMark['kind'], preview = false): Annotation | undefined {
+  const selection = selectionToolbar.value
+  if (!selection?.ink || !store.currentDocumentId || selectedInk(kind)) return
+  const alternate = selectedInk(kind, true)
+  return {
+    id: alternate?.id ?? (preview ? 'preview' : 'ink_' + crypto.randomUUID()),
+    documentId: store.currentDocumentId, regionId: selection.regionId,
+    selectedText: selection.ink.text, color: inkColors[kind], note: '', createdAt: Date.now(),
+    ink: { kind, start: selection.ink.start }
+  }
+}
+
+function toggleInk(kind: InkMark['kind'], event: MouseEvent) {
+  if (kind === 'arrow' && ignoreArrowClick && event.detail) return
+  const previous = selectedInk(kind) ?? selectedInk(kind, true)
+  const next = inkCandidate(kind)
+  dismissSelectionToolbar()
+  void changeInk(previous, next)
+}
+
 async function highlightSelection() {
   if (!selectionToolbar.value || !store.currentDocument) return
   const selected = selectionToolbar.value
-  const existing = store.annotations.filter((annotation) => annotation.documentId === store.currentDocument?.id && annotation.regionId === selected.regionId && annotation.selectedText.trim() === selected.text.trim())
+  const existing = store.annotations.filter((annotation) => !annotation.ink && annotation.documentId === store.currentDocument?.id && annotation.regionId === selected.regionId && annotation.selectedText.trim() === selected.text.trim())
   if (existing.length) {
     for (const annotation of existing) await store.removeAnnotation(annotation)
     selectionToolbar.value = null
@@ -7469,9 +7765,10 @@ async function highlightSelection() {
 }
 function selectionIsHighlighted() {
   if (!selectionToolbar.value || !store.currentDocument) return false
-  return store.annotations.some((annotation) => annotation.documentId === store.currentDocument?.id && annotation.regionId === selectionToolbar.value?.regionId && annotation.selectedText.trim() === selectionToolbar.value?.text.trim())
+  return store.annotations.some((annotation) => !annotation.ink && annotation.documentId === store.currentDocument?.id && annotation.regionId === selectionToolbar.value?.regionId && annotation.selectedText.trim() === selectionToolbar.value?.text.trim())
 }
 function jumpToAnnotation(annotation: Annotation) {
+  if (annotation.ink?.kind === 'margin' && !marginNote.value) openMargin(annotation,180,annotation)
   store.clearFocus()
   scrollToHeading(annotation.regionId)
 }
@@ -8277,7 +8574,15 @@ async function requestFullscreen() {
           <div class="reader-column" :class="{ 'is-file-open-target': showSecondDocument && fileOpenTarget === 'primary' }"
             @pointerdown="showSecondDocument && (fileOpenTarget = 'primary')">
             <div id="reader-mindmap-toolbar"></div>
-            <div ref="readerViewport" class="reader-viewport" :class="{ 'has-virtual-markdown': !editorOpen && virtualizedReader && (readerDisplayMode === 'markdown' || readerDisplayMode === 'split') }" tabindex="-1"
+            <InkBox v-if="showPens" v-show="!marginNote" :dark="store.activeTheme.manifest.mode === 'dark'" :open="boxOpen" :active="activePen?.kind"
+              :selection="selectionToolbar?.ink ? selectionToolbar.rect : undefined" :quiet="store.mode !== 'normal'" :undoable="!!inkHistory.length"
+              @toggle="togglePenBox" @close="closePenBox" @stop="activePen = undefined; closePenBox()"
+              @undo="undoInk" @preview="previewPen" @adjust="(kind, style) => activePen = { kind, style }" @apply="applyPen" />
+            <div v-if="notePeek" class="margin-peek" role="tooltip"
+              :style="{ top: notePeek.top+'px', borderLeftColor: notePeek.color }">{{ notePeek.text }}</div>
+            <MarginNote v-if="marginNote" :item="marginNote.item" :top="marginNote.top" :existing="!!marginNote.before"
+              @close="marginNote = undefined" @save="saveMargin" @remove="saveMargin()" />
+            <div ref="readerViewport" class="reader-viewport" :style="activePen ? { '--active-pen': activePen.style.color } : undefined" :class="{ 'pen-armed': !!activePen, 'ink-previewing': !!inkPreview, 'has-virtual-markdown': !editorOpen && virtualizedReader && (readerDisplayMode === 'markdown' || readerDisplayMode === 'split') }" tabindex="-1"
               v-bind="!editorOpen && readerDisplayMode === 'mindmap' ? { class: ['reader-mindmap-scroll', { 'has-mindmap-path-motion': mindmapMotion }], role: 'region', 'aria-label': '思维导图画布', tabindex: 0 } : {}"
               v-on="mindmapPanEvents" @scroll="onReaderScroll" @wheel="onReaderWheel" @pointerdown="onReaderPointerDown" @mouseup="captureSelection">
               <div v-if="exporting" class="editor-safety-notice" role="status">正在生成完整导出文件…</div>
@@ -8504,23 +8809,67 @@ async function requestFullscreen() {
           <div class="context-top"><span class="section-kicker">阅读上下文</span><button class="text-button" type="button" @click="view = 'themes'">主题 <AppIcon name="external" :size="12" /></button></div>
           <div class="context-card current-context"><span class="section-kicker">当前章节</span><strong>{{ currentHeading?.text || '开篇' }}</strong><small>{{ store.currentDocument?.regions.length ?? 0 }} 个阅读区域 · {{ currentAnnotations.length }} 条批注</small></div>
           <div class="context-actions"><button type="button" @click="toggleFocusMode"><AppIcon name="focus" :size="13" />进入专注</button><button type="button" @click="toggleCleanMode"><AppIcon name="eye" :size="13" />纯净阅读</button></div>
-          <div v-if="currentAnnotations.length" class="annotation-panel"><div class="annotation-heading"><span class="section-kicker">批注</span><span>{{ currentAnnotations.length }}</span></div><button v-for="annotation in currentAnnotations.slice(0, 4)" :key="annotation.id" class="annotation-item" type="button" @click="jumpToAnnotation(annotation)"><span class="annotation-dot" :style="{ background: annotation.color }" /><span><b>{{ annotation.note || '高亮标记' }}</b><small>{{ annotation.selectedText }}</small></span></button></div>
+          <div v-if="currentAnnotations.length" class="annotation-panel"><div class="annotation-heading"><span class="section-kicker">批注</span><span>{{ currentAnnotations.length }}</span></div><button v-for="annotation in currentAnnotations.slice(0, 4)" :key="annotation.id" class="annotation-item" type="button" @click="jumpToAnnotation(annotation)"><span class="annotation-dot" :style="{ background: annotation.color }" /><span><b>{{ annotation.note || (annotation.ink ? inkLabels[annotation.ink.kind] : '高亮标记') }}</b><small>{{ annotation.selectedText }}</small></span></button></div>
         </aside>
          <aside v-if="store.mode === 'focus'" class="focus-sidebar"><div class="focus-sidebar-head"><div><span class="section-kicker">阅读模式</span><strong>专注阅读</strong><small class="focus-document-label">{{ displayTitle(store.currentDocument?.title) || '当前文档' }}</small></div><button class="ghost-button" type="button" @click="exitFocusMode"><AppIcon name="close" :size="13" />退出</button></div><div class="focus-session-meta"><span><i />{{ focusRunning ? '专注进行中' : '准备开始' }}</span><span>{{ Math.round((currentProgress?.scrollPercent ?? 0) * 100) }}% 已读</span></div><div class="focus-timer-card"><div class="focus-timer-ring" :style="{ '--focus-progress': `${focusProgress * 360}deg` }"><strong>{{ focusTimeLabel }}</strong><span>{{ focusRunning ? '专注中' : focusRemaining === 0 ? '已完成' : '准备开始' }}</span></div><div class="focus-timer-actions"><button type="button" @click="resetFocusTimer">重置</button><button class="primary-button" type="button" @click="toggleFocusTimer">{{ focusRunning ? '暂停' : '开始' }}</button></div></div><FocusAmbiencePicker :themes="focusThemes" :selected-theme-id="store.activeThemeId" @select="applyReaderTheme" /><div class="focus-card focus-outline"><div class="focus-card-heading"><span>内容导航</span><small>{{ store.currentDocument?.headings.length ?? 0 }} 章 · {{ Math.round((currentProgress?.scrollPercent ?? 0) * 100) }}%</small></div><nav v-if="store.currentDocument?.headings.length"><button v-for="heading in store.currentDocument.headings" :key="heading.id" :data-focus-outline-id="heading.id" type="button" :class="{ active: store.activeHeadingId === heading.id }" @click="focusHeading(heading.regionId)"><i />{{ heading.text }}</button></nav><p v-else class="focus-outline-empty">这篇文档还没有章节标题</p></div></aside>
         </div>
         <div v-if="store.mode === 'region-focus'" class="focus-hud" role="status"><span v-if="focusPosition" class="focus-hud-position">{{ focusPosition }}</span><span class="focus-hud-shortcut"><kbd>↑</kbd><kbd>↓</kbd>切换</span><button type="button" @click="clearRegionFocus"><kbd>Esc</kbd>退出聚焦</button></div>
         <div v-if="store.mode === 'clean'" class="clean-mode-hud"><span><AppIcon name="eye" :size="13" />纯净阅读</span><button type="button" @click="toggleCleanMode">退出 <kbd>Esc</kbd></button></div>
-        <div v-if="selectionToolbar" class="selection-toolbar">
-          <span class="selection-label">{{ selectionToolbar.text.slice(0, 28) }}{{ selectionToolbar.text.length > 28 ? '…' : '' }}</span>
+        <div v-if="inkEditor" ref="inkMenu" class="selection-toolbar ink-editor" role="toolbar" aria-label="编辑笔迹" @mousedown.prevent>
+          <button type="button" class="ink-color ink-switch" :style="{ '--pen':inkEditor.color }"
+            :aria-expanded="choosingColor" :title="choosingColor ? '返回笔触' : '更换颜色'"
+            :aria-label="choosingColor ? '返回笔触' : '更换颜色'" @click="choosingColor = !choosingColor">
+            <svg viewBox="0 0 12 12" width="12" height="12"><path :d="choosingColor ? 'M8 3L5 6L8 9' : 'M3 5L6 8L9 5'"/></svg>
+          </button>
+          <i class="ink-divider" />
+          <template v-if="choosingColor">
+            <button v-for="(color, name) in inkPalette" :key="color" type="button" class="ink-color"
+              :aria-label="name" :title="name" :aria-pressed="color === inkEditor.color" :style="{ '--pen': color }"
+              @pointerenter="inkPreview = { ...inkEditor, color }" @pointerleave="inkPreview = undefined"
+              @click="reviseInk(color)" />
+          </template>
+          <template v-else>
+            <button v-for="(label, kind) in inkLabels" v-show="kind !== 'margin'" :key="kind" type="button"
+              :aria-label="label" :title="label" :aria-pressed="inkEditor.ink?.kind === kind"
+              :style="{ '--pen':inkEditor.color }" :disabled="!canConvertInk(kind)" @click="reviseInk(undefined, kind)">
+              <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path :d="inkPaths[kind]"/></svg>
+            </button>
+            <i class="ink-divider" />
+            <button type="button" title="删除笔迹" aria-label="删除笔迹" @click="reviseInk()"><AppIcon name="trash" :size="15" /></button>
+          </template>
+        </div>
+        <div v-if="selectionToolbar" v-show="!boxOpen" class="selection-toolbar" :class="{ 'pulling-arrow': pullingArrow }" @mousedown.prevent>
+          <template v-if="selectionToolbar.ink">
+            <button v-for="(label, kind) in quickPens" :key="kind" class="ink-action" type="button" :class="{ 'arrow-tool': kind === 'arrow' }"
+              @pointerdown="kind === 'arrow' && beginArrow($event)" @pointermove="pullArrow"
+              @pointerup="releaseArrow" @pointercancel="cancelArrow" @lostpointercapture="cancelArrow"
+              :style="{ '--pen': inkColors[kind] }" :aria-pressed="!!selectedInk(kind)"
+              :aria-label="(selectedInk(kind) ? '取消' : '') + label" :title="selectedInk(kind) ? '取消' + label : kind === 'arrow' ? '点击添加箭头，按住拖出箭尾' : label"
+              @pointerenter="inkPreview = inkCandidate(kind, true)" @pointerleave="inkPreview = undefined"
+              @focus="inkPreview = inkCandidate(kind, true)" @blur="inkPreview = undefined" @click="toggleInk(kind, $event)">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path v-if="kind === 'circle'" d="M15 5C3 4 0 15 6 18S24 17 21 9Q19 4 11 4"/>
+                <path v-else-if="kind === 'underline'" d="M3 16Q11 13 21 15M5 19Q12 17 17 18"/>
+                <path v-else d="M3 18Q15 19 19 5M12 8L19 5L21 12"/>
+              </svg>
+            </button>
+            <button type="button" title="更多笔迹和页边批注" aria-label="打开笔盒" @click="togglePenBox"><AppIcon name="edit" :size="16"/></button>
+            <i class="ink-divider" />
+          </template>
           <button type="button" @click="highlightSelection">{{ selectionIsHighlighted() ? '取消高亮' : '高亮' }}</button>
           <button type="button" @click="beginAnnotation">批注</button>
-          <button type="button" @click="searchSelection">搜索</button>
-          <button type="button" @click="assist('translate')">翻译</button>
+          <button type="button" aria-label="复制纯文本" title="复制纯文本" @click="copySelection"><AppIcon name="copy" :size="15" /></button>
           <AiWebMenu :previews="aiWebPreviews" for-selection @select="openAiWebModelForSelection" />
-          <button type="button" @click="copySelectionMarkdown">复制 Markdown</button>
-          <button type="button" @click="copySelectionHtml">复制 HTML</button>
-          <button type="button" @click="copySelectionMathMl">复制 MathML</button>
-          <button type="button" @click="copySelection">复制纯文本</button>
+          <AppDropdown panel-class="selection-more-menu" position="br" focus-on-open initial-focus="button">
+            <button type="button" aria-label="更多选区操作" title="更多选区操作"><AppIcon name="more" :size="16" /></button>
+            <template #menu>
+              <button type="button" @click="searchSelection">搜索</button>
+              <button type="button" @click="assist('translate')">翻译</button>
+              <button type="button" @click="copySelectionMarkdown">复制 Markdown</button>
+              <button type="button" @click="copySelectionHtml">复制 HTML</button>
+              <button type="button" @click="copySelectionMathMl">复制 MathML</button>
+            </template>
+          </AppDropdown>
           <IconButton icon="close" size="sm" label="关闭选区工具栏" @keydown.enter.stop @click="dismissSelectionToolbar" />
         </div>
         <AppModal :open="wordCountOpen && !!store.currentDocument" title="字数统计" wrap-class-name="reader-detail-modal" :width="500"

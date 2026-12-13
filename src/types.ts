@@ -67,7 +67,20 @@ export interface ReadingProgress {
   updatedAt: number
 }
 
+export interface InkMark {
+  kind: 'circle' | 'underline' | 'arrow' | 'marker' | 'wave' | 'double' | 'star' | 'margin'
+  weight?: number
+  opacity?: number
+  start: number
+  seed?: number
+  spaceAbove?: number
+  spaceBelow?: number
+  dx?: number
+  dy?: number
+}
+
 export interface Annotation {
+  ink?: InkMark
   id: string
   documentId: string
   regionId: string

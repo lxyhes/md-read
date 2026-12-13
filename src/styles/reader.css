@@ -3193,3 +3193,99 @@ button:focus-visible,
   }
 }
 
+
+.selection-toolbar {
+  max-width: calc(100vw - 24px);
+  flex-wrap: wrap;
+  width: max-content;
+  gap: 1px;
+  padding: 4px;
+  border-radius: 12px;
+  box-shadow: 0 3px 14px #15212c16, 0 1px 3px #15212c0d;
+}
+.selection-toolbar .ink-action {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 32px;
+  padding: 0;
+  border-radius: 8px;
+}
+.selection-toolbar .ink-action svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: var(--pen);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.selection-toolbar .ink-action:is(:hover, [aria-pressed=true]) {
+  background: color-mix(in srgb, var(--pen) 13%, transparent);
+}
+.selection-toolbar .ink-divider { height: 17px; width: 1px; background: var(--border); margin: 0 5px; }
+.selection-toolbar .ink-action:active { transform: scale(.92); }
+.selection-more-menu {
+  padding: 5px; border-radius: 10px; border: 1px solid var(--border);
+  background: var(--surface-raised); box-shadow: 0 6px 24px #15212c20;
+}
+.selection-more-menu button {
+  display: block; text-align: left; width: 100%; color: var(--ink);
+  background: transparent; border-radius: 6px; padding: 8px 12px; font: 13px var(--ui-font);
+}
+.selection-more-menu button:hover { background: var(--accent-soft); }
+.app-shell .reader-content .region-content a.ink-marked {
+  background: none !important; text-decoration: none !important; box-shadow: none !important;
+}
+.reader-content .region-content mark.reader-highlight.ink-marked {
+  background: color-mix(in srgb, var(--highlight-color) 15%, transparent);
+  box-shadow: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .selection-toolbar, .selection-toolbar button { animation: none; transition: none; }
+}
+/* Paint containment clips arrow tails that extend into the paragraph margin. */
+.reader-content .region-block:has(> .reader-ink) { content-visibility: visible; }
+.reader-content .region-block:has(> .reader-ink.dragging) { z-index: 3; }
+.app-shell .reader-viewport.ink-previewing .reader-content .region-content ::selection {
+  background: transparent !important;
+  color: inherit;
+}
+.reader-viewport.ink-previewing .reader-markdown > .text-selection-overlay { opacity: .22; }
+.reader-markdown .text-selection-overlay rect { rx: 3px; ry: 3px; }
+.selection-toolbar .arrow-tool { touch-action: none; cursor: grab; }
+.selection-toolbar.pulling-arrow { opacity: 0; animation: none; cursor: grabbing; }
+.selection-toolbar.ink-editor .ink-color {
+  width: 26px; height: 30px; display: grid; place-items: center; padding: 0;
+}
+.ink-color::before {
+  content: ''; width: 14px; height: 14px; background: var(--pen); border-radius: 50%;
+}
+.ink-color[aria-pressed=true]::before { outline: 1.5px solid var(--pen); outline-offset: 2px; }
+.selection-toolbar.ink-editor { width: 326px; flex-wrap: nowrap; gap: 1px; }
+.selection-toolbar.ink-editor button {
+  display: flex; align-items:center; justify-content:center; min-width:0;
+  height:30px; padding:0; flex:1; border-radius:8px;
+}
+.selection-toolbar.ink-editor .ink-switch { display:flex; flex:0 0 37px; gap:2px }
+.ink-editor button:not([aria-label="删除笔迹"]) > svg { stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; fill:none }
+.ink-editor button:disabled { opacity:.35; cursor:default }
+.ink-editor button:disabled[aria-pressed=true] {
+  background:color-mix(in srgb,var(--pen) 14%,transparent);
+  color:color-mix(in srgb,var(--pen) 76%,var(--ink)); opacity:1;
+}
+.ink-editor button:enabled:active { transform:scale(.94) }
+.ink-editor button[aria-label="删除笔迹"]:hover { color: #be5044; }
+/* Let native text selection cross a stroke without the SVG taking the endpoint. */
+.reader-markdown:has(.region-content:active) .reader-ink :is(.ink-hit, circle, rect) { pointer-events: none !important; }
+.reader-column:has(> .ink-box) { position:relative }
+.selection-toolbar.ink-editor { max-width:min(380px,calc(100vw - 24px)); justify-content:center }
+.reader-viewport.pen-armed .reader-markdown > .text-selection-overlay { fill:var(--active-pen); stroke:var(--active-pen); opacity:.32 }
+.reader-viewport.pen-armed .region-content { cursor:crosshair }
+.margin-peek {
+  position:absolute; z-index:14; right:68px; width:min(240px,calc(100% - 84px)); padding:12px 15px;
+  border:1px solid var(--border); border-left-width:3px; border-radius:10px;
+  background:var(--surface-raised); color:var(--ink); font:13px/1.65 var(--ui-font);
+  white-space:pre-wrap; overflow-wrap:anywhere; pointer-events:none; box-shadow:0 5px 20px #15212c1c;
+  display:-webkit-box; -webkit-line-clamp:4; -webkit-box-orient:vertical; overflow:hidden;
+}

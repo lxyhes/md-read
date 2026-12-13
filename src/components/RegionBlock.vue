@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { AiWebModel } from '../aiWebModels'
 import type { Annotation, ReaderRegion, ThemeManifest } from '../types'
+import ReaderInk from './ReaderInk.vue'
 import MermaidBlock from './MermaidBlock.vue'
 import TreeDiagram from './TreeDiagram.vue'
 import AppIcon from './AppIcon.vue'
@@ -42,6 +43,7 @@ function highlightedHtml(source: string) {
   const root = document.createElement('div')
   root.innerHTML = source
   for (const annotation of regionAnnotations.value) {
+    if (annotation.ink) continue
     const needle = annotation.selectedText.trim()
     if (!needle) continue
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
@@ -253,5 +255,6 @@ function openInlineImage(image: HTMLImageElement) {
         <button class="inline-view-action" type="button" @click.stop="emit('copy-image')">复制为图片</button>
       </div>
     </div>
+    <ReaderInk v-if="regionAnnotations.some(a => a.ink)" :items="regionAnnotations" :dark="themeMode === 'dark'" />
   </article>
 </template>
