@@ -7,11 +7,10 @@ import TextSelectionSurface from './TextSelectionSurface.vue'
 import { mindmapTrailingTimestamp, type AsciiTreeNode } from '../asciiDiagram'
 import type { MarkdownUrlResolver } from '../markdown/shared'
 
-const props = defineProps<{ node: AsciiTreeNode; mode: 'modules' | 'matrix'; selected: string; title: string; split: boolean; linked: boolean; expanded: boolean; resolveUrl?: MarkdownUrlResolver }>()
+const props = defineProps<{ indexCollapsed?: boolean; node: AsciiTreeNode; mode: 'modules' | 'matrix'; selected: string; title: string; split: boolean; expanded: boolean; resolveUrl?: MarkdownUrlResolver }>()
 const emit = defineEmits<{
   'select-chapter': [path: string]
   'select-summary': [path: string]
-  'toggle-link': []
   'jump-to-source': [regionId: string]
   'open-link': [url: string]
   'open-image': [image: HTMLImageElement]
@@ -332,17 +331,6 @@ function submitMatrixSearch(event: KeyboardEvent) {
 
 <template>
   <section ref="modules" class="mindmap-modules" :class="{ 'has-matrix-navigation': mode === 'matrix' }" aria-label="模块导图">
-    <Teleport defer to="#mindmap-module-controls">
-      <header class="mindmap-modules-header">
-        <div class="mindmap-modules-document">
-          <AppIcon name="file" :size="20" />
-          <div><strong :title="title">{{ title }}</strong></div>
-        </div>
-        <div class="mindmap-modules-controls">
-          <button class="mindmap-modules-link" type="button" :aria-pressed="split && linked" @click="emit('toggle-link')"><AppIcon name="link" :size="14" />双向联动</button>
-        </div>
-      </header>
-    </Teleport>
     <div v-if="mode === 'matrix'" class="mindmap-matrix-navigation">
     <div v-if="active" class="mindmap-matrix-segment-bar">
       <nav ref="matrixSegments" aria-label="矩阵分段">
@@ -384,7 +372,7 @@ function submitMatrixSearch(event: KeyboardEvent) {
       </div>
     </div>
     </div>
-    <div class="mindmap-modules-workspace" :class="{ 'is-split': split, 'is-matrix': mode === 'matrix' }"
+    <div class="mindmap-modules-workspace" :class="{ 'index-collapsed': indexCollapsed && mode !== 'matrix', 'is-split': split, 'is-matrix': mode === 'matrix' }"
       :style="mode === 'matrix' ? { '--matrix-sidebar-ratio': matrixSidebarWidth / 100 } : undefined">
       <ResizeHandle v-if="mode === 'matrix'" class="mindmap-matrix-divider" :value="matrixSidebarWidth"
         :min="matrixSidebarMinWidth" :max="matrixSidebarMaxWidth" :reset-value="matrixSidebarDefaultWidth"
@@ -392,19 +380,21 @@ function submitMatrixSearch(event: KeyboardEvent) {
         title="向左拖宽内容栏，双击恢复默认宽度" @resize="matrixSidebarWidth = $event" @commit="saveMatrixSidebarWidth">
         <span aria-hidden="true" />
       </ResizeHandle>
-      <aside v-if="mode !== 'matrix'" class="mindmap-modules-index" aria-label="一级节点索引">
+      <aside v-if="mode !== 'matrix'" v-show="!indexCollapsed" class="mindmap-modules-index" aria-label="一级节点索引">
         <div class="mindmap-modules-index-body">
           <label class="mindmap-modules-index-search">
-            <span>一级节点索引</span>
-            <input v-model="query" type="search" aria-label="搜索章节标题" :placeholder="`搜索全部 ${chapters.length} 个标题`" />
+            <span class="chapter-index-heading">章节目录
+              <small v-if="groups.length <= 1 && !query.trim()" class="mindmap-modules-chapter-count">{{ chapterListCount }}</small>
+            </span>
+            <input v-model="query" type="search" aria-label="搜索章节标题" placeholder="搜索章节标题" />
           </label>
           <div class="mindmap-modules-index-lists">
-            <nav class="mindmap-modules-segments" aria-label="模块和章节范围">
+            <nav v-if="groups.length > 1 && !query.trim()" class="mindmap-modules-segments" aria-label="模块和章节范围">
               <h3>章节分段</h3>
               <button v-for="(group, index) in groups" :key="group.start" type="button" :aria-current="index === activeGroupIndex ? 'true' : undefined"
                 :title="group.name" @click="jumpToGroup(index)"><small>{{ group.range }}</small><span>{{ group.name }}</span></button>
             </nav>
-            <h3 class="mindmap-modules-chapter-heading">
+            <h3 v-if="groups.length > 1 || query.trim()" class="mindmap-modules-chapter-heading">
               <span>{{ query.trim() ? '搜索结果' : '本段章节' }}</span>
               <small class="mindmap-modules-chapter-count">{{ chapterListCount }}</small>
             </h3>
@@ -431,8 +421,7 @@ function submitMatrixSearch(event: KeyboardEvent) {
           <footer ref="footer" class="mindmap-modules-footer">
             <div class="mindmap-modules-footer-info">
               <span class="mindmap-modules-position" aria-live="polite">
-                <span>本段 <strong>{{ active.range }}</strong></span>
-                <span>第 <strong>{{ activeIndex + 1 }}</strong> / {{ chapters.length }} 章</span>
+                第 <strong>{{ activeIndex + 1 }}</strong> / {{ chapters.length }} 章
               </span>
               <button v-if="expanded && remaining" type="button" class="mindmap-module-more"
                 :aria-expanded="showAll" @click="showAll = !showAll">
@@ -440,7 +429,10 @@ function submitMatrixSearch(event: KeyboardEvent) {
                 <AppIcon :name="showAll ? 'chevron-up' : 'chevron-down'" :size="12" />
               </button>
             </div>
-            <nav aria-label="切换章节分段">
+            <nav v-if="groups.length > 1" aria-label="切换章节分段" :class="{ 'many-groups': groups.length > 9 }">
+              <select aria-label="选择章节分段" :value="activeGroupIndex" @change="jumpToGroup(Number(($event.target as HTMLSelectElement).value))">
+                <option v-for="(group, index) in groups" :key="group.start" :value="index">第 {{ group.range }} 章</option>
+              </select>
               <button v-for="(group, index) in groups" :key="group.start" type="button" :aria-label="`定位第 ${group.range} 章`"
                 :aria-current="index === activeGroupIndex ? 'true' : undefined" @click="jumpToGroup(index)">
                 {{ group.range }}
@@ -451,13 +443,13 @@ function submitMatrixSearch(event: KeyboardEvent) {
       </div>
       <aside v-if="mode === 'matrix'" class="mindmap-modules-index mindmap-matrix-reading" aria-label="章节详情">
         <section v-if="currentChapter" :id="summaryPanelId" class="mindmap-matrix-detail">
-            <div class="mindmap-matrix-detail-heading">
+            <div class="mindmap-matrix-detail-heading" :style="{ '--chapter-progress': (activeIndex + 1) / chapters.length }">
               <div class="mindmap-matrix-detail-navigation" role="group" aria-label="章节翻阅">
-                <button type="button" class="text-button" :disabled="activeIndex === 0" @click="stepMatrixChapter(-1)">上一章</button>
-                <span aria-live="polite">{{ activeIndex + 1 }} / {{ chapters.length }}</span>
-                <button type="button" class="text-button" :disabled="activeIndex + 1 === chapters.length" @click="stepMatrixChapter(1)">下一章</button>
+                <button type="button" class="text-button" :disabled="activeIndex === 0" @click="stepMatrixChapter(-1)"><AppIcon name="chevron-left" :size="12" />上一章</button>
+                <span aria-live="polite" aria-atomic="true"><strong>{{ activeIndex + 1 }}</strong> / {{ chapters.length }}</span>
+                <button type="button" class="text-button" :disabled="activeIndex + 1 === chapters.length" @click="stepMatrixChapter(1)">下一章<AppIcon name="chevron-right" :size="12" /></button>
               </div>
-              <button v-if="detailRegionId" type="button" class="text-button" @click="emit('jump-to-source', detailRegionId)">定位原文</button>
+              <button v-if="detailRegionId" type="button" class="text-button" @click="emit('jump-to-source', detailRegionId)"><AppIcon name="focus" :size="15" />定位原文</button>
               <small v-else>此章节没有对应的原文位置</small>
             </div>
             <TextSelectionSurface :key="summary?.path ?? currentChapter.path" class="mindmap-matrix-detail-scroll" tabindex="0" role="region" aria-label="正文">
@@ -496,43 +488,13 @@ function submitMatrixSearch(event: KeyboardEvent) {
   flex-direction: column;
   color: var(--ink);
 }
-.mindmap-modules-header {
-  --module-paper: color-mix(in srgb, var(--surface-raised) 91%, var(--accent) 9%);
-  display: flex;
-  align-items: center;
-  flex: 0 1 auto;
-  flex-wrap: wrap;
-  gap: 8px;
-  max-width: 100%;
-  padding-inline-start: 8px;
-  border-inline-start: 1px solid var(--border);
-  background: transparent;
-}
-.mindmap-modules-document { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: min(32vw, 26rem); flex: 0 1 auto; }
-.mindmap-modules-document > :deep(.app-icon) {
-  display: grid;
-  place-items: center;
-  flex: 0 0 22px;
-  width: 22px;
-  height: 22px;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--accent);
-}
-.mindmap-modules-document div { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
-.mindmap-modules-document strong { overflow: hidden; font: 600 13px/1.35 var(--ui-font); text-overflow: ellipsis; white-space: nowrap; }
-.mindmap-modules-document small { flex: none; color: var(--muted); font: 11px/1.35 var(--ui-font); font-variant-numeric: tabular-nums; }
-.mindmap-modules-controls { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; max-width: 100%; }
 .mindmap-modules :is(button,input) { font: inherit; color: inherit; }
 .mindmap-modules button:focus-visible,.mindmap-modules input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.mindmap-modules-controls button,.mindmap-modules-footer button {
+.mindmap-modules-footer button {
   display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 30px; padding: 3px 8px;
   border: 0; border-radius: 6px; background: transparent; font-size: 12px; cursor: pointer;
 }
 .mindmap-modules :is(button[aria-pressed="true"],button[aria-current="true"]) { background: var(--accent-soft); color: var(--accent); }
-.mindmap-modules-controls .mindmap-modules-link { border: 1px solid var(--border); }
-.mindmap-modules-link[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
-.mindmap-modules-controls button:hover:not([aria-pressed="true"]) { background: var(--accent-soft); }
 .mindmap-modules-workspace {
   --module-index-width: clamp(170px, 22%, 292px);
   display: grid;
@@ -748,9 +710,11 @@ function submitMatrixSearch(event: KeyboardEvent) {
 .mindmap-modules-index-body { display: flex; flex: 1 1 auto; flex-direction: column; min-block-size: 0; overflow: hidden; }
 .mindmap-modules-index-lists { display: flex; flex: 1 1 auto; flex-direction: column; min-block-size: 0; overflow: hidden; padding: 8px 10px 12px; }
 .mindmap-modules-index label { display: grid; gap: 6px; font: 600 13px/1.4 var(--ui-font); }
+.chapter-index-heading { display: flex; align-items: baseline; justify-content: space-between; }
+.mindmap-modules-index input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .mindmap-modules-index input {
-  width: 100%; min-width: 0; padding: 5px 7px; border: 1px solid var(--border); border-radius: 6px;
-  background: var(--surface-raised); font-size: 12px;
+  width: 100%; min-width: 0; padding: 7px 9px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--surface-raised); font: 400 12px/1.4 var(--ui-font);
 }
 .mindmap-modules-index nav { display: grid; gap: 3px; align-content: start; }
 .mindmap-modules-index .mindmap-modules-segments {
@@ -777,6 +741,9 @@ function submitMatrixSearch(event: KeyboardEvent) {
   justify-content: space-between;
   gap: 8px;
   flex: none;
+  padding-block: 2px 6px;
+}
+.mindmap-modules-segments + .mindmap-modules-chapter-heading {
   margin-block-start: 8px;
   border-block-start: 1px solid var(--border);
   padding-block-start: 7px;
@@ -795,38 +762,27 @@ function submitMatrixSearch(event: KeyboardEvent) {
 }
 .mindmap-modules-chapters:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .mindmap-modules-index .mindmap-modules-chapters button {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
+  grid-template-columns: minmax(0, 1fr) auto;
   min-width: 0;
-  min-height: 50px;
-  gap: 2px;
-  padding: 7px 9px;
-  border: 1px solid transparent;
+  min-height: 36px;
+  gap: 8px;
+  padding: 8px 10px;
 }
 .mindmap-modules-index .mindmap-modules-chapters button:hover {
-  border-color: color-mix(in srgb, var(--accent) 22%, var(--border));
-  background: color-mix(in srgb, var(--accent-soft) 70%, transparent);
+  background: color-mix(in srgb, var(--accent-soft) 60%, transparent);
 }
 .mindmap-modules-index .mindmap-modules-chapters button[aria-current="true"] {
-  border-color: color-mix(in srgb, var(--accent) 28%, var(--border));
+  color: var(--accent);
   background: var(--accent-soft);
   box-shadow: inset 3px 0 var(--accent);
 }
-.mindmap-modules-chapters .mindmap-modules-chapter-title {
-  display: block;
-  overflow: visible;
-  text-overflow: clip;
+.mindmap-modules-index .mindmap-modules-chapters .mindmap-modules-chapter-title {
   white-space: normal;
   overflow-wrap: anywhere;
-  line-height: 1.45;
+  line-height: 1.5;
 }
 .mindmap-modules-chapter-time {
-  display: block;
-  align-self: flex-start;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: var(--surface-raised);
+  font-variant-numeric: tabular-nums;
   color: var(--muted);
   font: 11px/1.4 var(--mono);
   white-space: nowrap;
@@ -852,32 +808,66 @@ function submitMatrixSearch(event: KeyboardEvent) {
   background: var(--surface-raised);
 }
 .mindmap-matrix-detail-heading {
+  position: relative;
   display: flex;
   flex: none;
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 6px;
-  padding: 6px clamp(14px, 2.2cqi, 32px);
+  padding: 7px clamp(10px, 2.2cqi, 32px);
   border-block-end: 1px solid var(--border);
   font-size: 13px;
 }
-.mindmap-matrix-detail-heading button { min-block-size: 28px; padding-inline: 7px; border-radius: 4px; color: var(--accent); font-size: 12px; }
-.mindmap-matrix-detail-heading button:hover:not(:disabled) { background: var(--accent-soft); }
-.mindmap-matrix-detail-navigation { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
-.mindmap-matrix-detail-navigation span { color: var(--muted); font: 11px/1.4 var(--mono); }
-.mindmap-matrix-detail-navigation button:disabled { opacity: .45; cursor: default; }
+.mindmap-matrix-detail-heading::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 2px;
+  background: var(--accent);
+  opacity: .65;
+  transform-origin: left;
+  transform: scaleX(var(--chapter-progress));
+}
+.mindmap-matrix-detail-navigation {
+  display: flex;
+  align-items: center;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--accent-soft) 24%, var(--surface-raised));
+}
+.mindmap-matrix-detail-heading button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  color: var(--accent);
+  font: 500 12px var(--ui-font);
+  white-space: nowrap;
+}
+.mindmap-matrix-detail-heading button:hover:enabled { background: var(--accent-soft); }
+.mindmap-matrix-detail-heading button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.mindmap-matrix-detail-navigation > span {
+  min-width: 52px;
+  padding-inline: 8px;
+  border-inline: 1px solid var(--border);
+  text-align: center;
+  color: var(--muted);
+  font: 12px/1.3 var(--ui-font);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.mindmap-matrix-detail-navigation strong { color: var(--ink); font-weight: 650; }
+.mindmap-matrix-detail-navigation button:disabled { color: var(--muted); opacity: .52; cursor: default; }
 .mindmap-matrix-detail-heading > small { color: var(--muted); }
 .mindmap-matrix-detail-scroll { overflow: auto; overscroll-behavior: contain; padding: 18px clamp(14px, 2.2cqi, 32px); overflow-wrap: anywhere; }
 .mindmap-matrix-reading-time { display: block; margin-block-start: 5px; color: var(--muted); font-family: var(--mono); }
 .mindmap-matrix-reading-entry { margin-block-start: 16px; border-block-start: 1px solid var(--border); padding-block-start: 12px; }
 .mindmap-matrix-reading-entry :deep(.table-scroll) { max-inline-size: 100%; overflow-x: auto; }
-.mindmap-matrix-reading-entry :deep(.table-scroll > table) { inline-size: 100%; min-inline-size: 36rem; table-layout: fixed; }
-.mindmap-matrix-reading-entry :deep(.table-scroll:has(tr > :nth-child(7)) > table) { min-inline-size: 52rem; table-layout: auto; }
-.mindmap-matrix-reading-entry :deep(.table-scroll:not(:has(tr > :nth-child(7))) thead th:first-child) { inline-size: 21%; min-inline-size: 0; }
-.mindmap-matrix-reading-entry :deep(.table-scroll[data-table-columns="5"] thead th:nth-child(2)) { inline-size: 30%; }
-.mindmap-matrix-reading-entry :deep(.table-scroll[data-table-columns="5"] thead th:nth-child(3)) { inline-size: 22%; }
-.mindmap-matrix-reading-entry :deep(.table-scroll[data-table-columns="5"] thead th:nth-child(5)) { inline-size: 12%; }
 .mindmap-matrix-reading-entry :deep(.table-scroll :is(th, td)) { padding: 8px 10px; overflow-wrap: anywhere; }
 .mindmap-matrix-reading-empty, .mindmap-matrix-all-details { margin-block-start: 12px; color: var(--muted); }
 .is-matrix .mindmap-modules-canvas {
@@ -889,12 +879,11 @@ function submitMatrixSearch(event: KeyboardEvent) {
   background: color-mix(in srgb, var(--surface-raised) 82%, var(--module-canvas));
 }
 .mindmap-modules-canvas {
-  flex: 1 0 auto; min-height: 370px; padding: 9px 12px 12px; background-image: radial-gradient(var(--border) .65px, transparent .65px);
-  background-size: 18px 18px;
+  flex: 1 0 auto; min-height: 370px; padding: 9px 12px 12px;
 }
 .mindmap-modules-canvas :deep(.tree-diagram.is-module) {
   --node-width: clamp(156px, 23cqi, 268px);
-  --branch-gap: clamp(22px, 2.5cqi, 38px);
+  --branch-gap: clamp(30px, 3.5cqi, 48px);
   min-height: 330px;
   padding: 18px 9px;
 }
@@ -909,11 +898,11 @@ function submitMatrixSearch(event: KeyboardEvent) {
 .mindmap-modules-canvas :deep(.is-module .tree-leaf) { text-wrap: pretty; overflow-wrap: anywhere; }
 .mindmap-modules-canvas :deep(.is-module .tree-node-row),
 .mindmap-modules-canvas :deep(.is-module .tree-leaf-row) {
-  border-color: color-mix(in srgb, var(--map-line) 49%, transparent);
+  border-color: color-mix(in srgb, var(--border) 35%, transparent);
   background: var(--surface-raised);
 }
 .mindmap-modules-canvas :deep(.is-module > .tree-root-children > .tree-item > .tree-node-row) {
-  border-color: color-mix(in srgb, var(--accent) 36%, var(--border));
+  border-color: color-mix(in srgb, var(--border) 65%, transparent);
 }
 .mindmap-modules-canvas :deep(.is-module > .tree-root-children > .tree-item > .tree-node-row > .tree-branch-label) { font-weight: 650; }
 .mindmap-modules-canvas :deep(.is-module .tree-module-time) {
@@ -929,30 +918,51 @@ function submitMatrixSearch(event: KeyboardEvent) {
 .mindmap-modules-canvas :deep(.tree-diagram.is-module:not(.is-module-matrix) .tree-item > .tree-children) {
   flex: 0 0 max-content;
 }
-.mindmap-modules-canvas :deep(.is-module .tree-connection-active) { stroke: var(--accent); }
 .mindmap-modules-canvas :deep(.tree-diagram.is-module-matrix) { display: grid; width: 100%; min-height: 0; padding: 0; align-items: start; }
 .mindmap-modules-canvas :deep(.is-module-matrix > .tree-root-children) {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 238px), 1fr));
   align-items: start;
   gap: 12px;
+  margin: 0;
   padding: 0;
+  border: 0;
 }
-.mindmap-modules-canvas :deep(.is-module-matrix > .tree-root-children > .tree-item) { display: block; grid-column: auto; min-width: 0; }
+.mindmap-modules-canvas :deep(.is-module-matrix > .tree-root-children > .tree-item) {
+  display: block;
+  grid-column: auto;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+}
+.mindmap-modules-canvas :deep(.is-module-matrix > .tree-root-children > .tree-item::before) { content: none; }
 .mindmap-modules-canvas :deep(.is-module-matrix > .tree-root-children > .tree-item > :is(.tree-node-row, .tree-leaf-row)) {
-  min-block-size: 76px;
-  border-color: color-mix(in srgb, var(--border) 72%, var(--surface-raised));
-  border-radius: 6px;
+  min-block-size: 72px;
+  padding-inline: 3px 7px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
   background: var(--surface-raised);
+  transition: border-color 140ms, background-color 140ms;
+}
+.mindmap-modules-canvas :deep(.is-module-matrix > .tree-root-children > .tree-item > :is(.tree-node-row, .tree-leaf-row):hover) {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent-soft) 32%, var(--surface-raised));
 }
 .mindmap-modules-canvas :deep(.is-module-matrix > .tree-root-children > .tree-matrix-current-chapter > :is(.tree-node-row, .tree-leaf-row)) {
-  border-color: color-mix(in srgb, var(--accent) 44%, var(--border));
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
   background: color-mix(in srgb, var(--accent-soft) 68%, var(--surface-raised));
   box-shadow: inset 3px 0 var(--accent);
 }
+.mindmap-modules .mindmap-modules-canvas :deep(.is-module-matrix > .tree-root-children > .tree-item > :is(.tree-node-row, .tree-leaf-row) > :is(.tree-branch-label, .tree-leaf)) {
+  background: transparent;
+  font-size: .9em;
+  font-weight: 600;
+  line-height: 1.5;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
 .mindmap-modules .mindmap-modules-canvas :deep(.is-module-matrix .tree-matrix-current-chapter > :is(.tree-node-row, .tree-leaf-row) > .is-mindmap-selected:not(:focus-visible)) {
   outline: none;
-  background: transparent;
 }
 .mindmap-modules-canvas :deep(.is-module-matrix > .tree-root-children > .tree-item > .tree-node-row:not(.has-block-preview)) {
   grid-template-columns: minmax(0, 1fr);
@@ -964,18 +974,16 @@ function submitMatrixSearch(event: KeyboardEvent) {
 }
 .mindmap-modules-canvas :deep(.is-module-matrix > .tree-root-children > .tree-item > .tree-node-row > .tree-branch-label) {
   min-height: 54px;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
 }
 .mindmap-modules-canvas :deep(.is-module-matrix > .tree-root-children > .tree-item > .tree-node-row > :is(.tree-expand-step, .tree-expand-all, .tree-matrix-pin)) {
   display: inline-grid;
   place-items: center;
   align-self: center;
   inline-size: 28px;
-  min-block-size: 32px;
+  min-block-size: 28px;
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: 7px;
   color: var(--muted);
 }
 .mindmap-modules-canvas :deep(.is-module-matrix .tree-node-row > :is(.tree-expand-step, .tree-expand-all, .tree-matrix-pin):is(:hover, :focus-visible, [aria-pressed="true"])) {
@@ -993,15 +1001,15 @@ function submitMatrixSearch(event: KeyboardEvent) {
 }
 .mindmap-modules-canvas :deep(.is-module-matrix .tree-node-row),
 .mindmap-modules-canvas :deep(.is-module-matrix .tree-leaf-row) { box-sizing: border-box; width: 100%; min-width: 0; }
-.mindmap-modules-canvas :deep(.is-module-matrix .tree-children) {
+.mindmap-modules-canvas :deep(.is-module-matrix .tree-children:not(.tree-root-children)) {
   display: grid; gap: 5px; margin: 6px 0 0; padding: 0 0 0 12px;
   border: 0; border-inline-start: 1px solid color-mix(in srgb, var(--map-line) 58%, transparent);
 }
-.mindmap-modules-canvas :deep(.is-module-matrix .tree-children > .tree-item) {
+.mindmap-modules-canvas :deep(.is-module-matrix .tree-children:not(.tree-root-children) > .tree-item) {
   position: relative;
   display: block; min-width: 0; margin: 0; padding: 3px 0;
 }
-.mindmap-modules-canvas :deep(.is-module-matrix .tree-children > .tree-item::before) {
+.mindmap-modules-canvas :deep(.is-module-matrix .tree-children:not(.tree-root-children) > .tree-item::before) {
   position: absolute;
   inset-block-start: 20px;
   inset-inline-end: 100%;
@@ -1062,26 +1070,49 @@ function submitMatrixSearch(event: KeyboardEvent) {
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
-  gap: 7px;
-  margin-block-start: auto;
-  padding: 6px 12px;
+  container: module-footer / inline-size;
+  gap: 4px 12px;
+  padding: 5px 14px;
   width: var(--module-footer-width, 100%);
-  border-block-start: 1px solid var(--border);
-  background: var(--surface-raised);
-  box-shadow: 0 -5px 14px color-mix(in srgb, var(--ink) 5%, transparent);
-  font-size: 12px;
+  border-block-start: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  background: color-mix(in srgb, var(--surface) 97%, var(--accent) 3%);
+  font: 12px/1.4 var(--ui-font);
   color: var(--muted);
 }
-.mindmap-modules-footer-spacer { flex: 0 0 var(--module-footer-height, 48px); }
-.mindmap-modules-footer-info { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; min-width: 0; }
-.mindmap-modules-position { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 9px; font-variant-numeric: tabular-nums; }
+.mindmap-modules-footer-spacer { flex: 0 0 var(--module-footer-height, 41px); }
+.mindmap-modules-footer-info { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 12px; }
+.mindmap-modules-position { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .mindmap-modules-position strong { color: var(--ink); }
-.mindmap-modules-position > :first-child { padding-inline-end: 9px; border-inline-end: 1px solid var(--border); }
-.mindmap-modules-footer nav { display: flex; gap: 2px; max-width: 100%; overflow: auto; padding: 2px; border: 1px solid var(--border); border-radius: 8px; }
-.mindmap-modules-footer nav button { flex: none; min-width: 44px; min-height: 28px; color: var(--muted); font: 12px/1.2 var(--mono); white-space: nowrap; }
+.mindmap-modules-footer nav { display: flex; align-items: center; gap: 2px; margin-inline-start: auto; }
+.mindmap-modules-footer nav button {
+  min-width: 44px;
+  white-space: nowrap;
+  color: var(--muted);
+  font: 12px/1.4 var(--ui-font);
+  font-variant-numeric: tabular-nums;
+}
 .mindmap-modules-footer button:hover { background: var(--accent-soft); }
-.mindmap-modules-footer nav button[aria-current="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 700; }
-.mindmap-modules-footer .mindmap-module-more { border: 1px solid var(--border); color: var(--accent); white-space: nowrap; }
+.mindmap-modules-footer nav button[aria-current="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.mindmap-modules-footer .mindmap-module-more { color: var(--accent); white-space: nowrap; }
+.mindmap-modules-footer select {
+  display: none;
+  background: transparent;
+  border: 0;
+  color: var(--accent);
+  font: inherit;
+  height: 30px;
+  cursor: pointer;
+}
+.mindmap-modules-footer .many-groups select { display: block; }
+.mindmap-modules-footer .many-groups button { display: none; }
+@container module-footer (max-width: 850px) {
+  .mindmap-modules-footer nav select { display: block; }
+  .mindmap-modules-footer nav button { display: none; }
+}
 .mindmap-modules-footer button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 @container (width < 630px) {
   .mindmap-matrix-toolbar { flex-wrap: wrap; }
@@ -1100,4 +1131,9 @@ function submitMatrixSearch(event: KeyboardEvent) {
   .mindmap-modules-main, :is(.is-split, .is-matrix) > .mindmap-modules-main { border-inline: 0; }
   .mindmap-modules-index nav { grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); }
 }
+.mindmap-modules-workspace.index-collapsed:not(.is-matrix) {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "canvas";
+}
+.index-collapsed > .mindmap-modules-main { border-inline: 0; }
 </style>

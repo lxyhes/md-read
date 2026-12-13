@@ -32,27 +32,18 @@ const outlineTreeRows = computed(() => {
     }
   })
 })
-const outlineCharacterColors = ['#74bfad', '#e6a7b0', '#edb77b', '#a4bd80', '#b2a0de', '#ce9c85', '#8eb8e8', '#e3cb78', '#86c6ce']
-const outlineCharacterShapeCount = 12
-const outlineCharacterFaceCount = 5
-const outlineChapterCharacters = computed(() => {
+const chapterNumbers = computed(() => {
   const rows = outlineTreeRows.value
   const roots = rows.filter(row => row.level === 0)
   const sections = roots.length === 1 && roots[0].heading.depth === 1 && roots[0].hasChildren
     ? rows.filter(row => row.level === 1)
     : roots
-  return new Map(sections.map((row, index) => {
-    const shape = index % outlineCharacterShapeCount
-    const group = Math.floor(index / outlineCharacterShapeCount)
-    const colorIndex = (shape * 2 + group) % outlineCharacterColors.length
-    const face = (shape * 2 + colorIndex * 2 + Math.floor(group / outlineCharacterColors.length)) % outlineCharacterFaceCount
-    return [row.heading.id, { shape, color: outlineCharacterColors[colorIndex], face }]
-  }))
+  return new Map(sections.map((row, index) => [row.heading.id, String(index + 1).padStart(2, '0')]))
 })
 const outlineChapterByHeading = computed(() => {
   const chapters = new Map<string, string>()
   for (const { heading, parentId } of outlineTreeRows.value) {
-    const chapterId = outlineChapterCharacters.value.has(heading.id) ? heading.id : chapters.get(parentId ?? '')
+    const chapterId = chapterNumbers.value.has(heading.id) ? heading.id : chapters.get(parentId ?? '')
     if (chapterId) chapters.set(heading.id, chapterId)
   }
   return chapters
@@ -78,8 +69,8 @@ const outlineRows = computed(() => {
     : !row.ancestors.some(id => folds.value.has(id))
   ).map(row => ({
     ...row,
-    character: outlineChapterCharacters.value.get(row.heading.id),
-    insideChapter: outlineChapterByHeading.value.has(row.heading.id) && !outlineChapterCharacters.value.has(row.heading.id),
+    number: chapterNumbers.value.get(row.heading.id),
+    chapterLevel: row.ancestors.findIndex(id => chapterNumbers.value.has(id)),
     collapsed: folds.value.has(row.heading.id),
     title: row.time ? row.heading.text.slice(0, -row.time.length).trimEnd() : row.heading.text,
   }))
@@ -120,7 +111,7 @@ function setLevel(level: number) {
 }
 
 function focusChapter() {
-  focusedFolds.value = new Set([...outlineChapterCharacters.value.keys()].filter(id => id !== activeOutlineChapterId.value))
+  focusedFolds.value = new Set([...chapterNumbers.value.keys()].filter(id => id !== activeOutlineChapterId.value))
 }
 watch(activeOutlineChapterId, () => {
   if (focusMode.value && activeOutlineChapterId.value) focusChapter()
@@ -232,7 +223,7 @@ function searchKey(event: KeyboardEvent) {
             <button aria-label="折叠全部章节" @click="setLevel(1)">仅看一级</button>
             <button v-for="n in maxLevel - 2" :key="n" @click="setLevel(n + 1)">展开至{{ '一二三四五六'[n] }}级</button>
             <button aria-label="展开全部章节" @click="setLevel(maxLevel)">全部展开</button>
-            <button v-if="outlineChapterCharacters.size > 1" :disabled="!activeOutlineChapterId && !focusMode" :aria-pressed="focusMode" @click="toggleFocus">{{ focusMode ? '退出聚焦' : '聚焦当前章节' }}</button>
+            <button v-if="chapterNumbers.size > 1" :disabled="!activeOutlineChapterId && !focusMode" :aria-pressed="focusMode" @click="toggleFocus">{{ focusMode ? '退出聚焦' : '聚焦当前章节' }}</button>
           </div>
         </details>
         <button type="button" :disabled="!active" aria-label="回到当前阅读位置" title="回到当前阅读位置" @click="locate"><AppIcon name="focus" :size="16" /></button>
@@ -240,18 +231,17 @@ function searchKey(event: KeyboardEvent) {
     </div>
     <nav v-if="headings.length" ref="list" class="outline-list" @wheel="scrollOutline" :aria-label="label">
       <div v-for="row in outlineRows" :key="row.heading.id" class="outline-row"
-        :class="{ 'outline-root': row.level === 0, 'outline-subchapter': row.insideChapter, active: activeHeadingId === row.heading.id,
-          'in-path': active?.ancestors.includes(row.heading.id), 'search-selected': matches[selected]?.heading.id === row.heading.id }" :style="{ '--outline-level': row.level }">
-        <span v-if="!row.character && activeHeadingId === row.heading.id" class="row-selection outline-selection" aria-hidden="true" />
+        :class="{ 'outline-root': row.level === 0, 'outline-subchapter': row.chapterLevel >= 0, active: activeHeadingId === row.heading.id,
+          'in-path': active?.ancestors.includes(row.heading.id), 'search-selected': matches[selected]?.heading.id === row.heading.id }" :style="{ '--outline-level': row.level, '--chapter-level': row.chapterLevel }">
+        <span v-if="activeHeadingId === row.heading.id" class="row-selection outline-selection" aria-hidden="true" />
         <button v-if="row.hasChildren && !query" class="outline-toggle" type="button" :aria-expanded="!row.collapsed" :aria-label="`${row.collapsed ? '展开' : '折叠'} ${row.heading.text}`" title="按住 Alt / Option 同时操作子章节" @click="toggleOutlineHeading(row.heading.id, $event.altKey)">
-          <AppIcon name="chevron-right" :size="11" />
+          <AppIcon class="outline-caret" :name="row.collapsed ? 'chevron-right' : 'chevron-down'" :size="12" />
         </button>
         <span v-else class="outline-toggle-spacer" aria-hidden="true" />
-        <button class="outline-heading-button" :data-outline-id="row.heading.id" type="button" :title="row.heading.text" :aria-label="row.heading.text"
-          :class="{ active: activeHeadingId === row.heading.id, 'has-character': row.character !== undefined, 'active-chapter': activeOutlineChapterId === row.heading.id }"
+        <button class="outline-heading-button" :data-outline-id="row.heading.id" type="button" :aria-label="row.heading.text"
+          :class="{ active: activeHeadingId === row.heading.id, 'is-chapter': row.number !== undefined, 'active-chapter': activeOutlineChapterId === row.heading.id }"
           :aria-current="activeHeadingId === row.heading.id ? 'location' : undefined" @click="emit('jump', row.heading.regionId)">
-          <span v-if="row.character" class="outline-character" :data-shape="row.character.shape" :data-face="row.character.face"
-            :style="{ '--character-hue': row.character.color }" aria-hidden="true" />
+          <span v-if="row.number" class="outline-number" :data-number="row.number" aria-hidden="true" />
           <span v-for="(part, i) in row.time ? [row.title, row.time] : [row.title]" :key="i" :class="i ? 'outline-time' : 'outline-heading-label'">
             <template v-for="(piece, j) in highlight(part)" :key="j"><mark v-if="j === 1">{{ piece }}</mark><template v-else>{{ piece }}</template></template>
           </span>

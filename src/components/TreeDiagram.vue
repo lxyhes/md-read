@@ -410,31 +410,41 @@ const positionSummary = (canvas: HTMLElement | null, event?: Event) => {
   const targetRect = target.getBoundingClientRect()
   const gap = 10
   const rightStart = targetRect.right + gap
-  const openOnRight = Boolean(target.closest('.mindmap-modules'))
+  const modules = target.closest<HTMLElement>('.mindmap-modules')
+  if (modules) {
+    const main = modules.querySelector('.mindmap-modules-main')?.getBoundingClientRect()
+    if (main?.width) {
+      bounds.left = Math.max(bounds.left, main.left + padding)
+      bounds.right = Math.min(bounds.right, main.right - padding)
+    }
+    bounds.bottom -= parseFloat(modules.style.getPropertyValue('--module-footer-height')) || 0
+  }
   const maxWidth = Math.max(0, Math.min(summaryHasTable.value ? 1000 : 720, bounds.right - bounds.left))
   const rightSpace = bounds.right - Math.max(bounds.left, rightStart)
-  const width = openOnRight ? Math.min(maxWidth, Math.max(320, rightSpace)) : maxWidth
-  const maxHeight = Math.max(0, Math.min(780, window.innerHeight * 0.86, bounds.bottom - bounds.top))
+  const leftSpace = Math.min(bounds.right, targetRect.left - gap) - bounds.left
+  const preferred = summaryHasTable.value ? 760 : 420
+  const sideSpace = Math.max(leftSpace, rightSpace)
+  const beside = modules ? sideSpace >= (summaryHasTable.value ? 520 : 320) : sideSpace >= maxWidth
+  const width = modules ? Math.min(maxWidth, preferred, beside ? sideSpace : Infinity) : maxWidth
+  let maxHeight = Math.max(0, Math.min(780, window.innerHeight * 0.86, bounds.bottom - bounds.top))
+  const above = targetRect.top - gap - bounds.top
+  const below = bounds.bottom - targetRect.bottom - gap
+  if (modules && !beside && Math.max(above, below) >= 160) {
+    maxHeight = Math.min(maxHeight, Math.max(above, below))
+  }
   panel.style.visibility = width && maxHeight ? '' : 'hidden'
   if (!width || !maxHeight) return
 
   panel.style.setProperty('--summary-width', `${width}px`)
   panel.style.setProperty('--summary-max-height', `${maxHeight}px`)
   const popoverHeight = Math.min(maxHeight, panel.getBoundingClientRect().height)
-  let left = rightStart
+  const preferLeft = !modules && targetRect.left + targetRect.width / 2 < (bounds.left + bounds.right) / 2
+  let left = preferLeft ? targetRect.left : targetRect.right - width
   let top = targetRect.top
-  if (!openOnRight) {
-    const preferLeft = targetRect.left + targetRect.width / 2 < (bounds.left + bounds.right) / 2
-    const leftStart = targetRect.left - gap - width
-    const fitsLeft = leftStart >= bounds.left
-    const fitsRight = rightStart + width <= bounds.right
-    if (fitsLeft || fitsRight) {
-      left = fitsLeft && (preferLeft || !fitsRight) ? leftStart : rightStart
-    } else {
-      left = preferLeft ? targetRect.left : targetRect.right - width
-      const below = bounds.bottom - targetRect.bottom >= targetRect.top - bounds.top
-      top = below ? targetRect.bottom + gap : targetRect.top - gap - popoverHeight
-    }
+  if (beside) {
+    left = leftSpace >= width && (preferLeft || rightSpace < width) ? targetRect.left - gap - width : rightStart
+  } else {
+    top = below >= above ? targetRect.bottom + gap : targetRect.top - gap - popoverHeight
   }
   panel.style.setProperty('--summary-left', `${Math.max(bounds.left, Math.min(left, bounds.right - width))}px`)
   panel.style.setProperty('--summary-top', `${Math.max(bounds.top, Math.min(top, bounds.bottom - popoverHeight))}px`)
@@ -516,7 +526,7 @@ watch([summaryOpen, () => props.summaryPanel?.id], ([open, docked], _, onCleanup
           <button type="button" class="text-button" :aria-expanded="group.open" :aria-label="`${group.open ? '收起更多章节' : `显示其余 ${group.remaining} 章`}：${group.title}`"
             @click="toggleCluster(group.key, group.open)">{{ group.open ? '收起更多章节' : `显示其余 ${group.remaining} 章` }}</button>
         </li>
-        <MindmapConnections v-if="horizontal && !clustered && !radial && !moduleMatrix && childrenReady" :children="group.nodes" :selected-child="group.branches.findIndex(branch => branch.index === selectedChild)" :balanced-root="balanced" />
+        <MindmapConnections v-if="horizontal && !clustered && !radial && !moduleMatrix && childrenReady" :children="group.nodes" :chapter-indices="group.branches.map(branch => branch.index)" :selected-child="group.branches.findIndex(branch => branch.index === selectedChild)" :balanced-root="balanced" />
       </ul>
       <div v-if="moduleMatrix" :id="matrixBranchHostId" class="tree-matrix-branches" />
       <svg v-if="radial" ref="radialCanvas" class="tree-radial-connections" aria-hidden="true" focusable="false">
@@ -599,7 +609,7 @@ watch([summaryOpen, () => props.summaryPanel?.id], ([open, docked], _, onCleanup
       role="list" :aria-label="matrixBranchTarget ? `${nodeLabel}的分支` : undefined">
       <li v-if="matrixBranchTarget" role="presentation" class="tree-matrix-branch-caption">{{ nodeLabel }}</li>
       <TreeDiagram v-for="{ node: child, index } in renderedBranches" :key="`${child.label}-${index}`" :node="child" :depth="branchDepth + 1" :horizontal="horizontal" :clustered="clustered" :compact="compact" :module-matrix="moduleMatrix" :summary-panel="summaryPanel" :resolve-url="resolveUrl" :expand-request="expandRequest" :node-path="childPath(index)" :navigation="navigation" @select-node="emit('select-node', $event)" @open-link="emit('open-link', $event)" @open-image="emit('open-image', $event)" @jump-to-source="emit('jump-to-source', $event)" />
-      <MindmapConnections v-if="horizontal && !clustered && childrenReady" :children="node.children" :selected-child="selectedChild" />
+      <MindmapConnections v-if="horizontal && !clustered && childrenReady" :children="node.children" :chapter="Number(nodePath?.split('.')[1] ?? 0)" :selected-child="selectedChild" />
     </ul>
     </Teleport>
     <Teleport to="body">

@@ -71,9 +71,9 @@ it('indents skipped heading depths by their actual nesting and collapses the mat
     })
     outlineTab.click()
     await nextTick()
-    const chapterButtons = () => [...host.querySelectorAll<HTMLButtonElement>('#reader-sidebar .outline-heading-button.has-character')]
+    const chapterButtons = () => [...host.querySelectorAll<HTMLButtonElement>('#reader-sidebar .outline-heading-button.is-chapter')]
     expect(chapterButtons().map(button => button.textContent?.trim())).toEqual(['First', 'Second'])
-    expect(host.querySelectorAll('.outline-character')).toHaveLength(2)
+    expect(host.querySelectorAll('.outline-number')).toHaveLength(2)
     expect(host.querySelector('nav[aria-label="章节导航"]')).toBeNull()
 
     const secondChapter = chapterButtons()[1]
@@ -137,9 +137,10 @@ it('indents skipped heading depths by their actual nesting and collapses the mat
     }], { persist: false })
     await nextTick()
     expect(chapterButtons().slice(0, 2).map(button => button.textContent?.trim())).toEqual(['Setup', 'Usage'])
-    const characters = [...host.querySelectorAll<HTMLElement>('.outline-character')]
-    expect(new Set(characters.map(character => character.dataset.shape)).size).toBe(12)
-    expect(new Set(characters.map(character => [character.dataset.shape, character.dataset.face, character.style.getPropertyValue('--character-hue')].join('/'))).size).toBe(24)
+    const numbers = [...host.querySelectorAll<HTMLElement>('.outline-number')]
+    expect(numbers.map(item => item.dataset.number)).toEqual(
+      Array.from({ length: 24 }, (_, index) => String(index + 1).padStart(2, '0'))
+    )
   } finally {
     app.unmount()
     host.remove()

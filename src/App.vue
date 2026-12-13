@@ -45,6 +45,7 @@ import ResizeHandle from './components/ResizeHandle.vue'
 import SearchDialog from './components/SearchDialog.vue'
 import WorkspaceActions from './components/WorkspaceActions.vue'
 import AppActionMenu from './components/AppActionMenu.vue'
+import ReasoningRange from './components/ReasoningRange.vue'
 import KnowledgeComposer from './components/KnowledgeComposer.vue'
 import IconButton from './components/IconButton.vue'
 import FontPicker from './components/FontPicker.vue'
@@ -56,6 +57,7 @@ import { insertSyntaxExample, type SyntaxExample } from './markdown/syntaxGuide'
 import EditorContextActions, { type ContextAction } from './components/EditorContextActions.vue'
 import AppDropdown from './components/AppDropdown.vue'
 import AiWebMenu from './components/AiWebMenu.vue'
+import { webResourceGroups } from './webResourceSites'
 import WebResourcesMenu from './components/WebResourcesMenu.vue'
 import { interfaceFont } from './fonts'
 import { defaultTokens } from './themes'
@@ -166,6 +168,18 @@ const exportAppContext = getCurrentInstance()!.appContext
 const view = ref<View>('library')
 const webTabs = ref<{ id: string; url: string; title: string }[]>([])
 const activeWebTabId = ref<string>()
+const browserTabs = ref<HTMLElement>()
+const siteLogos = new Map<string, string>()
+for (const group of webResourceGroups) {
+  for (const site of group.sites) siteLogos.set(new URL(site.url).hostname, site.logo)
+}
+function browserHost(url: string) { return new URL(url).hostname }
+function browserTabLogo(url: string) {
+  return url ? siteLogos.get(browserHost(url)) : undefined
+}
+watch(activeWebTabId, () => {
+  browserTabs.value?.querySelector('.active')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+}, { flush: 'post' })
 let nextWebTabId = 0
 const aiWebPreviews = ref<{ id: AiWebModel['id']; name: string; url: string; logo: string }[]>([])
 const activeAiWebId = ref<AiWebModel['id']>()
@@ -389,9 +403,17 @@ const knowledgeComposerTools = knowledgeTools().filter(tool => tool.id === 'web_
 const knowledgeTurnToolIds = ref<KnowledgeToolId[]>([])
 const knowledgeTurnTools = computed(() => knowledgeComposerTools.filter(tool => knowledgeTurnToolIds.value.includes(tool.id)))
 const knowledgeReasoningLevels = computed<readonly AiReasoning[]>(() => aiSettings.value.provider === 'ollama' ? ollamaThinking.value : openAiReasoningLevels)
+const knowledgeReasoningOptions = computed(() => {
+  const levels = knowledgeReasoningLevels.value
+  return levels.includes(false) && levels.includes(true) ? [false, undefined, true] : [undefined, ...levels]
+})
 const knowledgeReasoningIndex = computed({
-  get: () => knowledgeReasoning.value === undefined ? 0 : knowledgeReasoningLevels.value.indexOf(knowledgeReasoning.value) + 1,
-  set: (index: number) => { knowledgeReasoning.value = knowledgeReasoningLevels.value[index - 1] },
+  get: () => {
+    const options = knowledgeReasoningOptions.value
+    const index = options.indexOf(knowledgeReasoning.value)
+    return index < 0 ? options.indexOf(undefined) : index
+  },
+  set: (index: number) => { knowledgeReasoning.value = knowledgeReasoningOptions.value[index] },
 })
 const aiStatus = ref<'idle' | 'checking' | 'connected' | 'saved' | 'error'>('idle')
 const aiError = ref('')
@@ -908,7 +930,6 @@ const readerAtBottom = computed(() => readerScrollPercent.value >= 0.99)
 const readerDisplayMode = ref<'markdown' | 'mindmap' | 'split' | 'html'>('markdown')
 const mindmapMotion = ref(true)
 const mindmapLayoutOverride = ref<'modules' | 'balanced' | 'clustered' | 'radial' | 'knowledge'>()
-const mindmapModuleLinked = ref(true)
 const mindmapModuleModeKey = 'moyue:mindmap-module-display-mode'
 const mindmapModuleMode = ref<'modules' | 'matrix'>(loadMindmapModuleMode())
 function loadMindmapModuleMode() {
@@ -969,6 +990,8 @@ const mindmapLayout = computed(() => {
   return currentMindmap.value?.children.some(node => node.detail === undefined) ? 'modules' : 'balanced'
 })
 const mindmapModuleLayout = computed(() => mindmapLayout.value === 'modules')
+const chapterIndexOpen = ref(true)
+const chapterIndexToggleLabel = computed(() => chapterIndexOpen.value ? '收起章节目录' : '展开章节目录')
 const mindmapMatrix = computed(() => mindmapModuleLayout.value && mindmapModuleMode.value === 'matrix')
 const mindmapModuleTitle = computed(() => fileNameOf(store.currentDocument?.path ?? '').replace(/\.(?:md|markdown|qmd)$/i, '') || store.currentDocument?.title || '')
 const mindmapClustered = computed(() => mindmapLayout.value === 'clustered')
@@ -1179,7 +1202,7 @@ function revealMindmapNode(path: string, focus = false, openTarget = false) {
 function selectMindmapNode(path: string) {
   mindmapSelectedPath.value = path
   const regionId = mindmapNodes.value.get(path)?.regionId
-  if (readerDisplayMode.value === 'split' && regionId && (!mindmapModuleLayout.value || mindmapModuleLinked.value)) focusHeading(regionId)
+  if (readerDisplayMode.value === 'split' && regionId) focusHeading(regionId)
 }
 function selectMindmapModuleChapter(path: string) {
   if (!mindmapMatrix.value) revealMindmapNode(path, false, true)
@@ -1188,16 +1211,8 @@ function selectMindmapModuleChapter(path: string) {
 function selectMindmapModuleSummary(path: string) {
   mindmapSelectedPath.value = path
 }
-function toggleMindmapModuleLink() {
-  if (readerDisplayMode.value !== 'split') {
-    mindmapModuleLinked.value = true
-    setReaderDisplayMode('split')
-  } else {
-    mindmapModuleLinked.value = !mindmapModuleLinked.value
-  }
-}
-watch([mindmapModuleLayout, mindmapModuleLinked, readerDisplayMode, () => store.activeHeadingId], ([modules, linked, mode, headingId]) => {
-  if (!modules || !linked || mode !== 'split' || !headingId) return
+watch([mindmapModuleLayout, readerDisplayMode, () => store.activeHeadingId], ([modules, mode, headingId]) => {
+  if (!modules || mode !== 'split' || !headingId) return
   if (headingIdForRegion(mindmapSelectedNode.value?.regionId ?? null) === headingId) return
   const regionId = store.currentDocument?.headings.find(heading => heading.id === headingId)?.regionId
   if (!regionId) return
@@ -1328,7 +1343,6 @@ function leaveMindmapDrag(event: DragEvent) {
 }
 watch(() => store.currentDocumentId, () => {
   mindmapLayoutOverride.value = undefined
-  mindmapModuleLinked.value = true
   mindmapEditDialog.value = undefined
   endMindmapDrag()
 })
@@ -1344,12 +1358,34 @@ function chooseMindmapMatch(path: string, focus = false) {
   if (focus) mindmapResultsOpen.value = false
   revealMindmapNode(path, focus)
 }
+function closeOutsideMindmapMenu(event: Event) {
+  if (!(event.target instanceof Node)) return
+  for (const menu of document.querySelectorAll<HTMLDetailsElement>('.reader-mindmap-heading > details[open]')) {
+    if (!menu.contains(event.target)) menu.open = false
+  }
+}
+function closeMindmapAction(event: MouseEvent) {
+  if (!(event.target instanceof Element)) return
+  const button = event.target.closest('button')
+  if (button && !button.closest('.reader-mindmap-search, .reader-mindmap-options')) {
+    button.closest('details')?.removeAttribute('open')
+  }
+}
 function onMindmapSearchFocusout(event: FocusEvent) {
   if (!(event.currentTarget instanceof HTMLElement) || !(event.relatedTarget instanceof Node)
     || !event.currentTarget.contains(event.relatedTarget)) mindmapResultsOpen.value = false
 }
 function closeMindmapResults(event: KeyboardEvent) {
-  if (!mindmapResultsOpen.value || !mindmapMatches.value.length || event.isComposing || event.keyCode === 229) return
+  if (!mindmapResultsOpen.value || !mindmapMatches.value.length) {
+    const menu = event.target instanceof Element && event.target.closest('details[open]')
+    if (menu) {
+      event.stopPropagation()
+      menu.removeAttribute('open')
+      menu.querySelector('summary')?.focus()
+    }
+    return
+  }
+  if (event.isComposing || event.keyCode === 229) return
   event.stopPropagation()
   mindmapSearchInput.value?.focus()
   mindmapResultsOpen.value = false
@@ -1585,8 +1621,11 @@ function openWebTab(address: string, title?: string) {
     notify('请输入有效的 HTTP 或 HTTPS 网址')
     return
   }
+  addWebTab(url, title ?? browserHost(url))
+}
+function addWebTab(url: string, title: string) {
   const id = `web-${++nextWebTabId}`
-  webTabs.value.push({ id, url, title: title ?? new URL(url).hostname })
+  webTabs.value.push({ id, url, title })
   activeWebTabId.value = id
 }
 function closeWebTab(id: string) {
@@ -1594,10 +1633,6 @@ function closeWebTab(id: string) {
   if (index === -1) return
   webTabs.value.splice(index, 1)
   if (activeWebTabId.value === id) activeWebTabId.value = (webTabs.value[index] ?? webTabs.value[index - 1])?.id
-}
-async function openWebAddress() {
-  const input = await promptAppText({ title: '打开网页', inputLabel: '网址', defaultValue: '', confirmLabel: '打开' })
-  if (input !== null) openWebTab(input)
 }
 function directoryOf(path: string) {
   const normalized = normalizedPath(path)
@@ -4228,7 +4263,7 @@ function reasoningLabel(value?: AiReasoning) {
   return ({ low: '低', medium: '中', high: '高' } as Record<string, string>)[value] ?? value
 }
 function resetKnowledgeReasoning() {
-  knowledgeReasoningIndex.value = 0
+  knowledgeReasoning.value = undefined
   knowledgeReasoningRangeRef.value?.focus()
 }
 async function loadKnowledgeReasoningLevels() {
@@ -5869,7 +5904,7 @@ async function reopenLastClosedTab() {
 
 function onTabOutsideClick(event: MouseEvent) {
   const target = event.target as HTMLElement | null
-  if (!target?.closest('.reader-tab-actions, .tab-list-popover, .tab-context-menu, .file-context-menu')) closeTabMenus()
+  if (!target?.closest('.reader-tab-tools, .reader-tab-actions, .tab-list-popover, .tab-context-menu, .file-context-menu')) closeTabMenus()
   if (!target?.closest('.editor-context-menu')) closeEditorContextMenu()
   document.querySelectorAll<HTMLDetailsElement>('.reader-more-menu[open], .library-more-menu[open]').forEach((menu) => {
     if (!target || !menu.contains(target)) menu.open = false
@@ -5928,6 +5963,8 @@ onMounted(() => {
   document.addEventListener('fullscreenchange', onFullscreenChange)
   document.addEventListener('click', onTabOutsideClick)
   document.addEventListener('pointerdown', onSelectionOutsidePointerDown, true)
+  document.addEventListener('pointerdown', closeOutsideMindmapMenu, true)
+  document.addEventListener('focusin', closeOutsideMindmapMenu, true)
 })
 onUnmounted(() => {
   mindmapClickGuard?.abort()
@@ -5940,6 +5977,8 @@ onUnmounted(() => {
   document.removeEventListener('fullscreenchange', onFullscreenChange)
   document.removeEventListener('click', onTabOutsideClick)
   document.removeEventListener('pointerdown', onSelectionOutsidePointerDown, true)
+  document.removeEventListener('pointerdown', closeOutsideMindmapMenu, true)
+  document.removeEventListener('focusin', closeOutsideMindmapMenu, true)
   stopFocusTimer()
   stopNativeFileDrop?.()
   stopNativeFileOpen?.()
@@ -7779,47 +7818,45 @@ async function requestFullscreen() {
                 <AppDropdown panel-class="knowledge-model-menu" position="tr" popup-container=".app-shell" focus-on-open @visible-change="openKnowledgeModelOptions">
                   <template #default="{ open }">
                     <button class="knowledge-model-trigger" type="button" :aria-label="`回答方式：${knowledgeUsesAi ? 'AI 回答' : '本地检索'}`" aria-haspopup="dialog" :aria-expanded="open" :disabled="aiBusy || voiceActive">
-                      <span>{{ knowledgeUsesAi ? aiSettings.model.trim() || 'AI 回答' : '本地检索' }}</span><small v-if="knowledgeUsesAi && knowledgeReasoningIndex">{{ reasoningLabel(knowledgeReasoning) }}</small><AppIcon name="chevron-up" :size="10" />
+                      <span>{{ knowledgeUsesAi ? aiSettings.model.trim() || 'AI 回答' : '本地检索' }}</span><small v-if="knowledgeUsesAi && knowledgeReasoning !== undefined">{{ typeof knowledgeReasoning === 'boolean' ? (knowledgeReasoning ? '思考开' : '思考关') : reasoningLabel(knowledgeReasoning) }}</small><AppIcon name="chevron-down" :size="11" />
                     </button>
                   </template>
                   <template #menu>
                     <section role="dialog" aria-label="回答方式与模型" class="knowledge-model-panel">
-                      <fieldset v-if="aiSettings.enabled" class="knowledge-reasoning-levels" aria-label="回答方式">
-                        <label><input v-model="knowledgeAnswerMode" type="radio" name="knowledge-answer-mode" value="local" /><span>本地检索</span></label>
-                        <label><input v-model="knowledgeAnswerMode" type="radio" name="knowledge-answer-mode" value="ai" /><span>AI 回答</span></label>
-                      </fieldset>
-                      <p v-if="!knowledgeUsesAi">在本机查找并展示相关摘录。</p>
-                      <button v-if="!aiSettings.enabled" class="text-button knowledge-configure-ai" type="button" @click="settingsTab = 'reading'; view = 'settings'">配置 AI 回答</button>
-                      <template v-else-if="knowledgeUsesAi">
-                        <div class="knowledge-model-selection">
-                          <div class="knowledge-model-meta"><span>回答模型</span><span>{{ aiSettings.provider === 'ollama' ? '本地 Ollama' : 'OpenAI 兼容接口' }}</span></div>
-                          <button v-if="!knowledgeModelEditing" ref="knowledgeModelNameRef" class="knowledge-model-name" type="button" data-submenu-trigger="true" :aria-label="`切换回答模型，当前 ${aiSettings.model.trim() || '未选择'}`" @click="editKnowledgeModel">
-                            <span :title="aiSettings.model.trim()">{{ aiSettings.model.trim() || '选择模型' }}</span><span class="knowledge-model-change">切换<AppIcon name="chevron-down" :size="9" /></span>
-                          </button>
-                          <div v-else ref="knowledgeModelEditorRef" class="knowledge-model-editor" tabindex="-1" @keydown.esc.stop.prevent="closeKnowledgeModelEditor">
-                            <div v-if="knowledgeModels.length" class="knowledge-model-list" role="group" aria-label="可用回答模型">
-                              <button v-for="model in knowledgeModels" :key="model" type="button" data-submenu-trigger="true" :aria-current="model === aiSettings.model.trim() ? 'true' : undefined" :title="model" @click="applyKnowledgeModel(model)">{{ model }}</button>
-                            </div>
-                            <p v-else role="status">{{ aiModelsBusy ? '正在读取模型列表…' : '没有可选模型，可手动输入名称。' }}</p>
-                            <div class="knowledge-model-edit">
-                              <input v-model="knowledgeModelDraft" aria-label="手动输入回答模型" placeholder="输入模型名称" autocomplete="off" spellcheck="false" @keydown.enter.stop.prevent="applyKnowledgeModel()" />
-                              <button class="knowledge-model-apply" type="button" data-submenu-trigger="true" :disabled="!knowledgeModelDraft.trim() || knowledgeModelDraft.trim() === aiSettings.model" @click="applyKnowledgeModel()">应用</button>
-                              <button class="knowledge-model-cancel" type="button" data-submenu-trigger="true" aria-label="取消切换模型" @click="closeKnowledgeModelEditor"><AppIcon name="close" :size="12" /></button>
-                            </div>
-                          </div>
+                      <div v-if="knowledgeModelEditing" ref="knowledgeModelEditorRef" class="knowledge-model-editor" tabindex="-1" @keydown.esc.stop.prevent="closeKnowledgeModelEditor">
+                        <button class="knowledge-model-back" type="button" data-submenu-trigger="true" @click="closeKnowledgeModelEditor"><AppIcon name="chevron-left" :size="12" />选择模型</button>
+                        <div v-if="knowledgeModels.length" class="knowledge-model-list" role="group" aria-label="可用回答模型">
+                          <button v-for="model in knowledgeModels" :key="model" type="button" data-submenu-trigger="true" :aria-current="model === aiSettings.model.trim() ? 'true' : undefined" :title="model" @click="applyKnowledgeModel(model)">{{ model }}</button>
                         </div>
-                        <div v-if="knowledgeReasoningLevels.some(level => typeof level === 'string')" class="knowledge-reasoning-slider">
-                          <div class="knowledge-reasoning-header">
-                            <label for="knowledge-reasoning-range">推理强度</label>
-                            <button class="knowledge-reasoning-reset" type="button" aria-label="恢复自动推理" data-submenu-trigger="true" :disabled="!knowledgeReasoningIndex" @click="resetKnowledgeReasoning"><AppIcon name="sync" :size="12" />恢复自动</button>
-                          </div>
-                          <input id="knowledge-reasoning-range" ref="knowledgeReasoningRangeRef" v-model.number="knowledgeReasoningIndex" type="range" min="0" :max="knowledgeReasoningLevels.length" step="1" :aria-valuetext="reasoningLabel(knowledgeReasoning)" :style="{ '--reasoning-progress': `${100 * knowledgeReasoningIndex / knowledgeReasoningLevels.length}%` }" />
-                          <div class="knowledge-reasoning-ticks"><button v-for="(level, index) in [undefined, ...knowledgeReasoningLevels]" :key="String(level)" type="button" tabindex="-1" :aria-pressed="index === knowledgeReasoningIndex" :style="{ insetInlineStart: `${100 * index / knowledgeReasoningLevels.length}%` }" data-submenu-trigger="true" @click="knowledgeReasoningIndex = index">{{ reasoningLabel(level) }}</button></div>
+                        <p v-else role="status">{{ aiModelsBusy ? '正在读取模型列表…' : '没有可选模型，可手动输入名称。' }}</p>
+                        <div class="knowledge-model-edit">
+                          <input v-model="knowledgeModelDraft" aria-label="手动输入回答模型" placeholder="输入模型名称" autocomplete="off" spellcheck="false" @keydown.enter.stop.prevent="applyKnowledgeModel()" />
+                          <button class="knowledge-model-apply" type="button" data-submenu-trigger="true" :disabled="!knowledgeModelDraft.trim() || knowledgeModelDraft.trim() === aiSettings.model" @click="applyKnowledgeModel()">应用</button>
+                        </div>
+                      </div>
+                      <fieldset v-else-if="aiSettings.enabled" class="knowledge-answer-options" aria-label="回答方式">
+                        <label><input v-model="knowledgeAnswerMode" type="radio" name="knowledge-answer-mode" value="local" /><AppIcon name="search" :size="16" /><span>本地检索<small>只查看匹配的原文</small></span><AppIcon name="check" :size="14" /></label>
+                        <label><input v-model="knowledgeAnswerMode" type="radio" name="knowledge-answer-mode" value="ai" /><AppIcon name="sparkle" :size="16" /><span>AI 回答<small>结合资料生成回答</small></span><AppIcon name="check" :size="14" /></label>
+                      </fieldset>
+                      <p v-if="!aiSettings.enabled">在本机查找并展示相关摘录。</p>
+                      <button v-if="!aiSettings.enabled" class="text-button knowledge-configure-ai" type="button" @click="settingsTab = 'reading'; view = 'settings'">配置 AI 回答</button>
+                      <template v-else-if="knowledgeUsesAi && !knowledgeModelEditing">
+                        <div class="knowledge-model-selection">
+                          <button ref="knowledgeModelNameRef" class="knowledge-model-name" type="button" data-submenu-trigger="true" :aria-label="`切换回答模型，当前 ${aiSettings.model.trim() || '未选择'}`" @click="editKnowledgeModel">
+                            <span class="knowledge-model-meta">模型<small>{{ aiSettings.provider === 'ollama' ? '本地 Ollama' : 'OpenAI 兼容接口' }}</small></span>
+                            <span class="knowledge-model-value" :title="aiSettings.model.trim()">{{ aiSettings.model.trim() || '选择模型' }}</span><span class="knowledge-model-change"><AppIcon name="chevron-right" :size="12" /></span>
+                          </button>
+                        </div>
+                        <div v-if="knowledgeReasoningLevels.length" class="knowledge-reasoning-slider">
+                          <ReasoningRange ref="knowledgeReasoningRangeRef" v-model="knowledgeReasoningIndex" :labels="knowledgeReasoningOptions.map(reasoningLabel)" v-slot="{ label }">
+                            <div class="knowledge-reasoning-header">
+                              <label for="knowledge-reasoning-range">{{ typeof knowledgeReasoningLevels[0] === 'boolean' ? '模型思考' : '推理强度' }}<strong>{{ label }}</strong></label>
+                              <button class="knowledge-reasoning-reset" type="button" aria-label="恢复自动推理" data-submenu-trigger="true" v-show="knowledgeReasoning !== undefined" @click="resetKnowledgeReasoning"><AppIcon name="sync" :size="12" />恢复自动</button>
+                            </div>
+                          </ReasoningRange>
+                          <div class="knowledge-reasoning-ticks"><button v-for="(level, index) in knowledgeReasoningOptions" :key="String(level)" type="button" tabindex="-1" :aria-pressed="index === knowledgeReasoningIndex" :style="{ insetInlineStart: `${100 * index / knowledgeReasoningLevels.length}%` }" data-submenu-trigger="true" @click="knowledgeReasoningIndex = index">{{ reasoningLabel(level) }}</button></div>
                           <p v-if="aiSettings.provider === 'openai-compatible'">可用档位取决于当前模型。</p>
                         </div>
-                        <fieldset v-else-if="knowledgeReasoningLevels.length" class="knowledge-reasoning-levels" aria-label="模型思考">
-                          <label v-for="level in [undefined, ...knowledgeReasoningLevels]" :key="String(level)"><input v-model="knowledgeReasoning" type="radio" name="knowledge-reasoning" :value="level" /><span>{{ reasoningLabel(level) }}</span></label>
-                        </fieldset>
                         <p v-else>{{ ollamaThinkingStatus === 'loading' ? '正在读取模型能力…' : ollamaThinkingStatus === 'failed' ? '暂时无法读取推理选项，使用模型默认设置。' : '此模型未提供可调整的推理选项。' }}</p>
                       </template>
                     </section>
@@ -8115,6 +8152,13 @@ async function requestFullscreen() {
                   @pointerenter="scheduleOutlinePanelPreview" @pointerleave="leaveOutlinePanel" @click="toggleOutlinePanel">
                   <AppIcon name="sidebar" :size="16" />
                 </button>
+                <div class="reader-tab-tools" role="group" aria-label="文档标签操作">
+                  <IconButton class="reader-new-tab" icon="plus" size="sm" label="打开新文档" :disabled="busyAction !== null" @click="openFile" />
+                  <div class="reader-tab-list-wrap">
+                    <IconButton class="reader-tab-list-trigger" icon="unordered-list" size="sm" :label="`查看全部标签（${store.openDocuments.length}）`"
+                      :aria-expanded="tabListOpen" :aria-controls="tabListOpen ? 'reader-tab-list' : undefined" @click.stop="toggleTabList" />
+                  </div>
+                </div>
                 <div ref="readerTabScroll" class="reader-tab-scroll" role="tablist" aria-label="已打开文档">
                   <div v-for="document in store.openDocuments" :key="document.id" class="reader-tab" :class="{ active: store.currentDocumentId === document.id }" role="tab" :aria-selected="store.currentDocumentId === document.id" :aria-label="`打开 ${tabLabel(document)}`" :title="`${tabLabel(document)}\n${document.path}`" tabindex="0" @click="chooseDocument(document.id)" @contextmenu.prevent="openTabContextMenu($event, document.id)" @keydown.shift.f10.prevent.stop="openTabContextMenu($event, document.id)" @auxclick="onTabAuxClick($event, document.id)" @keydown.enter="chooseDocument(document.id)" @keydown.space.prevent="chooseDocument(document.id)">
                     <span><AppIcon name="reader" :size="15" /></span>
@@ -8125,13 +8169,6 @@ async function requestFullscreen() {
                   </div>
                 </div>
                 <div class="reader-tab-actions">
-                  <div class="reader-tab-tools" role="group" aria-label="文档标签操作">
-                    <IconButton class="reader-new-tab" icon="plus" size="sm" label="打开新文档" :disabled="busyAction !== null" @click="openFile" />
-                    <div class="reader-tab-list-wrap">
-                      <IconButton class="reader-tab-list-trigger" icon="unordered-list" size="sm" :label="`查看全部标签（${store.openDocuments.length}）`"
-                        :aria-expanded="tabListOpen" :aria-controls="tabListOpen ? 'reader-tab-list' : undefined" @click.stop="toggleTabList" />
-                    </div>
-                  </div>
                   <button class="dual-document-toggle" type="button" :aria-pressed="dualDocumentMode" :disabled="store.openDocuments.length < 2" :title="store.openDocuments.length < 2 ? '先打开两篇 Markdown 文档' : dualDocumentMode ? '返回单文档' : '并排打开两篇 Markdown 文档'" @click="dualDocumentMode ? exitDualDocumentMode() : (dualDocumentMode = true)">
                     <span class="dual-document-mark" aria-hidden="true" />双文档
                   </button>
@@ -8182,7 +8219,7 @@ async function requestFullscreen() {
                     <FontPicker class="reader-toolbar-font-picker" compact label="正文字体" :model-value="store.readerSettings.fontFamily" :fallback-family="defaultTokens.reader.fontFamily" @update:model-value="store.updateSettings({ fontFamily: $event })" />
                     <AiWebMenu :previews="aiWebPreviews" @select="openAiWebModel" />
                     <WebResourcesMenu @select="site => openWebTab(site.url, site.name)" />
-                    <button type="button" @keydown.enter.stop @click="openWebAddress">打开网页</button>
+                    <button type="button" @keydown.enter.stop @click="addWebTab('', '新标签页')">打开网页</button>
                     <button v-if="(hasWebPreviews || readerDisplayMode === 'html') && readerSidebarAvailable" type="button" aria-controls="reader-sidebar"
                       :aria-expanded="!outlinePanelCollapsed && leftPanelTab === 'outline'"
                       :class="{ active: !outlinePanelCollapsed && leftPanelTab === 'outline' }"
@@ -8287,36 +8324,9 @@ async function requestFullscreen() {
                 <div v-if="readerDisplayMode === 'mindmap' || readerDisplayMode === 'split'" ref="mindmapPanel" class="reader-mindmap"
                   @dragstart="startMindmapDrag" @dragover="overMindmapDrag" @drop="dropMindmapNode" @dragend="endMindmapDrag" @dragleave="leaveMindmapDrag">
                   <Teleport defer to="#reader-mindmap-toolbar" :disabled="readerDisplayMode !== 'mindmap'">
-                  <div class="reader-mindmap-heading" :class="{ 'has-mindmap-controls': !mindmapKnowledgeLayout }" @focusout="onMindmapSearchFocusout" @keydown.esc="closeMindmapResults">
-                    <div v-if="!mindmapModuleLayout" class="reader-mindmap-title-row">
-                      <AppIcon v-if="!mindmapKnowledgeLayout" name="components" :size="16" />
-                      <h2>{{ mindmapKnowledgeLayout ? '知识关系图' : mindmapModuleLayout ? '模块导图' : '章节脉络' }}</h2>
-                    </div>
-                    <div v-if="!mindmapKnowledgeLayout && currentMindmap?.children.length" class="reader-mindmap-tools" role="group" aria-label="导图导航">
-                      <div v-if="!mindmapModuleLayout" class="reader-mindmap-search">
-                        <Input ref="mindmapSearchInput" v-model="mindmapQuery" size="small" placeholder="搜索节点" :input-attrs="{ 'aria-label': '搜索节点' }" @focus="mindmapResultsOpen = true" @click="mindmapResultsOpen = true" @update:model-value="mindmapResultsOpen = true" @keydown.enter="onMindmapSearchEnter" />
-                        <Button size="small" type="text" aria-label="上一个匹配节点" :disabled="!mindmapMatches.length" @click="navigateMindmapMatches(-1)"><AppIcon name="chevron-up" :size="14" /></Button>
-                        <Button size="small" type="text" aria-label="下一个匹配节点" :disabled="!mindmapMatches.length" @click="navigateMindmapMatches(1)"><AppIcon name="chevron-down" :size="14" /></Button>
-                        <small v-if="mindmapQuery.trim()" role="status">{{ mindmapMatchIndex >= 0 ? `${mindmapMatchIndex + 1} / ${mindmapMatches.length}` : mindmapMatches.length ? `${mindmapMatches.length} 个匹配` : '无匹配节点' }}</small>
-                      </div>
-                      <div v-if="!mindmapMatrix" class="reader-mindmap-actions">
-                        <Button size="small" type="primary" :disabled="!mindmapSelectedNode?.regionId" @click="jumpFromMindmapToSource">定位原文</Button>
-                        <Button size="small" type="text" :disabled="!mindmapFocusedPath && (!mindmapSelectedNode || mindmapSelectedPath === '0')" @click="focusMindmapBranch">{{ mindmapFocusedPath ? '退出聚焦' : '聚焦分支' }}</Button>
-                        <Button size="small" type="text" @click="centerMindmap">{{ mindmapOverview ? '回到总览' : '回到中心' }}</Button>
-                      </div>
-                    </div>
-                    <div v-if="mindmapFlowcharts.length" class="reader-mindmap-flows">
-                      <Button v-for="(chart, index) in mindmapFlowcharts" :key="chart.region.id" size="small" type="secondary" @click="openViewer(chart.region, true)">
-                        {{ mindmapFlowcharts.length === 1 ? '播放数据流' : `播放数据流 ${index + 1}${chart.heading ? ` · ${chart.heading}` : ''}` }}
-                      </Button>
-                    </div>
-                    <div class="reader-mindmap-options">
-                      <template v-if="mindmapOverview && mindmapChapterPaths.length">
-                        <Button type="text" size="small" aria-label="上一章" :disabled="mindmapChapterIndex < 1" @click="stepMindmapChapter(-1)"><AppIcon name="chevron-left" :size="15" /></Button>
-                        <span v-if="mindmapChapterIndex >= 0" class="reader-mindmap-chapter-position" aria-live="polite">{{ mindmapChapterIndex + 1 }} / {{ mindmapChapterPaths.length }}</span>
-                        <Button type="text" size="small" aria-label="下一章" :disabled="mindmapChapterIndex >= mindmapChapterPaths.length - 1" @click="stepMindmapChapter(1)"><AppIcon name="chevron-right" :size="15" /></Button>
-                      </template>
-                      <select v-if="store.currentDocument" class="reader-mindmap-layout" aria-label="导图布局" :value="mindmapModuleLayout ? mindmapModuleMode : mindmapLayout" @change="changeMindmapLayout">
+                  <div class="reader-mindmap-heading has-mindmap-controls" @focusout="onMindmapSearchFocusout" @keydown.esc="closeMindmapResults">
+                    <label v-if="store.currentDocument" class="mindmap-layout-picker">
+                      <select class="reader-mindmap-layout" aria-label="导图布局" :value="mindmapModuleLayout ? mindmapModuleMode : mindmapLayout" @change="changeMindmapLayout">
                         <option value="clustered">主题簇地图</option>
                         <option value="radial">放射总览</option>
                         <option value="balanced">左右布局</option>
@@ -8324,43 +8334,82 @@ async function requestFullscreen() {
                         <option value="modules" :disabled="!mindmapChapterPaths.length">模块聚合</option>
                         <option value="matrix" :disabled="!mindmapChapterPaths.length">矩阵</option>
                       </select>
-                      <Button v-if="readerDisplayMode === 'mindmap' && mindmapLayout === 'balanced' && currentMindmap?.children.length" type="text" size="small" :aria-pressed="mindmapMotion" @click="mindmapMotion = !mindmapMotion">路径淡入</Button>
-                      <Popover v-if="!mindmapKnowledgeLayout && currentMindmap?.children.length" trigger="click" placement="bottomRight" content="拖动空白处可移动画布，拖动标题可调整同级顺序，按住 Shift 从标题上拖动可移动画布。单击标题可使用节点操作，点击加减号操作一层，点击双箭头操作整个分支。">
-                        <Button type="text" size="small" aria-label="导图操作说明"><AppIcon name="info" :size="16" /></Button>
-                      </Popover>
-                      <details v-if="mindmapMatrix" class="reader-mindmap-canvas-actions">
-                        <summary>画布操作</summary>
-                        <div class="reader-mindmap-canvas-actions-menu" @click="($event.currentTarget as HTMLElement).closest('details')?.removeAttribute('open')">
-                          <Button size="small" type="text" :disabled="!mindmapFocusedPath && (!mindmapSelectedNode || mindmapSelectedPath === '0')" @click="focusMindmapBranch">{{ mindmapFocusedPath ? '退出聚焦' : '聚焦分支' }}</Button>
-                          <Button size="small" type="text" @click="centerMindmap">回到中心</Button>
+                      <AppIcon name="chevron-down" :size="11" />
+                    </label>
+                    <button v-if="mindmapModuleLayout && !mindmapMatrix && currentMindmap" type="button" class="chapter-index-toggle"
+                      :aria-expanded="chapterIndexOpen" :aria-label="chapterIndexToggleLabel" :title="chapterIndexToggleLabel"
+                      @click="chapterIndexOpen = !chapterIndexOpen">
+                      <AppIcon name="sidebar" :size="18" />
+                    </button>
+                    <details name="mindmap-tools" class="reader-mindmap-canvas-actions">
+                      <summary><AppIcon name="components" :size="15" />画布操作<AppIcon name="chevron-down" :size="11" /></summary>
+                      <div class="reader-mindmap-menu" :class="{ 'module-canvas-menu': mindmapModuleLayout }" @click="closeMindmapAction">
+                        <div class="reader-mindmap-options">
+                          <template v-if="mindmapOverview && mindmapChapterPaths.length">
+                            <Button type="text" size="small" aria-label="上一章" :disabled="mindmapChapterIndex < 1" @click="stepMindmapChapter(-1)"><AppIcon name="chevron-left" :size="15" /></Button>
+                            <span v-if="mindmapChapterIndex >= 0" class="reader-mindmap-chapter-position" aria-live="polite">{{ mindmapChapterIndex + 1 }} / {{ mindmapChapterPaths.length }}</span>
+                            <Button type="text" size="small" aria-label="下一章" :disabled="mindmapChapterIndex >= mindmapChapterPaths.length - 1" @click="stepMindmapChapter(1)"><AppIcon name="chevron-right" :size="15" /></Button>
+                          </template>
+                          <Button v-if="readerDisplayMode === 'mindmap' && mindmapLayout === 'balanced' && currentMindmap?.children.length" type="text" size="small" :aria-pressed="mindmapMotion" @click="mindmapMotion = !mindmapMotion">路径淡入</Button>
+                          <Popover v-if="!mindmapKnowledgeLayout && currentMindmap?.children.length" trigger="click" placement="bottomRight" content="拖动空白处可移动画布，拖动标题可调整同级顺序，按住 Shift 从标题上拖动可移动画布。单击标题可使用节点操作，点击加减号操作一层，点击双箭头操作整个分支。">
+                            <Button type="text" size="small" aria-label="导图操作说明"><AppIcon name="info" :size="16" /><span v-if="mindmapModuleLayout">操作说明</span></Button>
+                          </Popover>
+                          <span v-if="mindmapKnowledgeLayout">选择概念查看关联和原文。</span>
+                          <span v-else-if="!currentMindmap?.children.length">暂无可操作的节点</span>
                         </div>
-                      </details>
-                    </div>
-                    <div v-if="mindmapModuleLayout" id="mindmap-module-controls"></div>
-                    <div v-if="!mindmapKnowledgeLayout && (!mindmapMatrix || mindmapCanAdd || mindmapEditSection)" class="reader-mindmap-edit-actions" role="group" aria-label="节点编辑">
-                      <span v-if="!mindmapMatrix" class="reader-mindmap-edit-label">当前节点</span>
-                      <span v-if="!mindmapMatrix" class="reader-mindmap-edit-target" :title="mindmapSelectedNode?.label || store.currentDocument?.title">{{ mindmapEditPath === '0' ? '整篇文档' : mindmapSelectedNode?.label || store.currentDocument?.title }}</span>
-                      <div v-if="!mindmapModuleLayout || mindmapCanAdd || mindmapEditSection" class="reader-mindmap-edit-controls">
-                        <Button size="small" :disabled="!mindmapCanAdd || mindmapEditBlocked" @click="beginMindmapEdit('add')">新增子节点</Button>
-                        <Button size="small" :disabled="!mindmapEditSection || mindmapEditBlocked" @click="beginMindmapEdit('rename')">改名</Button>
-                        <Button size="small" :disabled="!mindmapPreviousSibling || mindmapEditBlocked" @click="moveMindmapNode(mindmapPreviousSibling, false)">上移</Button>
-                        <Button size="small" :disabled="!mindmapNextSibling || mindmapEditBlocked" @click="moveMindmapNode(mindmapNextSibling, true)">下移</Button>
-                        <Button size="small" status="danger" :disabled="!mindmapEditSection || mindmapEditPath === '0' || mindmapEditBlocked" @click="beginMindmapEdit('delete')">删除节点</Button>
+                        <div v-if="!mindmapKnowledgeLayout && currentMindmap?.children.length" class="reader-mindmap-tools" role="group" aria-label="导图导航">
+                          <div v-if="!mindmapModuleLayout" class="reader-mindmap-search">
+                            <Input ref="mindmapSearchInput" v-model="mindmapQuery" size="small" placeholder="搜索节点" :input-attrs="{ 'aria-label': '搜索节点' }" @focus="mindmapResultsOpen = true" @click="mindmapResultsOpen = true" @update:model-value="mindmapResultsOpen = true" @keydown.enter="onMindmapSearchEnter" />
+                            <Button size="small" type="text" aria-label="上一个匹配节点" :disabled="!mindmapMatches.length" @click="navigateMindmapMatches(-1)"><AppIcon name="chevron-up" :size="14" /></Button>
+                            <Button size="small" type="text" aria-label="下一个匹配节点" :disabled="!mindmapMatches.length" @click="navigateMindmapMatches(1)"><AppIcon name="chevron-down" :size="14" /></Button>
+                            <small v-if="mindmapQuery.trim()" role="status">{{ mindmapMatchIndex >= 0 ? `${mindmapMatchIndex + 1} / ${mindmapMatches.length}` : mindmapMatches.length ? `${mindmapMatches.length} 个匹配` : '无匹配节点' }}</small>
+                          </div>
+                          <div class="reader-mindmap-actions">
+                            <Button v-if="!mindmapMatrix" size="small" :type="mindmapModuleLayout ? 'text' : 'primary'" :disabled="!mindmapSelectedNode?.regionId" @click="jumpFromMindmapToSource"><AppIcon v-if="mindmapModuleLayout" name="note" :size="16" />定位原文</Button>
+                            <Button size="small" type="text" :disabled="!mindmapFocusedPath && (!mindmapSelectedNode || mindmapSelectedPath === '0')" @click="focusMindmapBranch"><AppIcon v-if="mindmapModuleLayout" :name="mindmapFocusedPath ? 'fit' : 'expand'" :size="16" />{{ mindmapFocusedPath ? '退出聚焦' : '聚焦分支' }}</Button>
+                            <Button size="small" type="text" @click="centerMindmap"><AppIcon v-if="mindmapModuleLayout" name="focus" :size="16" />{{ mindmapOverview ? '回到总览' : '回到中心' }}</Button>
+                          </div>
+                        </div>
+                        <ul v-if="!mindmapModuleLayout && !mindmapKnowledgeLayout && mindmapResultsOpen && mindmapMatches.length" class="reader-mindmap-results" aria-label="节点搜索结果">
+                          <li v-for="path in mindmapMatches" :key="path">
+                            <button type="button" :aria-current="path === mindmapSelectedPath ? 'true' : undefined" @click="chooseMindmapMatch(path, true)">{{ mindmapResultLabel(path) }}</button>
+                          </li>
+                        </ul>
+                        <div v-if="mindmapFlowcharts.length" class="reader-mindmap-flows">
+                          <Button v-for="(chart, index) in mindmapFlowcharts" :key="chart.region.id" size="small" :type="mindmapModuleLayout ? 'text' : 'secondary'" @click="openViewer(chart.region, true)">
+                            <AppIcon v-if="mindmapModuleLayout" name="components" :size="16" />
+                            {{ mindmapFlowcharts.length === 1 ? '播放数据流' : `播放数据流 ${index + 1}${chart.heading ? ` · ${chart.heading}` : ''}` }}
+                          </Button>
+                        </div>
                       </div>
-                      <small v-if="mindmapSelectedPath && mindmapSelectedNode?.detail === undefined && !mindmapSections" role="status">当前导图的章节无法与 Markdown 原文逐一对应</small>
+                    </details>
+                    <div class="reader-mindmap-title-row" :title="mindmapModuleTitle">
+                      <AppIcon name="file" :size="18" />
+                      <h2>{{ mindmapModuleTitle }}</h2>
                     </div>
-                    <ul v-if="!mindmapModuleLayout && !mindmapKnowledgeLayout && mindmapResultsOpen && mindmapMatches.length" class="reader-mindmap-results" aria-label="节点搜索结果">
-                      <li v-for="path in mindmapMatches" :key="path">
-                        <button type="button" :aria-current="path === mindmapSelectedPath ? 'true' : undefined" @click="chooseMindmapMatch(path, true)">{{ mindmapResultLabel(path) }}</button>
-                      </li>
-                    </ul>
+                    <details name="mindmap-tools" class="reader-mindmap-node-actions" @click="closeMindmapAction">
+                      <summary><AppIcon name="edit" :size="15" />节点编辑<AppIcon name="chevron-down" :size="11" /></summary>
+                      <div v-if="mindmapKnowledgeLayout" class="reader-mindmap-menu">知识关系图仅供查看</div>
+                      <div v-else class="reader-mindmap-menu reader-mindmap-edit-actions" role="group" aria-label="节点编辑">
+                        <span class="reader-mindmap-edit-label">当前节点</span>
+                        <span class="reader-mindmap-edit-target" :title="mindmapSelectedNode?.label || store.currentDocument?.title">{{ mindmapEditPath === '0' ? '整篇文档' : mindmapSelectedNode?.label || store.currentDocument?.title }}</span>
+                        <div v-if="!mindmapModuleLayout || mindmapCanAdd || mindmapEditSection" class="reader-mindmap-edit-controls">
+                          <Button type="text" size="small" :disabled="!mindmapCanAdd || mindmapEditBlocked" @click="beginMindmapEdit('add')"><AppIcon name="plus" :size="14" />新增子节点</Button>
+                          <Button type="text" size="small" :disabled="!mindmapEditSection || mindmapEditBlocked" @click="beginMindmapEdit('rename')"><AppIcon name="edit" :size="14" />改名</Button>
+                          <Button type="text" size="small" :disabled="!mindmapPreviousSibling || mindmapEditBlocked" @click="moveMindmapNode(mindmapPreviousSibling, false)"><AppIcon name="arrow-up" :size="14" />上移</Button>
+                          <Button type="text" size="small" :disabled="!mindmapNextSibling || mindmapEditBlocked" @click="moveMindmapNode(mindmapNextSibling, true)"><AppIcon name="arrow-down" :size="14" />下移</Button>
+                          <Button type="text" size="small" status="danger" :disabled="!mindmapEditSection || mindmapEditPath === '0' || mindmapEditBlocked" @click="beginMindmapEdit('delete')"><AppIcon name="trash" :size="14" />删除节点</Button>
+                        </div>
+                        <small v-if="mindmapSelectedPath && mindmapSelectedNode?.detail === undefined && !mindmapSections" role="status">当前导图的章节无法与 Markdown 原文逐一对应</small>
+                      </div>
+                    </details>
                   </div>
                   </Teleport>
                   <div v-if="mindmapModuleLayout && currentMindmap"
                     :ref="readerDisplayMode === 'split' ? 'splitMindmapViewport' : undefined"
                     :class="{ 'reader-split-mindmap-scroll': readerDisplayMode === 'split' }" v-on="mindmapPanEvents">
-                    <MindmapModules :node="currentMindmap" :mode="mindmapModuleMode" :selected="mindmapSelectedPath" :title="mindmapModuleTitle" :split="readerDisplayMode === 'split'" :linked="mindmapModuleLinked" :expanded="mindmapExpanded.has('0')" :resolve-url="resolveMindmapUrl"
-                      @select-chapter="selectMindmapModuleChapter" @select-summary="selectMindmapModuleSummary" @toggle-link="toggleMindmapModuleLink"
+                    <MindmapModules :index-collapsed="!chapterIndexOpen" :node="currentMindmap" :mode="mindmapModuleMode" :selected="mindmapSelectedPath" :title="mindmapModuleTitle" :split="readerDisplayMode === 'split'" :expanded="mindmapExpanded.has('0')" :resolve-url="resolveMindmapUrl"
+                      @select-chapter="selectMindmapModuleChapter" @select-summary="selectMindmapModuleSummary"
                       @jump-to-source="focusHeading" @open-link="openExternalLink" @open-image="openDocumentImage"
                       v-slot="{ positions, title, range, matrix, summaryPanel, matrixExpanded, setMatrixExpanded, matrixChapterControls }">
                       <TreeDiagram :node="currentMindmap" root horizontal :root-title="title" :module-positions="positions" :module-range="range" :module-matrix="matrix" node-path="0"
@@ -8552,16 +8601,20 @@ async function requestFullscreen() {
     <WebPreviewDock v-if="webTabs.length || hasWebPreviews" v-show="hasWebPreviews" :columns="!activeWebTabId && visibleAiWebPreviews.length === 2 ? 2 : 1"
       @resize-content="webPreviewContentWidth = $event">
       <template #toolbar>
-        <div v-if="webTabs.length" class="ai-web-switcher">
-          <div class="ai-web-tabs" role="group" aria-label="浏览器标签">
-            <div v-for="tab in webTabs" :key="tab.id" class="ai-web-tab" :class="{ active: tab.id === activeWebTabId }">
+        <div v-if="webTabs.length" class="ai-web-switcher browser-strip">
+          <div ref="browserTabs" class="ai-web-tabs" role="group" aria-label="浏览器标签">
+            <div v-for="tab in webTabs" :key="tab.id" class="ai-web-tab" @auxclick.middle.prevent="closeWebTab(tab.id)" :class="{ active: tab.id === activeWebTabId }">
               <button type="button" class="web-tab-title" :aria-pressed="tab.id === activeWebTabId" :title="tab.title"
-                @keydown.enter.stop @click="activeWebTabId = tab.id">{{ tab.title }}</button>
+                @keydown.enter.stop @click="activeWebTabId = tab.id">
+                <img v-if="browserTabLogo(tab.url)" :src="browserTabLogo(tab.url)" width="15" height="15" alt="" />
+                <AppIcon v-else name="globe" :size="15" />
+                <span>{{ tab.title }}</span>
+              </button>
               <button type="button" class="ai-web-tab-close" :aria-label="`关闭 ${tab.title}`"
                 @keydown.enter.stop @click="closeWebTab(tab.id)"><AppIcon name="close" :size="12" /></button>
             </div>
           </div>
-          <button type="button" aria-label="新建网页标签" title="新建网页标签" @keydown.enter.stop @click="openWebAddress"><AppIcon name="plus" :size="15" /></button>
+          <button type="button" class="browser-add" aria-label="新建网页标签" title="新建网页标签" @keydown.enter.stop @click="addWebTab('', '新标签页')"><AppIcon name="plus" :size="15" /></button>
           <button v-if="activeWebTabId && aiWebPreviews.length" type="button" @keydown.enter.stop @click="activeWebTabId = undefined">AI 会话</button>
         </div>
         <div v-if="!activeWebTabId" class="ai-web-switcher">
@@ -8585,7 +8638,7 @@ async function requestFullscreen() {
         </div>
       </template>
       <WebPreviewPanel v-for="tab in webTabs" :key="tab.id" :url="tab.url" :session="tab.id" :active="hasWebPreviews && tab.id === activeWebTabId"
-        @close="closeWebTab(tab.id)" @navigate="tab.url = $event" @page-title="tab.title = $event" @open-web="openWebTab" @external="openPreviewInBrowser" />
+        @close="closeWebTab(tab.id)" @navigate="tab.url = $event; tab.title = browserHost($event)" @page-title="tab.title = $event" @open-web="openWebTab" @external="openPreviewInBrowser" />
       <template v-if="hasWebPreviews && !activeWebTabId">
         <WebPreviewPanel v-for="preview in visibleAiWebPreviews" :key="preview.id"
           :url="preview.url" :session="preview.id" :name="preview.name" :layout-key="aiWebLayoutKey" :compact="visibleAiWebPreviews.length > 1" ai
@@ -8688,6 +8741,7 @@ async function requestFullscreen() {
           <div class="viewer-actions">
             <Button v-if="viewer.type === 'mermaid' && viewerTab === 'preview'" class="viewer-fit-button" type="text" size="small" title="适应窗口" @click="fitViewer"><template #icon><AppIcon name="fit" :size="13" /></template>适应</Button>
             <template v-if="viewer.type === 'image' && viewerImageNaturalSize.width">
+              <Button class="viewer-fit-button" type="text" size="small" title="原始像素，双击图片可切换放大与原始像素" @click="fitViewerImage('native')">1:1</Button>
               <Button class="viewer-fit-button" type="text" size="small" @click="fitViewerImage('width')">适应宽度</Button>
               <Button class="viewer-fit-button" type="text" size="small" @click="fitViewerImage('whole')">看全图</Button>
             </template>
@@ -8772,6 +8826,23 @@ async function requestFullscreen() {
 .ai-web-switcher button:disabled { opacity: .45; }
 .ai-web-tab-name { display: flex; align-items: center; gap: 5px; }
 .ai-web-tab-name img { border-radius: 3px; object-fit: contain; }
-.web-tab-title { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
+@media (hover: hover) {
+  .browser-strip .ai-web-tab:not(.active):hover { background: color-mix(in srgb, var(--surface) 60%, transparent); }
+}
+.browser-strip { flex-wrap: nowrap; align-items: center; gap: 5px; padding: 5px 7px 0; border-bottom: 0; background: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
+.browser-strip .ai-web-tabs { flex: 0 1 auto; gap: 2px; scrollbar-width: none; }
+.browser-strip .ai-web-tabs::-webkit-scrollbar { display: none; }
+.browser-strip .ai-web-tab { position: relative; flex: 0 1 202px; min-width: 88px; width: 202px; height: 34px; border: 0; border-radius: 10px 10px 0 0; padding: 0 6px 0 10px; }
+.browser-strip .ai-web-tab.active { background: var(--surface); }
+.browser-strip .ai-web-tab:not(.active) + .ai-web-tab:not(.active)::before { content: ''; position: absolute; left: -1px; height: 16px; width: 1px; background: var(--border); }
+.browser-strip .web-tab-title { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; padding: 0; height: 100%; color: var(--muted); }
+.browser-strip .web-tab-title:hover:not(:disabled) { background: transparent; }
+.browser-strip .active .web-tab-title { font-weight: 600; color: var(--ink); }
+.web-tab-title img { flex: none; border-radius: 3px; object-fit: contain; }
+.web-tab-title span { overflow: hidden; text-overflow: ellipsis; }
+.browser-strip .ai-web-tab .ai-web-tab-close, .browser-strip .browser-add { display: grid; flex: none; place-items: center; width: 22px; height: 22px; min-height: 0; padding: 0; border-radius: 50%; }
+.browser-strip .browser-add { width: 28px; height: 28px; }
+.browser-strip > button { flex: none; margin-bottom: 3px; }
+.browser-strip button:is(.browser-add, .ai-web-tab-close):hover { background: color-mix(in srgb, var(--ink) 11%, transparent); }
 .ai-web-switcher .ai-web-tab-close { display: grid; place-items: center; padding-inline: 5px; color: var(--muted); }
 </style>

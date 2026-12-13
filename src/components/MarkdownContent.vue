@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
+import { pinTableHeader } from './pinTableHeader'
 import type { AiWebModel } from '../aiWebModels'
 import { renderMarkdownFragment } from '../markdown/fragment'
 import type { MarkdownUrlResolver } from '../markdown/shared'
@@ -31,6 +32,15 @@ watch(() => [props.codeRegion, props.themeMode, codeFolded.value] as const, asyn
   const html = await highlightCode(region.textContent, String(region.metadata?.language ?? 'text'), mode)
   if (current) highlighted.value = html
 }, { immediate: true })
+
+watch([root, content], ([element, html], _, onCleanup) => {
+  if (!element || !html.includes('<table')) return
+  const viewport = element.closest('.editor-preview-scroll, .mindmap-matrix-detail-scroll, .reader-viewport, .tree-summary-scroll')
+  // The tree popover scrolls in both directions and supports native sticky.
+  if (!viewport || viewport.matches('.tree-summary-scroll')) return
+  const cleanups = Array.from(element.querySelectorAll('table'), table => pinTableHeader(table, viewport))
+  onCleanup(() => cleanups.forEach(dispose => dispose?.()))
+}, { flush: 'post' })
 
 watch([root, content], ([element]) => {
   if (!props.previewImages || !element) return

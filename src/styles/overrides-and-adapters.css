@@ -1370,7 +1370,7 @@ a:active > .app-icon-vector { transform: scale(.92); }
 /* The editor draws document selection. Only the focused cell draws its own selection. */
 .live-table-widget::selection,
 .live-table-widget :not(textarea:focus)::selection { background: transparent; }
-.live-table-widget table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.live-table-widget table { width: 100%; border-collapse: separate; table-layout: auto; }
 .live-table-widget th, .live-table-widget td { padding: 6px; border: 1px solid var(--border); min-width: 100px; }
 .live-table-widget th { background: color-mix(in srgb, var(--accent) 6%, transparent); }
 .live-table-cell-editor { display: grid; }
@@ -2842,10 +2842,10 @@ a:active > .app-icon-vector { transform: scale(.92); }
 }
 .rail-item:hover,
 .rail-item.active {
-  border-color: color-mix(in srgb, var(--accent) 28%, var(--border));
-  background: color-mix(in srgb, var(--accent) 13%, var(--surface));
+  border-color: transparent;
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
   color: var(--accent);
-  box-shadow: 0 3px 11px color-mix(in srgb, var(--accent) 14%, transparent);
+  box-shadow: none;
 }
 .rail-item:hover { transform: translateY(-1px); }
 .rail-item:hover:not(.active) {
@@ -3356,6 +3356,7 @@ html:has(.reader-page), body:has(.reader-page), #app:has(.reader-page) { min-wid
 
 /* Data tables: give descriptive columns room, while keeping status columns quiet. */
 .app-shell .reader-content .table-region .table-scroll {
+  margin-block: 0 !important;
   max-width: 100%;
   overflow-x: auto;
   overscroll-behavior-inline: contain;
@@ -3363,76 +3364,6 @@ html:has(.reader-page), body:has(.reader-page), #app:has(.reader-page) { min-wid
 .app-shell .reader-content .table-region .table-scroll > table {
   min-width: 640px;
 }
-.app-shell .reader-content .table-region .table-scroll :is(th, td) {
-  vertical-align: top;
-  line-height: 1.55;
-  overflow-wrap: anywhere;
-}
-.app-shell .reader-content .table-region .table-scroll[data-table-columns="5"] > table {
-  width: 100%;
-  min-width: 760px;
-  table-layout: fixed;
-}
-.app-shell .reader-content .table-region .table-scroll[data-table-columns="5"] :is(th, td):nth-child(1) { width: 20%; }
-.app-shell .reader-content .table-region .table-scroll[data-table-columns="5"] :is(th, td):nth-child(2) { width: 34%; }
-.app-shell .reader-content .table-region .table-scroll[data-table-columns="5"] :is(th, td):nth-child(3) { width: 22%; }
-.app-shell .reader-content .table-region .table-scroll[data-table-columns="5"] :is(th, td):nth-child(4) { width: 14%; }
-.app-shell .reader-content .table-region .table-scroll[data-table-columns="5"] :is(th, td):nth-child(5) { width: 10%; }
-.app-shell .reader-content .table-region .table-scroll[data-table-columns="5"] td:first-child {
-  font-weight: 650;
-}
-.app-shell .reader-content .table-region .table-scroll[data-table-columns="5"] td:nth-child(4),
-.app-shell .reader-content .table-region .table-scroll[data-table-columns="5"] td:nth-child(5) {
-  color: var(--muted);
-}
-
-/* Keep the independent view readable when a wide table is opened from the reader. */
-.viewer-stage .table-viewer > .table-scroll[data-table-columns="5"] > table {
-  min-width: 760px;
-  table-layout: fixed;
-}
-.viewer-stage .table-viewer > .table-scroll[data-table-columns="5"] :is(th, td):nth-child(1) { width: 20%; }
-.viewer-stage .table-viewer > .table-scroll[data-table-columns="5"] :is(th, td):nth-child(2) { width: 34%; }
-.viewer-stage .table-viewer > .table-scroll[data-table-columns="5"] :is(th, td):nth-child(3) { width: 22%; }
-.viewer-stage .table-viewer > .table-scroll[data-table-columns="5"] :is(th, td):nth-child(4) { width: 14%; }
-.viewer-stage .table-viewer > .table-scroll[data-table-columns="5"] :is(th, td):nth-child(5) { width: 10%; }
-.viewer-stage .table-viewer > .table-scroll[data-table-columns="5"] :is(th, td) {
-  vertical-align: top;
-  line-height: 1.55;
-  overflow-wrap: anywhere;
-}
-
-/* Independent tables use the same stable columns and sticky header as matrix details. */
-.viewer-stage .table-viewer > .table-scroll {
-  overflow: visible !important;
-}
-.viewer-stage .table-viewer > .table-scroll > table {
-  width: max(100%, 860px);
-  min-width: 860px;
-  table-layout: fixed;
-}
-.viewer-stage .table-viewer > .table-scroll :is(th, td) {
-  min-width: 110px;
-  white-space: normal;
-  vertical-align: top;
-  overflow-wrap: anywhere;
-}
-.viewer-stage .table-viewer > .table-scroll :is(th, td):nth-child(1) {
-  width: 180px !important;
-  min-width: 180px !important;
-}
-.viewer-stage .table-viewer > .table-scroll :is(th, td):nth-child(2) { min-width: 260px; }
-.viewer-stage .table-viewer > .table-scroll :is(th, td):nth-child(3) { min-width: 220px; }
-.viewer-stage .table-viewer > .table-scroll :is(th, td):nth-child(4) { min-width: 160px; }
-.viewer-stage .table-viewer > .table-scroll :is(th, td):nth-child(5) { min-width: 100px; }
-.viewer-stage .table-viewer > .table-scroll thead th {
-  position: sticky !important;
-  top: 0 !important;
-  z-index: 2;
-  background: color-mix(in srgb, var(--surface-raised) 96%, var(--accent));
-  box-shadow: 0 2px 8px color-mix(in srgb, var(--ink) 12%, transparent);
-}
-
 /* Remove glass-layer softness from the main reading chrome. Text stays at normal weight. */
 .app-shell :is(.global-nav, .topbar, .reader-tabbar, .outline-panel, .context-panel, .focus-sidebar, .editor-toolbar, .editor-outline) {
   -webkit-backdrop-filter: none !important;
@@ -3732,15 +3663,14 @@ body .app-shell.is-editor-studio .reader-layout {
 
 .app-shell .reader-viewport.reader-mindmap-scroll,
 #reader-mindmap-toolbar {
-  width: calc(100% - 16px);
+  width: 100%;
   margin-inline: auto;
 }
 
 .app-shell .reader-viewport.reader-mindmap-scroll {
-  margin-bottom: 8px;
-  border-top: 0;
-  border-start-start-radius: 0;
-  border-start-end-radius: 0;
+  margin-bottom: 0;
+  border: 0;
+  border-radius: 0;
   background: color-mix(in srgb, var(--accent) 3%, var(--surface)) !important;
 }
 
@@ -3759,16 +3689,12 @@ body .app-shell.is-editor-studio .reader-layout {
 }
 
 #reader-mindmap-toolbar > .reader-mindmap-heading {
-  position: static;
-  flex-wrap: wrap;
+  position: relative;
   gap: 6px 12px;
   padding: 7px 12px;
-  margin: 12px 0 0;
-  border-radius: 12px 12px 0 0;
-}
-
-#reader-mindmap-toolbar h2 {
-  font-size: 16px;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
 }
 
 #reader-mindmap-toolbar :is(.reader-mindmap-tools, .reader-mindmap-flows, .reader-mindmap-search) {
@@ -4169,11 +4095,10 @@ body .app-shell.is-editor-studio .reader-layout {
 }
 
 .app-shell:not(.is-editor-studio) .reader-main-column > .reader-tabbar .reader-tab[aria-selected="true"] {
-  border-color: var(--border);
-  border-bottom-color: var(--surface);
+  border-color: transparent;
   background: var(--surface);
-  color: var(--ink);
-  box-shadow: inset 0 2px 0 var(--accent);
+  color: var(--accent);
+  box-shadow: none;
 }
 
 .app-shell:not(.is-editor-studio) .reader-main-column > .reader-tabbar .reader-tab strong {
@@ -4301,8 +4226,8 @@ body .app-shell.is-editor-studio .reader-layout {
   left: 18px;
   height: 1px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--border) 72%, transparent);
-  opacity: .72;
+  background: transparent;
+  opacity: .42;
 }
 
 .app-shell:not(.is-editor-studio) .reader-toolbar-slot .reader-progress-track span {
@@ -4788,7 +4713,7 @@ body .app-shell.is-editor-studio .reader-layout {
 
 .app-shell:not(.is-editor-studio) .reader-main-column > .reader-tabbar .reader-tab[aria-selected="true"] {
   background: var(--surface);
-  box-shadow: inset 0 2px 0 var(--accent), 0 -1px 0 var(--surface);
+  box-shadow: none;
 }
 
 .app-shell:not(.is-editor-studio) .reader-toolbar-slot > .reader-meta-topbar {
@@ -5166,4 +5091,49 @@ body .app-shell.is-editor-studio .reader-layout {
 :is(.reader-operation-alert, .editor-operation-alert, .ai-settings-alert, .knowledge-ai-error) .ant-alert-content {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+/* 阅读工具以间距分组，只有当前模式和可输入区域保留底色。 */
+.app-shell:not(.is-editor-studio) .reader-meta-topbar :is(.reader-edit-actions, .reader-more-menu) > button,
+.app-shell:not(.is-editor-studio) .reader-meta-topbar .reader-reading-actions > :is(.reader-display-switch, .reader-navigation) {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+.app-shell:not(.is-editor-studio) .reader-meta-topbar :is(.reader-edit-actions, .reader-more-menu) > button {
+  font-weight: 500;
+}
+
+.app-shell:not(.is-editor-studio) .reader-meta-topbar :is(.reader-edit-actions, .reader-more-menu) > button:enabled:hover,
+.app-shell:not(.is-editor-studio) .reader-meta-topbar .reader-reading-actions .reader-display-switch button.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: none;
+}
+
+.app-shell:not(.is-editor-studio) .reader-meta-topbar .reader-top-actions {
+  border-left: 0;
+}
+
+/* 阅读区仅在侧栏交界处和工具栏行间保留浅分隔线。 */
+.app-shell:not(.is-focus):not(.is-editor-studio) .main-shell:has(> .reader-page) {
+  --reader-divider: color-mix(in srgb, var(--ink) 6%, transparent);
+  border-color: transparent;
+  border-inline-start-color: var(--reader-divider);
+  box-shadow: none;
+}
+
+.app-shell:not(.is-focus):not(.is-editor-studio) .reader-main-column > .reader-tabbar,
+.app-shell:not(.is-focus):not(.is-editor-studio) .reader-toolbar-slot > .reader-meta-topbar {
+  --border: var(--reader-divider);
+  border-color: transparent;
+  border-bottom-color: var(--border);
+  background: var(--surface-raised);
+  box-shadow: none;
+}
+
+.app-shell:not(.is-editor-studio) .reader-main-column > .reader-tabbar .reader-tab-tools {
+  border-color: transparent;
+  background: transparent;
 }

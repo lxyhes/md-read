@@ -4,6 +4,10 @@ import {
   AimOutlined,
   AlignLeftOutlined,
   AppstoreOutlined,
+  GlobalOutlined,
+  ArrowLeftOutlined,
+  ArrowRightOutlined,
+  ReloadOutlined,
   ArrowDownOutlined,
   ArrowUpOutlined,
   AudioOutlined,
@@ -17,7 +21,6 @@ import {
   CopyOutlined,
   DeleteOutlined,
   DoubleRightOutlined,
-  DownOutlined,
   DownloadOutlined,
   EditOutlined,
   EllipsisOutlined,
@@ -35,7 +38,6 @@ import {
   HomeOutlined,
   InfoCircleOutlined,
   ItalicOutlined,
-  LeftOutlined,
   LinkOutlined,
   MinusOutlined,
   OrderedListOutlined,
@@ -45,7 +47,6 @@ import {
   PushpinFilled,
   PushpinOutlined,
   ReadOutlined,
-  RightOutlined,
   ScissorOutlined,
   SearchOutlined,
   SettingOutlined,
@@ -56,7 +57,6 @@ import {
   SyncOutlined,
   TableOutlined,
   UnorderedListOutlined,
-  UpOutlined,
   UploadOutlined,
   ZoomInOutlined,
   ZoomOutOutlined,
@@ -88,6 +88,10 @@ const icons = {
   search: SearchOutlined,
   external: ExportOutlined,
   reader: ReadOutlined,
+  globe: GlobalOutlined,
+  'browser-back': ArrowLeftOutlined,
+  'browser-forward': ArrowRightOutlined,
+  reload: ReloadOutlined,
   sync: SyncOutlined,
   expand: ExpandAltOutlined,
   fit: CompressOutlined,
@@ -99,10 +103,6 @@ const icons = {
   copy: CopyOutlined,
   edit: EditOutlined,
   check: CheckOutlined,
-  'chevron-up': UpOutlined,
-  'chevron-down': DownOutlined,
-  'chevron-left': LeftOutlined,
-  'chevron-right': RightOutlined,
   'chevrons-right': DoubleRightOutlined,
   'arrow-up': ArrowUpOutlined,
   'arrow-down': ArrowDownOutlined,
@@ -125,18 +125,35 @@ const icons = {
   'task-list': CheckCircleOutlined,
 }
 
-export type AppIconName = keyof typeof icons | 'logo' | 'sparkle' | 'palette' | 'plugin' | 'sidebar'
+const caretAngles = {
+  'chevron-right': 0,
+  'chevron-down': 90,
+  'chevron-left': 180,
+  'chevron-up': -90,
+} as const
+
+export type AppIconName = keyof typeof caretAngles | keyof typeof icons | 'logo' | 'sparkle' | 'palette' | 'plugin' | 'sidebar'
 
 const props = withDefaults(defineProps<{ name: AppIconName; size?: number }>(), { size: 16 })
-const frameworkIcon = computed(() => {
-  const { name } = props
-  if (name === 'logo' || name === 'sparkle' || name === 'palette' || name === 'plugin' || name === 'sidebar') return undefined
-  return icons[name]
-})
+const frameworkIcon = computed(() => icons[props.name as keyof typeof icons])
+const caretAngle = computed(() => caretAngles[props.name as keyof typeof caretAngles])
 </script>
 
 <template>
   <img v-if="name === 'logo'" class="app-icon app-icon-logo" :src="logoAsset" :width="size" :height="size" alt="" aria-hidden="true" />
+  <svg
+    v-else-if="caretAngle !== undefined"
+    class="app-icon app-icon-vector app-caret"
+    :data-icon="name"
+    :width="size"
+    :height="size"
+    viewBox="0 0 12 12"
+    aria-hidden="true"
+    focusable="false"
+  >
+    <path fill="currentColor" :style="{ transform: 'rotate(' + caretAngle + 'deg)' }"
+      d="M3.5 2.9Q3.5 1.45 4.75 2.25L9.3 5.2Q10.5 6 9.3 6.8L4.75 9.75Q3.5 10.55 3.5 9.1Z" />
+  </svg>
   <component
     :is="frameworkIcon"
     v-else-if="frameworkIcon"
@@ -179,3 +196,13 @@ const frameworkIcon = computed(() => {
     </template>
   </svg>
 </template>
+
+<style>
+.app-caret > path { transform-origin: center; }
+@media (prefers-reduced-motion: no-preference) {
+  .app-caret > path,
+  .app-caret.app-icon-vector {
+    transition: transform 180ms cubic-bezier(.2,.8,.2,1), color 140ms ease, background-color 140ms ease;
+  }
+}
+</style>

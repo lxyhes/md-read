@@ -396,16 +396,17 @@
   background: var(--notebook-paper-tint);
   box-shadow: 3px 3px var(--notebook-panel-shadow);
 }
-.app-shell.theme-sketch-notebook .reader-content .region-content :is(th, td) {
-  border-color: var(--notebook-panel-line) !important;
+.app-shell.theme-sketch-notebook :is(.table-scroll, .live-table-widget) :is(th, td) {
+  border-color: color-mix(in srgb, var(--notebook-panel-line) 55%, transparent) !important;
+  border-inline-color: color-mix(in srgb, var(--notebook-panel-line) 32%, transparent) !important;
 }
-.app-shell.theme-sketch-notebook .reader-content .region-content thead th {
+.app-shell.theme-sketch-notebook :is(.table-scroll, .live-table-widget) thead th {
   background: color-mix(in srgb, var(--notebook-mint) 34%, var(--notebook-paper-tint)) !important;
   color: var(--ink) !important;
   font-family: var(--notebook-pen);
 }
-.app-shell.theme-sketch-notebook .reader-content .region-content tbody tr:nth-child(even) td {
-  background: color-mix(in srgb, var(--notebook-mint) 30%, transparent) !important;
+.app-shell.theme-sketch-notebook :is(.table-scroll, .live-table-widget) tbody tr:nth-child(even):not(:hover) td {
+  background: color-mix(in srgb, var(--notebook-mint) 14%, var(--surface)) !important;
 }
 
 /* 链接：荧光笔式下划线，像手账里划的重点 */
@@ -440,7 +441,7 @@
  * 专注模式（.is-focus）刻意不覆盖，保留宽松呼吸感。
  */
 .app-shell.theme-sketch-notebook:not(.is-focus) .reader-content .code-frame,
-.app-shell.theme-sketch-notebook:not(.is-focus) .reader-content .table-scroll {
+.app-shell.theme-sketch-notebook:not(.is-focus) .reader-content .table-scroll:where(:not(.table-region *)) {
   margin-block: 9px 13px !important;
 }
 .app-shell.theme-sketch-notebook:not(.is-focus) .reader-content .region-content > div > blockquote {

@@ -1,3 +1,4 @@
+import { pinTableHeader } from './components/pinTableHeader'
 import { EditorState, Prec, StateField, type EditorSelection, type Range, type Text } from '@codemirror/state'
 import type { SyntaxNode } from '@lezer/common'
 import { Decoration, EditorView, keymap, WidgetType } from '@codemirror/view'
@@ -230,7 +231,7 @@ class FootnoteWidget extends WidgetType {
 }
 
 type TableContext = { from: number; to: number; raw: string; table: EditableTable; row: number; col: number; focusFrame?: number }
-type TableDOM = HTMLDivElement & { tableContext: TableContext; closeSizePicker?: () => void }
+type TableDOM = HTMLDivElement & { unpin?: () => void; tableContext: TableContext; closeSizePicker?: () => void }
 
 function tableRowStart(doc: Text, tableStart: number, row: number) {
   if (row === 0) return tableStart
@@ -289,6 +290,7 @@ class TableWidget extends WidgetType {
     return root
   }
   destroy(root: TableDOM) {
+    root.unpin?.()
     root.closeSizePicker?.()
     if (root.tableContext.focusFrame !== undefined) cancelAnimationFrame(root.tableContext.focusFrame)
   }
@@ -402,8 +404,10 @@ class TableWidget extends WidgetType {
     root.append(tools)
     this.updateAlignmentButtons(root)
     const table = document.createElement('table')
+    const head = table.createTHead()
+    const body = table.createTBody()
     ctx.table.rows.forEach((row, r) => {
-      const tr = table.insertRow()
+      const tr = (r === 0 ? head : body).insertRow()
       row.forEach((value, c) => {
         const cell = document.createElement(r === 0 ? 'th' : 'td')
         const editor = document.createElement('div')
@@ -480,7 +484,9 @@ class TableWidget extends WidgetType {
         tr.append(cell)
       })
     })
+    root.unpin?.()
     root.append(table)
+    root.unpin = pinTableHeader(table, view.scrollDOM)
     this.updatePreviews(root)
   }
   ignoreEvent() { return true }

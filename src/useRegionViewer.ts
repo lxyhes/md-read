@@ -1,4 +1,4 @@
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { invoke, isTauri as isTauriRuntime } from '@tauri-apps/api/core'
 import { isMermaidFlowchart } from './flowchart'
 import { createDiagramPng, serializeDiagramSvg } from './diagramImage'
@@ -36,9 +36,21 @@ export function useRegionViewer(notify: (message: string) => void) {
       height: `${height * viewerZoom.value}px`,
     }
   })
+  type ImageFit = 'auto' | 'width' | 'whole' | 'native'
+  let imageFit: ImageFit | null = null
+  const nativeScale = () => 1 / Math.max(1, window.devicePixelRatio || 1)
+  watch(viewerStage, (stage, _, onCleanup) => {
+    if (!stage || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => {
+      if (imageFit && imageFit !== 'native' && viewer.value?.type === 'image') fitViewerImage(imageFit)
+    })
+    observer.observe(stage)
+    onCleanup(() => observer.disconnect())
+  })
   function setViewerZoom(value: number, point?: { x: number; y: number }) {
     const zoom = Math.min(3, Math.max(viewerMinZoom.value, Number(value.toFixed(2))))
     if (zoom === viewerZoom.value) return
+    imageFit = null
     viewerZoom.value = zoom
     const stage = viewerStage.value
     const image = stage?.querySelector('.image-viewer img')
@@ -60,6 +72,7 @@ export function useRegionViewer(notify: (message: string) => void) {
     }
   }
   function resetViewerView(zoom = 1) {
+    imageFit = null
     viewerZoom.value = zoom
     viewerPan.value = { x: 0, y: 0 }
     const stage = viewerStage.value
@@ -103,7 +116,7 @@ export function useRegionViewer(notify: (message: string) => void) {
   function viewerSubtitle(type: ViewerType, region: ReaderRegion) {
     if (type === 'image') {
       const { width, height } = viewerImageNaturalSize.value
-      return width && height ? `${width} × ${height} 像素` : ''
+      return width && height ? `${width} × ${height} 像素${viewerZoom.value === nativeScale() ? ' · 原始像素 1:1' : ''}` : ''
     }
     if (type === 'code') return `${region.textContent.split(/\r?\n/).length} 行 · 可复制代码`
     if (type === 'tree') return '从文本树自动生成 · 支持展开与折叠'
@@ -124,16 +137,22 @@ export function useRegionViewer(notify: (message: string) => void) {
       setViewerZoom(Math.min(3, Math.max(.1, Math.min(availableWidth / naturalWidth, availableHeight / naturalHeight))))
     })
   }
-  function fitViewerImage(mode: 'auto' | 'width' | 'whole') {
+  function fitViewerImage(mode: ImageFit) {
     const stage = viewerStage.value
     const { width, height } = viewerImageNaturalSize.value
     if (!stage || !width || !height) return
     const style = getComputedStyle(stage)
     const widthScale = (stage.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)) / width
     const heightScale = (stage.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)) / height
-    const target = mode === 'width' ? Math.min(3, widthScale)
-      : Math.min(1, widthScale, mode === 'auto' && height >= 2 * width ? 1 : heightScale)
-    resetViewerView(Math.max(.01, Math.floor(target * 100) / 100))
+    // Keep fractional scales exact so a source pixel can map to one device pixel.
+    const native = nativeScale()
+    const scale = mode === 'native' ? native
+      : mode === 'width' ? widthScale
+      : mode === 'whole' ? Math.min(1, widthScale, heightScale)
+      : Math.min(native, widthScale, height >= 2 * width ? Infinity : heightScale)
+    const fittedScale = mode === 'whole' ? Math.floor(scale * 100) / 100 : scale
+    resetViewerView(Math.max(.01, Math.min(3, fittedScale)))
+    imageFit = mode
   }
   function onViewerImageLoad(event: Event) {
     const { naturalWidth: width, naturalHeight: height } = event.target as HTMLImageElement
@@ -208,11 +227,13 @@ export function useRegionViewer(notify: (message: string) => void) {
   function onViewerWheel(event: WheelEvent) {
     if (!viewerCanPan.value || event.deltaY === 0) return
     event.preventDefault()
-    const step = Math.max(.01, viewerZoom.value * .1)
+    const step = Math.max(.01, Math.floor(viewerZoom.value * 10) / 100)
     setViewerZoom(viewerZoom.value + (event.deltaY < 0 ? step : -step), { x: event.clientX, y: event.clientY })
   }
   function onViewerPointerDown(event: PointerEvent) {
     if (!viewerCanPan.value || event.button !== 0) return
+    // WebKit can select the image during a double-click or pan.
+    if (viewer.value?.type === 'image') event.preventDefault()
     viewerDragging.value = true
     viewerPointer = { x: event.clientX, y: event.clientY }
     ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
@@ -233,7 +254,16 @@ export function useRegionViewer(notify: (message: string) => void) {
     const stage = event.currentTarget as HTMLElement
     if (stage.hasPointerCapture(event.pointerId)) stage.releasePointerCapture(event.pointerId)
   }
-  function onViewerDoubleClick() { if (viewerCanPan.value) resetViewerView() }
+  function onViewerDoubleClick(event: MouseEvent) {
+    if (!viewerCanPan.value) return
+    if (viewer.value?.type !== 'image') return resetViewerView()
+    const native = nativeScale()
+    if (viewerZoom.value === native) {
+      setViewerZoom(native === 1 ? 2 : 1, { x: event.clientX, y: event.clientY })
+    } else {
+      fitViewerImage('native')
+    }
+  }
   async function exportViewer(format: 'svg' | 'png' = 'svg') {
     const current = viewer.value
     if (!current) return

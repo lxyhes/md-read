@@ -13,6 +13,7 @@ vi.mock('@tauri-apps/api/core', async importOriginal => ({
   ...await importOriginal<typeof import('@tauri-apps/api/core')>(),
   isTauri: () => true,
   invoke: vi.fn(async (command, args) => {
+    if (command === 'web_preview' && args.action === 'address') return 'https://example.com/current'
     if (command === 'tracked_directory') return args.path
     if (command === 'read_clipboard_rich_text') return { text: '# Clipboard note', html: '' }
     return []
@@ -171,6 +172,31 @@ it('opens word count using the WebView dialog fallback', async () => {
   expect(dialog.textContent).toContain('正文字符')
   pressEnter(dialog)
   await vi.waitFor(() => expect((dialog as HTMLElement).style.display).toBe('none'))
+})
+
+it('opens blank tabs directly and navigates in the focused tab', async () => {
+  const open = await findButton('button', '打开网页')
+  open.click()
+  const active = () => host.querySelector('.web-tab-title[aria-pressed="true"]')
+  await vi.waitFor(() => expect(active()?.textContent).toBe('新标签页'))
+  expect(document.activeElement).toBe(host.querySelector('.web-preview-address input'))
+  host.querySelector<HTMLButtonElement>('[aria-label="新建网页标签"]')!.click()
+  await vi.waitFor(() => expect(host.querySelectorAll('.web-tab-title')).toHaveLength(2))
+  const input = host.querySelectorAll<HTMLInputElement>('.web-preview-address input')[1]!
+  expect(document.activeElement).toBe(input)
+  expect(invoke).not.toHaveBeenCalledWith('web_preview', expect.objectContaining({ action: 'open' }))
+  input.value = 'example.com'
+  input.dispatchEvent(new Event('input'))
+  input.form!.dispatchEvent(new Event('submit', { cancelable: true }))
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith('web_preview', expect.objectContaining({
+    action: 'open', session: 'web-2', url: 'https://example.com/',
+  })))
+  expect(active()?.textContent).toBe('example.com')
+  const external = host.querySelectorAll<HTMLButtonElement>('[aria-label="在外部浏览器打开"]')
+  expect(external[0]?.disabled).toBe(true)
+  external[1]!.click()
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith('open_external_url', { url: 'https://example.com/current' }))
+  expect(host.querySelectorAll('.web-tab-title')).toHaveLength(2)
 })
 
 it('keeps resource tabs open when switching tabs and opening an AI session', async () => {

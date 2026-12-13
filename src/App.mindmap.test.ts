@@ -14,12 +14,42 @@ vi.mock(import('./components/WebPreviewPanel.vue'), async importOriginal => ({
   }),
 }))
 
-async function selectLayout(host: HTMLElement, value: 'balanced' | 'clustered') {
+async function selectLayout(host: HTMLElement, value: 'balanced' | 'clustered' | 'radial' | 'knowledge' | 'modules' | 'matrix') {
   const layout = host.querySelector<HTMLSelectElement>('[aria-label="导图布局"]')!
   layout.value = value
   layout.dispatchEvent(new Event('change', { bubbles: true }))
   await nextTick()
 }
+
+it('keeps the same toolbar and document title across all mindmap layouts', async () => {
+  const pinia = createPinia()
+  const store = useReaderStore(pinia)
+  vi.spyOn(store, 'bootstrap').mockResolvedValue()
+  await store.addOpenedFiles([{ path: 'toolbar.md', source: '# 文档\n\n## 第一章\n\n## 第二章' }], { persist: false })
+  const host = document.body.appendChild(document.createElement('div'))
+  const app = createApp(App).use(pinia)
+  app.mount(host)
+  try {
+    const tab = await vi.waitFor(() => {
+      const button = [...host.querySelectorAll('button')].find(el => el.textContent?.trim() === '思维导图')
+      expect(button).toBeDefined()
+      return button!
+    })
+    tab.click()
+    await nextTick()
+    const toolbar = host.querySelector('.reader-mindmap-heading')!
+    for (const mode of ['clustered', 'radial', 'balanced', 'knowledge', 'modules', 'matrix'] as const) {
+      await selectLayout(host, mode)
+      expect(toolbar.querySelector('select')?.value).toBe(mode)
+      expect([...toolbar.children].map(el => el.getAttribute('aria-label') || el.querySelector('select')?.getAttribute('aria-label') || el.querySelector('summary, h2')?.textContent))
+        .toEqual(['导图布局', ...(mode === 'modules' ? ['收起章节目录'] : []), '画布操作', 'toolbar', '节点编辑'])
+    }
+  } finally {
+    app.unmount()
+    host.remove()
+    localStorage.clear()
+  }
+})
 
 it('edits, sorts and deletes Markdown sections from the mindmap', async () => {
   const pinia = createPinia()
@@ -497,13 +527,18 @@ it('keeps document tabs and view controls usable when switching documents in the
     await nextTick()
     expect(nodeToolbar.querySelector('.reader-mindmap-edit-controls')).toBeNull()
     const modulePopover = document.querySelector<HTMLElement>('.tree-summary-popover')!
-    expect(modulePopover.style.getPropertyValue('--summary-left')).toBe(`${canvasRight - 8 - 320}px`)
-    expect(modulePopover.style.getPropertyValue('--summary-width')).toBe('320px')
+    expect(modulePopover.style.getPropertyValue('--summary-left')).toBe(`${canvasRight - 103 - 10 - 420}px`)
+    expect(modulePopover.style.getPropertyValue('--summary-width')).toBe('420px')
 
     moduleBounds.mockReturnValue(new DOMRect(canvasLeft + 12, 100, 100, 40))
     canvas.dispatchEvent(new Event('scroll'))
     expect(modulePopover.style.getPropertyValue('--summary-left')).toBe(`${canvasLeft + 122}px`)
-    expect(modulePopover.style.getPropertyValue('--summary-width')).toBe('720px')
+    expect(modulePopover.style.getPropertyValue('--summary-width')).toBe('420px')
+
+    canvasRight = canvasLeft + 300
+    canvas.dispatchEvent(new Event('scroll'))
+    expect(modulePopover.style.getPropertyValue('--summary-width')).toBe('284px')
+    expect(modulePopover.style.getPropertyValue('--summary-top')).toBe('150px')
 
     mode('Markdown').click()
     await nextTick()
@@ -903,7 +938,17 @@ it('opens a large document by module, jumps globally, and links the source view 
       layout.value = value
       layout.dispatchEvent(new Event('change', { bubbles: true }))
     }
-    expect(button('双向联动').getAttribute('aria-pressed')).toBe('false')
+    const toggle = host.querySelector<HTMLButtonElement>('[aria-label="收起章节目录"]')!
+    const chapterIndex = host.querySelector<HTMLElement>('.mindmap-modules-index')!
+    toggle.click()
+    await nextTick()
+    expect(chapterIndex.style.display).toBe('none')
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    toggle.click()
+    await nextTick()
+    expect(chapterIndex.style.display).not.toBe('none')
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(host.querySelector('.reader-mindmap-canvas-actions')?.textContent).not.toContain('双向联动')
     expect(host.querySelectorAll('[aria-label="模块和章节范围"] button')).toHaveLength(5)
 
     host.querySelector<HTMLButtonElement>('[aria-label="切换章节分段"] [aria-label="定位第 37–54 章"]')!.click()
@@ -922,7 +967,7 @@ it('opens a large document by module, jumps globally, and links the source view 
     expect(match.textContent?.trim()).toBe('主题 77')
     match.click()
     await vi.waitFor(() => expect(currentNode()).toBe('0.76'))
-    expect(host.querySelector('.mindmap-modules-position')?.textContent).toContain('73–86')
+    expect(host.querySelector('.mindmap-modules-footer nav [aria-current]')?.textContent).toContain('73–86')
     setLayout('matrix')
     await vi.waitFor(() => expect(onCanvas()).toHaveLength(14))
     expect(host.querySelector('.tree-diagram.is-module-matrix')).not.toBeNull()
@@ -972,18 +1017,12 @@ it('opens a large document by module, jumps globally, and links the source view 
     })
     setLayout('modules')
     await vi.waitFor(() => expect(onCanvas()).toHaveLength(7))
-    expect(host.querySelector('.mindmap-modules-position')?.textContent).toContain('73–86')
+    expect(host.querySelector('.mindmap-modules-footer nav [aria-current]')?.textContent).toContain('73–86')
 
-    button('双向联动').click()
+    button('并排').click()
     await vi.waitFor(() => expect(host.querySelector('.reader-display-split .mindmap-modules')).not.toBeNull())
-    expect(button('双向联动').getAttribute('aria-pressed')).toBe('true')
     store.activeHeadingId = store.currentDocument!.headings[44].id
     await vi.waitFor(() => expect(currentNode()).toBe('0.43'))
-    button('双向联动').click()
-    await nextTick()
-    store.activeHeadingId = store.currentDocument!.headings[21].id
-    await nextTick()
-    expect(currentNode()).toBe('0.43')
     expect(store.currentDocument?.source).toBe(source)
   } finally {
     app.unmount()
