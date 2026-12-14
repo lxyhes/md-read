@@ -83,7 +83,7 @@
   font: inherit;
 }
 
-/* Expand the whole block so content-visibility doesn't clip the table.
+/* Expand whole blocks so content-visibility doesn't clip their contents.
    Measure the reading pane, not the window or the adjacent document. */
 .reader-viewport:has(> .reader-display-markdown),
 .second-document-viewport {
@@ -92,11 +92,24 @@
 @supports (width: 1cqi) {
   .app-shell .reader-viewport > .reader-content.reader-display-markdown,
   .app-shell .second-document-viewport > .reader-content {
-    --table-gutter: clamp(32px, 5cqi, 80px);
+    --region-margin: min(0px, calc(50% - 50cqi + clamp(32px, 5cqi, 80px)));
   }
   .app-shell .reader-viewport > .reader-content.reader-display-markdown .virtual-regions > .region-table,
   .app-shell .second-document-viewport > .reader-content .virtual-regions > .region-table {
     max-width: none;
-    margin-inline: min(0px, calc(50% - 50cqi + var(--table-gutter)));
+    margin-inline: var(--region-margin);
+  }
+
+  .app-shell:not(.is-focus, .is-editor-studio)
+    :is(.reader-viewport > .reader-content.reader-display-markdown, .second-document-viewport > .reader-content)
+    .virtual-regions > .region-block:not(.region-table) {
+    margin-inline: min(-12px, var(--region-margin));
+    max-width: none;
+  }
+
+  /* Keep long lines readable while allowing media and code to span the pane. */
+  .app-shell:not(.is-focus, .is-editor-studio) .reader-content .virtual-regions
+    > :is(.region-paragraph, .region-list, .region-blockquote) > .region-content:not(:has(.reader-comparison-layout)) {
+    max-width: min(calc(var(--reader-width) * 1.25), 75em);
   }
 }
