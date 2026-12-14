@@ -35,3 +35,6 @@ desktop.ini
 
 # Local convenience scripts may contain machine-specific paths
 本地阅读md.bat
+
+# Local Figwright development plugin
+.figwright/

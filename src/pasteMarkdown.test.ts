@@ -1,8 +1,34 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest'
 import courseSource from '../docs/fixtures/直播电商选品-原文.md?raw'
-import { formatClipboardToMarkdown } from './pasteMarkdown'
+import { formatClipboardToMarkdown, repairWechatLinks } from './pasteMarkdown'
+
+it('repairs existing articles once without reformatting the rest of the document', () => {
+  const link = '[文章](https://mp.weixin.qq.com/s?__\n\nbiz=abc)'
+  const source = ['• 原文  ', link, link, '~~~', link, '~~~', '末尾'].join('\n')
+  const result = repairWechatLinks(source)
+  expect(result.count).toBe(2)
+  expect(result.source).toBe(source.replace('__\n\n', '__').replace('__\n\n', '__'))
+  expect(result.mapPosition(source.indexOf('末尾'))).toBe(result.source.indexOf('末尾'))
+  expect(repairWechatLinks(result.source).count).toBe(0)
+})
 import { parseMarkdown, renderMarkdownFragment } from './parser'
+
+it.each(['default', 'wechat-article'] as const)('joins broken article URLs on %s paste', format => {
+  const article = '**3. [标题](https://mp.weixin.qq.com/s?__biz=abc==&mid=123#wechat_redirect)** 2026-10-15'
+  const source = [article, article.replace('3.', '4.'), article.replace('3.', '5.')].join('\n\n')
+  const gaps = ['\r\n\r\n  ', '\n', '']
+  const broken = source.replace(/__biz/g, () => '__' + gaps.shift() + 'biz')
+  expect(formatClipboardToMarkdown('', broken, format)).toBe(source)
+})
+
+it('leaves code examples and unrelated domains alone on paste', () => {
+  const link = '[标题](https://mp.weixin.qq.com/s?__\nbiz=abc)'
+  const source = ['~~~', link, '~~~', '', link.replace('mp.weixin.qq.com', 'example.com')].join('\n')
+  const pasted = formatClipboardToMarkdown('', source)
+  expect(pasted).toContain(link)
+  expect(pasted).toMatch(/example\.com\/s\?__\n+biz=abc/)
+})
 
 it('imports complete JSON objects and arrays as code without rewriting values', () => {
   expect(formatClipboardToMarkdown('', '{"id":9007199254740993,"note":"```"}')).toBe('~~~json\n{\n  "id": 9007199254740993,\n  "note": "```"\n}\n~~~')

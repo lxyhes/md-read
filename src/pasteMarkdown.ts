@@ -1,4 +1,5 @@
-import { markdownTableLineIndexes } from './markdown/processor'
+import { markdownProcessor, markdownTableLineIndexes } from './markdown/processor'
+import type { MdastNode } from './markdown/shared'
 import { formatJson } from './formatJson'
 
 type ClipboardDocument = Document
@@ -1202,6 +1203,32 @@ export function formatBaiduNetdiskAiToMarkdown(text: string) {
 }
 
 export function formatClipboardToMarkdown(html: string, text: string, format: ClipboardFormat = 'default') {
+  return repairWechatLinks(convertClipboardMarkdown(html, repairWechatLinks(text).source, format)).source
+}
+
+export function repairWechatLinks(source: string) {
+  const gaps: [number, number][] = []
+  const mapPosition = (position: number) => gaps.reduce((mapped, [from, to]) =>
+    mapped - Math.max(0, Math.min(position, to) - from), position)
+  const split = /(\]\(https?:\/\/mp\.weixin\.qq\.com\/s\?__)[ \t]*\r?\n\s*(?=biz=[^\s)]+\))/g
+  if (!split.test(source)) return { source, count: 0, mapPosition }
+  const code: [number, number][] = []
+  function collect(node: MdastNode) {
+    if (node.type === 'code' || node.type === 'inlineCode') {
+      code.push([node.position!.start!.offset!, node.position!.end!.offset!])
+    }
+    node.children?.forEach(collect)
+  }
+  collect(markdownProcessor.parse(source) as unknown as MdastNode)
+  const repaired = source.replace(split, (match, prefix, offset) => {
+    if (code.some(([start, end]) => start <= offset && offset < end)) return match
+    gaps.push([offset + prefix.length, offset + match.length])
+    return prefix
+  })
+  return { source: repaired, count: gaps.length, mapPosition }
+}
+
+function convertClipboardMarkdown(html: string, text: string, format: ClipboardFormat) {
   if (format === 'default' && !isWordClipboardHtml(html)) {
     const json = formatClipboardJson(text)
     if (json) return json

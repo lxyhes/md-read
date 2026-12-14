@@ -842,9 +842,25 @@ export function liveMarkdown(options: LiveOptions) {
       view.focus()
       return true
     },
-    click(event) {
-      if (!(event.ctrlKey || event.metaKey) || !(event.target instanceof Element)) return false
+    click(event, view) {
+      if (!(event.target instanceof Element)) return false
       const link = event.target.closest<HTMLElement>('[data-live-link]')
+      if (!event.ctrlKey && !event.metaKey) {
+        // Wait until mouse selection finishes so expanding the URL cannot move the click target.
+        const selection = view.state.selection
+        if (event.button !== 0 || event.shiftKey || !selection.main.empty || view.state.readOnly || view.composing) return false
+        const previous = view.state.field(decorations).selection.main.head
+        const inLink = (pos: number) => {
+          for (let node: SyntaxNode | null = syntaxTree(view.state).resolveInner(pos, 1); node; node = node.parent) {
+            if (node.name === 'Link') return true
+          }
+          return false
+        }
+        if (link || inLink(previous)) {
+          view.dispatch({ selection, userEvent: selectPreviewSource })
+        }
+        return false
+      }
       if (!link?.dataset.liveLink) return false
       event.preventDefault()
       options.openLink(link.dataset.liveLink)

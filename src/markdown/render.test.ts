@@ -3,6 +3,21 @@ import { describe, expect, it, vi } from 'vitest'
 import { createApp, h, nextTick } from 'vue'
 import { renderMarkdownFragment } from './fragment'
 import { parseMarkdown } from '../parser'
+
+it('preserves line breaks in inline code showing a WeChat link', () => {
+  expect(renderMarkdownFragment('`[文章](https://mp.weixin.qq.com/s?__\nbiz=abc)`')).toContain('__\nbiz=abc')
+})
+
+it.each(['\n', '\r\n\r\n'])('repairs WeChat links across %j in previews', gap => {
+  const source = '**3. [文章](https://mp.weixin.qq.com/s?__' + gap + 'biz=abc==&mid=123#wechat_redirect)** 2026-10-15'
+  const link = 'href="https://mp.weixin.qq.com/s?__biz=abc==&amp;mid=123#wechat_redirect"'
+  expect(renderMarkdownFragment(source)).toContain(link)
+  const doc = parseMarkdown('wechat.md', source)
+  expect(doc.regions).toHaveLength(1)
+  expect(doc.regions[0].html).toContain(link)
+  expect(doc.regions[0].html).toContain('</strong> 2026-10-15')
+  expect(renderMarkdownFragment('~~~\n' + source + '\n~~~')).not.toContain(link)
+})
 import RegionBlock from '../components/RegionBlock.vue'
 import TreeDiagram from '../components/TreeDiagram.vue'
 import { markdownToTree } from '../asciiDiagram'

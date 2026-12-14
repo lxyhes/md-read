@@ -4,7 +4,7 @@ import { blockHtmlWithSourceIndent, renderFootnotes, renderVideoNode, withWechat
 import { createRenderContext, nodeText, renderMath, resolveMarkdownReferences, type MarkdownUrlResolver, type MdastNode } from './markdown/shared'
 import { formatPastedText, isLikelyProseBlock, normalizeMixedOrderedListSource } from './pasteMarkdown'
 import { asciiTreeToTree, isAsciiTreeBody, type AsciiTreeNode } from './asciiDiagram'
-import { attachImageCaptions, isTimestampedParagraph, markdownProcessor as processor, normalizeArticleStrong, normalizeLatexDelimiters, normalizeMixedOrderedLists, promoteStandaloneImageLinks, promoteTimestampedParagraphs, removeEmptyListItems, restoreClipboardCodeCards, restoreSplitStepsLists } from './markdown/fragment'
+import { restoreWechatLinks, attachImageCaptions, isTimestampedParagraph, markdownProcessor as processor, normalizeArticleStrong, normalizeLatexDelimiters, normalizeMixedOrderedLists, promoteStandaloneImageLinks, promoteTimestampedParagraphs, removeEmptyListItems, restoreClipboardCodeCards, restoreSplitStepsLists } from './markdown/fragment'
 
 export type { MarkdownUrlResolver } from './markdown/shared'
 export { makeImplicitMarkdownHeadingsExplicit, renderMarkdownFragment } from './markdown/fragment'
@@ -249,6 +249,7 @@ export async function parseMarkdownAsync(path: string, source: string, resolveUr
 }
 
 function renderDocument(path: string, source: string, resolveUrl: MarkdownUrlResolver, renderHtml: boolean, normalizedSource: string, tree: MdastNode): ReaderDocument {
+  restoreWechatLinks(tree, normalizedSource)
   restorePlainTrees(tree, normalizedSource)
   resolveMarkdownReferences(tree)
   promoteStandaloneImageLinks(tree)

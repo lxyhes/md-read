@@ -572,6 +572,31 @@ it('keeps formatted text in place when a mouse click moves the caret', () => {
   }
 })
 
+it('reveals a bold article link after a pointer click and allows editing its URL', () => {
+  const host = document.createElement('div')
+  const source = 'Start\n\n**2. [文章](https://mp.weixin.qq.com/s?__biz=abc)** 2026-10-19'
+  const view = new EditorView({
+    doc: source, parent: host,
+    extensions: [markdown({ base: markdownLanguage }), liveMarkdown({ resolveUrl: url => url, openLink() {}, message() {} })],
+  })
+  try {
+    const label = host.querySelector<HTMLElement>('[data-live-link]')!
+    expect(view.contentDOM.textContent).not.toContain('__biz')
+    view.dispatch({ selection: { anchor: source.indexOf('章') }, userEvent: 'select.pointer' })
+    label.click()
+    expect(view.contentDOM.textContent).toContain('[文章](https://mp.weixin.qq.com/s?__biz=abc)')
+    const from = source.indexOf('abc')
+    view.dispatch({ selection: { anchor: from, head: from + 3 }, userEvent: 'select.pointer' })
+    view.dispatch(view.state.replaceSelection('xyz'))
+    expect(view.state.doc.toString()).toBe(source.replace('abc', 'xyz'))
+    view.dispatch({ selection: { anchor: 1 }, userEvent: 'select.pointer' })
+    view.contentDOM.click()
+    expect(view.contentDOM.textContent).not.toContain('__biz')
+  } finally {
+    view.destroy()
+  }
+})
+
 it.each([
   ['[链接文字](https://example.test?a=1\\&b=2)', 'https://example.test?a=1&b=2'],
   ['[链接文字][ref]\n\n[ref]: https://example.test', 'https://example.test'],

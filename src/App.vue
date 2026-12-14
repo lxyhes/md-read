@@ -82,7 +82,7 @@ import type { AsciiTreeNode } from './asciiDiagram'
 import { canMoveMindmapSection, editMindmapSource, indexMindmapSections, mindmapSectionName, mindmapSibling, type MindmapEdit } from './mindmapEditing'
 import MindmapKnowledge from './components/MindmapKnowledge.vue'
 import MindmapModules from './components/MindmapModules.vue'
-import { formatClipboardImage, formatClipboardJson, formatClipboardToMarkdown, htmlToMarkdown, isWordClipboardHtml, normalizeMixedOrderedListSource, promoteClipboardImageLinks, suggestPastedMarkdownName, type ClipboardFormat } from './pasteMarkdown'
+import { repairWechatLinks, formatClipboardImage, formatClipboardJson, formatClipboardToMarkdown, htmlToMarkdown, isWordClipboardHtml, normalizeMixedOrderedListSource, promoteClipboardImageLinks, suggestPastedMarkdownName, type ClipboardFormat } from './pasteMarkdown'
 import { matchQuickOpen } from './quickOpen'
 import { indentSelection, codeIndentInsertion, isFenceBacktickInput, preserveLineEndings, selectedLineRange, removeSelectedLines, toggleHeadingLines, toggleInlineMarkup, toggleLineFormat, type EditorLineFormat } from './editorInput'
 import { createEditorHistory, recordEditorHistory, stepEditorHistory } from './editorHistory'
@@ -1993,6 +1993,13 @@ const editorMenuGroups = computed<EditorMenuGroup[]>(() => {
     { label: '编辑', items: [
       { label: '撤销', shortcut: 'Ctrl+Z', disabled: comparison ? !history?.undo : !editorUndoAvailable.value, action: editorMenuInputAction(({ input }) => { input.undo(); input.focus() }) },
       { label: '重做', shortcut: 'Ctrl+Y', disabled: comparison ? !history?.redo : !editorRedoAvailable.value, action: editorMenuInputAction(({ input }) => { input.redo(); input.focus() }) },
+      separator,
+      { label: '修复微信断链', disabled, action: editorMenuInputAction(target => {
+        const { source, count, mapPosition } = repairWechatLinks(target.source)
+        if (!count) { notify('未发现因换行断开的微信链接'); return }
+        target.apply(source, mapPosition(target.input.selectionStart), mapPosition(target.input.selectionEnd), true)
+        notify(`已修复 ${count} 条微信链接`)
+      }) },
       separator,
       { label: '剪切', shortcut: 'Ctrl+X', disabled, action: editorMenuInputAction(target => runEditorClipboard('cut', target)) },
       { label: '复制', shortcut: 'Ctrl+C', disabled, action: editorMenuInputAction(target => runEditorClipboard('copy', target)) },

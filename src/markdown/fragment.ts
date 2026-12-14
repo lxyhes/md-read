@@ -6,6 +6,50 @@ import { clipboardCodeCardLanguage, clipboardStepsMarkdown, isClipboardImageLink
 
 export { markdownProcessor } from './processor'
 
+export function restoreWechatLinks(tree: MdastNode, source: string) {
+  if (!source.includes('mp.weixin.qq.com/s?__')) return
+  const blocks = tree.children ?? []
+  for (let i = 0; i < blocks.length; i++) {
+    const first = blocks[i]
+    if (first.type !== 'paragraph') continue
+    const start = first.position?.start?.offset
+    const end = first.position?.end?.offset
+    if (start == null || end == null) continue
+    const split = /\]\(https?:\/\/mp\.weixin\.qq\.com\/s\?__([ \t]*\n\s*)biz=[^\s)]+\)/.exec(source.slice(start, end) + (
+      blocks[i + 1]?.type === 'paragraph' ? source.slice(end, blocks[i + 1].position?.end?.offset) : ''
+    ))
+    if (!split || start + split.index >= end) continue
+    const gap = split[1]
+    const cut = split.index + split[0].indexOf(gap)
+    const count = start + split.index + split[0].length > end ? 2 : 1
+    const raw = source.slice(start, blocks[i + count - 1].position?.end?.offset)
+    const parsed = markdownProcessor.parse(raw.slice(0, cut) + raw.slice(cut + gap.length))
+    const paragraph = parsed.children[0]
+    if (paragraph?.type !== 'paragraph' || parsed.children.length !== 1) continue
+    function containsLink(node: MdastNode): boolean {
+      if (node.type === 'link') {
+        return (node.position?.start?.offset ?? Infinity) < cut && (node.position?.end?.offset ?? 0) > cut
+      }
+      return node.children?.some(containsLink) ?? false
+    }
+    if (!containsLink(paragraph)) continue
+    // Keep preview selections and navigation aligned with the original source.
+    const line = first.position?.start?.line ?? 1
+    const skipped = gap.split('\n').length - 1
+    function relocate(node: MdastNode, base: number) {
+      for (const point of [node.position?.start, node.position?.end]) {
+        if (point?.offset == null) continue
+        const after = point.offset >= cut
+        point.offset += base + (after ? gap.length : 0)
+        if (point.line != null) point.line += line - 1 + (after ? skipped : 0)
+      }
+      node.children?.forEach(child => relocate(child, base))
+    }
+    relocate(paragraph, start)
+    blocks.splice(i, count, paragraph)
+  }
+}
+
 export function normalizeLatexDelimiters(source: string): string {
   if (!source.includes('\\(') && !source.includes('\\[')) return source.replace(/\r\n/g, '\n')
   let inFence = false
@@ -300,6 +344,7 @@ export function makeImplicitMarkdownHeadingsExplicit(source: string): { source: 
 export function renderMarkdownFragment(source: string, resolveUrl: MarkdownUrlResolver = (url) => url, outline?: readonly { depth: number; text: string; id: string }[]): string {
   const normalizedSource = normalizeMixedOrderedListSource(normalizeLatexDelimiters(source)).source
   const tree = markdownProcessor.parse(normalizedSource) as unknown as MdastNode
+  restoreWechatLinks(tree, normalizedSource)
   resolveMarkdownReferences(tree)
   promoteStandaloneImageLinks(tree)
   attachImageCaptions(tree)
