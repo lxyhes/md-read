@@ -2,10 +2,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { listFileSystemEntries, openMarkdownFolderAt, watchDirectoryPath } from './fileService'
 
 const watch = vi.hoisted(() => vi.fn())
+const stat = vi.hoisted(() => vi.fn())
 const readTextFile = vi.hoisted(() => vi.fn())
 const readDir = vi.hoisted(() => vi.fn())
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true, invoke: vi.fn(), convertFileSrc: (path: string) => path }))
-vi.mock('@tauri-apps/plugin-fs', async importOriginal => ({ ...await importOriginal<typeof import('@tauri-apps/plugin-fs')>(), readDir, readTextFile, watch }))
+vi.mock('@tauri-apps/plugin-fs', async importOriginal => ({ ...await importOriginal<typeof import('@tauri-apps/plugin-fs')>(), readDir, readTextFile, watch, stat }))
 
 afterEach(() => {
   vi.useRealTimers()
@@ -40,6 +41,7 @@ it('reads folder imports in bounded batches and preserves traversal order', asyn
 
 describe('directory watcher', () => {
   it('forwards native changes and stops forwarding after cleanup', async () => {
+    vi.useFakeTimers()
     const stopNative = vi.fn()
     let trigger: (() => void) | undefined
     watch.mockImplementationOnce(async (_path: string, callback: () => void) => {
@@ -49,6 +51,8 @@ describe('directory watcher', () => {
     const onChange = vi.fn()
     const stop = await watchDirectoryPath('C:/notes', onChange)
 
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(onChange).not.toHaveBeenCalled()
     trigger?.()
     expect(onChange).toHaveBeenCalledTimes(1)
     stop?.()
@@ -57,15 +61,37 @@ describe('directory watcher', () => {
     expect(stopNative).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps polling when native watching starts', async () => {
+  it('skips idle reads but handles external edits with unchanged metadata', async () => {
     vi.useFakeTimers()
+    stat.mockResolvedValue({ size: 6, mtime: new Date(1) })
     readTextFile.mockResolvedValueOnce('before').mockResolvedValue('after')
-    watch.mockResolvedValueOnce(vi.fn())
+    let notify!: (event: { paths: string[] }) => void
+    watch.mockImplementationOnce(async (_, cb) => { notify = cb; return vi.fn() })
     const onChange = vi.fn()
     const stop = await import('./fileService').then(({ watchMarkdownPath }) => watchMarkdownPath('C:/notes/readme.md', onChange))
 
-    await vi.advanceTimersByTimeAsync(1500)
+    await vi.advanceTimersByTimeAsync(20 * 60_000)
+    notify({ paths: ['C:/notes/other.md'] })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(readTextFile).toHaveBeenCalledTimes(1)
+    notify({ paths: ['C:\\notes\\readme.md'] })
+    await vi.advanceTimersByTimeAsync(0)
 
+    expect(onChange).toHaveBeenCalledTimes(1)
+    stop?.()
+  })
+
+  it('checks metadata when native watch is unavailable', async () => {
+    vi.useFakeTimers()
+    watch.mockRejectedValueOnce(new Error('unsupported'))
+    stat.mockResolvedValue({ size: 6, mtime: new Date(1) })
+    readTextFile.mockResolvedValueOnce('before').mockResolvedValue('after!')
+    const onChange = vi.fn()
+    const stop = await import('./fileService').then(m => m.watchMarkdownPath('C:/notes/readme.md', onChange))
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(readTextFile).toHaveBeenCalledTimes(1)
+    stat.mockResolvedValue({ size: 6, mtime: new Date(2) })
+    await vi.advanceTimersByTimeAsync(1500)
     expect(onChange).toHaveBeenCalledTimes(1)
     stop?.()
   })

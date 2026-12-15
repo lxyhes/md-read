@@ -3,6 +3,9 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 static LOG: OnceLock<PathBuf> = OnceLock::new();
 
+#[cfg(windows)]
+mod dump;
+
 fn append(path: &Path, pid: u32, event: &str) -> std::io::Result<()> {
     let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap_or_default();
     let line = format!("{now} pid={pid} {event}\n");
@@ -62,7 +65,11 @@ pub fn run_monitor() -> bool {
     let Some(pid) = args.next().and_then(|s| s.to_str()?.parse::<u32>().ok()) else { return true };
     let Some(dir) = directory() else { return true };
     let path = dir.join("reader.log");
-    match wait_for_exit(pid) {
+    if !dump::is_reader_parent(pid) { return true }
+    match dump::monitor(pid, &path).or_else(|error| {
+        let _ = append(&path, pid, &format!("dump monitor unavailable: {error}; exit codes only"));
+        wait_for_exit(pid).ok_or(error)
+    }).ok() {
         Some(code) => {
             let status = if code == 0 { "normal" } else { "abnormal" };
             let _ = append(&path, pid, &format!("{status} exit code=0x{code:08X}"));

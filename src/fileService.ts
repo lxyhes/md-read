@@ -23,10 +23,13 @@ export async function watchDirectoryPath(path: string, onChange: () => void): Pr
   let stopped = false
   let stopNative = () => {}
   const notify = () => { if (!stopped) onChange() }
-  const timer = globalThis.setInterval(notify, 1500)
+  let timer: ReturnType<typeof globalThis.setInterval> | undefined
   try {
-    stopNative = await watch(path, notify, { delayMs: 700 })
-  } catch { /* Polling remains active when native watching is unavailable. */ }
+    stopNative = await watch(path, event => {
+      if (typeof event?.type === 'object' && 'access' in event.type) return
+      notify()
+    }, { delayMs: 700 })
+  } catch { timer = globalThis.setInterval(notify, 1500) }
   return () => { stopped = true; globalThis.clearInterval(timer); stopNative() }
 }
 
@@ -34,27 +37,41 @@ export async function watchMarkdownPath(path: string, onChange: () => void): Pro
   if (!isTauri()) return null
   const directory = dirnameOf(path)
   let lastSource: string | null = null
+  let lastStamp: string | undefined
+  let pending = false
   let checking = false
   let stopped = false
-  const check = async () => {
-    if (stopped || checking) return
+  const check = async (force = false) => {
+    if (stopped) return
+    if (checking) { pending ||= force; return }
     checking = true
     try {
+      const info = await stat(path).catch(() => null)
+      const stamp = info?.mtime ? [info.size, info.mtime.getTime(), info.birthtime?.getTime()].join(':') : undefined
+      if (stopped || (!force && stamp && stamp === lastStamp)) return
       const source = await readTextFile(path)
+      if (stopped) return
+      lastStamp = stamp
       if (lastSource !== null && source !== lastSource) onChange()
       lastSource = source
     } catch {
-      // External editors may replace the file briefly; the next check retries.
+      lastStamp = undefined
     } finally {
       checking = false
+      if (pending) { pending = false; void check(true) }
     }
   }
-  await check()
-  const timer = globalThis.setInterval(() => { void check() }, 1500)
   let stopNative = () => {}
+  let interval = 30_000
   try {
-    stopNative = await watch(directory || path, () => { void check() }, { delayMs: 700 })
-  } catch { /* Polling remains active when native watching is unavailable. */ }
+    stopNative = await watch(directory || path, event => {
+      if (typeof event.type === 'object' && 'access' in event.type) return
+      if (!event.paths.length || event.paths.some(changed => assetKey(changed) === assetKey(path))) void check(true)
+    }, { delayMs: 700 })
+  } catch { interval = 1500 }
+  await check()
+  // A missed native event only needs a metadata check, not another full read.
+  const timer = globalThis.setInterval(() => { void check() }, interval)
   return () => { stopped = true; globalThis.clearInterval(timer); stopNative() }
 }
 
