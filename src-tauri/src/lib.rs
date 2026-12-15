@@ -1,4 +1,8 @@
 use arboard::{Clipboard, ImageData};
+#[cfg(target_os = "windows")]
+mod windows_clipboard;
+#[cfg(target_os = "windows")]
+pub use windows_clipboard::run_clipboard_child;
 mod web_preview;
 mod file_open;
 mod file_move;
@@ -246,7 +250,7 @@ struct ClipboardImage {
     mime: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 struct ClipboardSnapshot {
     kind: String,
     signature: String,
@@ -369,7 +373,11 @@ fn read_clipboard_signature_inner() -> Result<Option<ClipboardSignature>, String
 }
 
 #[tauri::command]
-fn read_clipboard_snapshot() -> Result<Option<ClipboardSnapshot>, String> {
+async fn read_clipboard_snapshot() -> Result<Option<ClipboardSnapshot>, String> {
+    #[cfg(target_os = "windows")]
+    return tauri::async_runtime::spawn_blocking(windows_clipboard::read)
+        .await.map_err(|error| error.to_string())?;
+    #[cfg(not(target_os = "windows"))]
     Ok(read_clipboard_snapshot_inner().ok())
 }
 

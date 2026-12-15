@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, h, ref } from 'vue'
 import type MarkdownEditorComponent from './MarkdownEditor.vue'
 import ContentSkeleton from './ContentSkeleton.vue'
-import EditorOutline from './EditorOutline.vue'
+import Outline from './Outline.vue'
 import MarkdownContent from './MarkdownContent.vue'
 import ResizeHandle from './ResizeHandle.vue'
 import TreeDiagram from './TreeDiagram.vue'
@@ -36,7 +36,6 @@ const props = defineProps<{
 const source = defineModel<string>({ required: true })
 const emit = defineEmits<{
   'show-source': []
-  'toggle-outline': [open: boolean]
   jump: [heading: HeadingItem]
   keydown: [event: KeyboardEvent]
   paste: [event: ClipboardEvent]
@@ -81,8 +80,8 @@ defineExpose({ get input() { return input.value }, scrollToPreviewRegion: scroll
   <div class="editor-surface document-editor-surface" :class="{ 'editor-typewriter-mode': typewriter, 'is-course-outline': courseOutline, 'is-writing-focused': focusMode }">
     <slot name="before-workspace" />
     <div class="editor-draft-layout">
-      <EditorOutline v-if="document?.headings.length" v-show="!focusMode" :id="outlineId" :document="document" :cursor="cursor.offset" :open="outlineOpen"
-        @jump="emit('jump', $event)" @toggle="emit('toggle-outline', $event)" />
+      <Outline v-if="document?.headings.length" v-show="outlineOpen && !focusMode" :key="document.id" :id="outlineId" class="editor-draft-outline" :class="{ 'is-hidden': !outlineOpen }" editor label="编辑中的文档大纲" :headings="document.headings" :document-id="document.id" :cursor="cursor.offset" :open="outlineOpen"
+        @jump="emit('jump', $event)" />
       <div class="editor-workspace" :class="[`editor-mode-${mode}`, { 'is-resizing-split': resizing }]"
         :style="mode === 'split' ? { '--editor-split-ratio': `${splitRatio}%` } : undefined">
         <section v-show="mode !== 'preview'" class="editor-main-pane" :inert="readOnly"

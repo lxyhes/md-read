@@ -133,8 +133,9 @@ it.each([
     expect(element).not.toBeNull()
     return EditorView.findFromDOM(element!)!
   })
-  const target = [...host.querySelectorAll<HTMLButtonElement>('#editor-draft-outline button')]
-    .find(item => item.textContent === chapter)!
+  const target = [...host.querySelectorAll<HTMLButtonElement>('#editor-draft-outline .outline-heading-button')]
+    .find(item => item.getAttribute('aria-label') === chapter)!
+  expect(target.querySelector('.outline-time')).not.toBeNull()
   const resizeCallbacks = new Set<() => void>()
   vi.stubGlobal('ResizeObserver', class {
     constructor(private notify: () => void) {}

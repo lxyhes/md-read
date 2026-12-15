@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useOutlineScroll } from '../useOutlineScroll'
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRowSelection } from '../useRowSelection'
 import type { HeadingItem } from '../types'
@@ -9,10 +10,36 @@ const props = defineProps<{
   headings: readonly HeadingItem[]
   activeHeadingId?: string | null
   label: string
+  editor?: boolean
+  cursor?: number
+  documentId?: string
+  open?: boolean
 }>()
-const emit = defineEmits<{ jump: [regionId: string] }>()
+const emit = defineEmits<{ jump: [heading: HeadingItem] }>()
 const outlineQuery = defineModel<string>('query', { default: '' })
 const collapsedOutlineHeadingIds = defineModel<Set<string>>('collapsedIds', { default: () => new Set() })
+
+const headingKeys = computed(() => {
+  const occurrences = new Map<string, number>()
+  const documentId = props.documentId
+  return props.headings.map(heading => {
+    const label = `${heading.depth}:${heading.text}`
+    const occurrence = occurrences.get(label) ?? 0
+    occurrences.set(label, occurrence + 1)
+    // Source offsets move after edits, but the same visible heading can keep its button.
+    return `${documentId}:${occurrence}:${label}`
+  })
+})
+const activeHeadingId = computed(() => {
+  if (!props.editor) return props.activeHeadingId
+  const cursor = props.cursor ?? 0
+  let id = props.headings[0]?.id
+  for (const heading of props.headings) {
+    if (heading.sourceLineStart > cursor) break
+    id = heading.id
+  }
+  return id
+})
 
 const outlineTreeRows = computed(() => {
   const headings = props.headings
@@ -24,6 +51,7 @@ const outlineTreeRows = computed(() => {
     parents.push(heading)
     return {
       heading,
+      key: props.editor ? headingKeys.value[index] : heading.id,
       ancestors: parents.slice(0, -1).map(parent => parent.id),
       time: heading.text.match(/\s+((?:\d+:)?\d{1,3}:[0-5]\d)$/)?.[1],
       level,
@@ -48,8 +76,8 @@ const outlineChapterByHeading = computed(() => {
   }
   return chapters
 })
-const activeOutlineChapterId = computed(() => outlineChapterByHeading.value.get(props.activeHeadingId ?? ''))
-const list = ref<HTMLElement>()
+const activeOutlineChapterId = computed(() => outlineChapterByHeading.value.get(activeHeadingId.value ?? ''))
+const { list, scrollOutline, revealRow } = useOutlineScroll()
 const menu = ref<HTMLDetailsElement>()
 const query = computed(() => outlineQuery.value.trim().toLowerCase())
 const matches = computed(() => query.value
@@ -57,7 +85,7 @@ const matches = computed(() => query.value
   : [])
 const selected = ref(-1)
 watch(matches, () => { selected.value = -1 })
-const active = computed(() => outlineTreeRows.value.find(row => row.heading.id === props.activeHeadingId))
+const active = computed(() => outlineTreeRows.value.find(row => row.heading.id === activeHeadingId.value))
 const maxLevel = computed(() => outlineTreeRows.value.reduce((n, row) => Math.max(n, row.level + 1), 0))
 const focusMode = ref(false)
 const focusedFolds = ref(new Set<string>())
@@ -126,54 +154,10 @@ function toggleFocus() {
   }
 }
 
-const reduceMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-let wheelTarget = 0
-let wheelAt = -Infinity
+useRowSelection(list, () => activeHeadingId.value, id => outlineChapterByHeading.value.get(id))
 
-function scrollOutline(event: WheelEvent) {
-  const panel = list.value
-  const delta = event.deltaY
-  // Keep high-resolution trackpad gestures and browser zoom native.
-  const coarse = event.deltaMode !== 0 || (Number.isInteger(delta) && Math.abs(delta) >= 80)
-  if (!panel || !coarse || !event.cancelable || event.ctrlKey || event.metaKey || event.shiftKey ||
-      Math.abs(delta) <= Math.abs(event.deltaX) || reduceMotion()) {
-    wheelAt = -Infinity
-    return
-  }
-  const max = panel.scrollHeight - panel.clientHeight
-  if (max <= 0) return
-  const unit = event.deltaMode === 1 ? 18 : event.deltaMode === 2 ? panel.clientHeight : 1
-  const now = performance.now()
-  const continuing = now - wheelAt < 180 && (wheelTarget - panel.scrollTop) * delta > 0
-  const start = continuing ? wheelTarget : panel.scrollTop
-  wheelTarget = Math.max(0, Math.min(max, start + delta * unit))
-  wheelAt = now
-  event.preventDefault()
-  panel.scrollTo({ top: wheelTarget, behavior: 'smooth' })
-}
-
-// Only move the outline. Scrolling an ancestor here can disturb the reading position.
-function revealRow(row: HTMLElement | null | undefined, center = false) {
-  const panel = list.value
-  if (!panel || !row || panel.scrollHeight <= panel.clientHeight) return
-  const bounds = panel.getBoundingClientRect()
-  const rect = row.getBoundingClientRect()
-  const top = rect.top - bounds.top - panel.clientTop
-  const bottom = top + rect.height
-  if (!center && top >= 0 && bottom <= panel.clientHeight) return
-  const offset = center ? (top + bottom - panel.clientHeight) / 2
-    : top < 0 ? top : bottom - panel.clientHeight
-  wheelAt = -Infinity
-  panel.scrollTo({
-    top: panel.scrollTop + offset,
-    behavior: reduceMotion() ? 'instant' : 'smooth',
-  })
-}
-
-useRowSelection(list, () => props.activeHeadingId, id => outlineChapterByHeading.value.get(id))
-
-watch([list, () => props.activeHeadingId], ([panel, id]) => {
-  if (!panel || !id || query.value) return
+watch([list, activeHeadingId, () => props.open], ([panel, id]) => {
+  if (!panel || !id || query.value || (props.editor && !props.open)) return
   const row = panel.querySelector<HTMLElement>('.outline-row.active')
     ?? Array.from(panel.querySelectorAll<HTMLElement>('.outline-row.in-path')).pop()
   revealRow(row)
@@ -200,7 +184,7 @@ function searchKey(event: KeyboardEvent) {
   if (event.isComposing || !query.value) return
   const count = matches.value.length
   if (event.key === 'Escape') outlineQuery.value = ''
-  else if (count && event.key === 'Enter') emit('jump', matches.value[Math.max(0, selected.value)].heading.regionId)
+  else if (count && event.key === 'Enter') emit('jump', matches.value[Math.max(0, selected.value)].heading)
   else if (count && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
     const down = event.key === 'ArrowDown'
     selected.value = selected.value < 0 ? (down ? 0 : count - 1) : (selected.value + (down ? 1 : -1) + count) % count
@@ -230,7 +214,7 @@ function searchKey(event: KeyboardEvent) {
       </div>
     </div>
     <nav v-if="headings.length" ref="list" class="outline-list" @wheel="scrollOutline" :aria-label="label">
-      <div v-for="row in outlineRows" :key="row.heading.id" class="outline-row"
+      <div v-for="row in outlineRows" :key="row.key" class="outline-row"
         :class="{ 'outline-root': row.level === 0, 'outline-subchapter': row.chapterLevel >= 0, active: activeHeadingId === row.heading.id,
           'in-path': active?.ancestors.includes(row.heading.id), 'search-selected': matches[selected]?.heading.id === row.heading.id }" :style="{ '--outline-level': row.level, '--chapter-level': row.chapterLevel }">
         <span v-if="activeHeadingId === row.heading.id" class="row-selection outline-selection" aria-hidden="true" />
@@ -240,7 +224,7 @@ function searchKey(event: KeyboardEvent) {
         <span v-else class="outline-toggle-spacer" aria-hidden="true" />
         <button class="outline-heading-button" :data-outline-id="row.heading.id" type="button" :aria-label="row.heading.text"
           :class="{ active: activeHeadingId === row.heading.id, 'is-chapter': row.number !== undefined, 'active-chapter': activeOutlineChapterId === row.heading.id }"
-          :aria-current="activeHeadingId === row.heading.id ? 'location' : undefined" @click="emit('jump', row.heading.regionId)">
+          :aria-current="activeHeadingId === row.heading.id ? 'location' : undefined" @click="emit('jump', row.heading)">
           <span v-if="row.number" class="outline-number" :data-number="row.number" aria-hidden="true" />
           <span v-for="(part, i) in row.time ? [row.title, row.time] : [row.title]" :key="i" :class="i ? 'outline-time' : 'outline-heading-label'">
             <template v-for="(piece, j) in highlight(part)" :key="j"><mark v-if="j === 1">{{ piece }}</mark><template v-else>{{ piece }}</template></template>

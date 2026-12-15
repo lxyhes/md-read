@@ -3102,7 +3102,7 @@ a:active > .app-icon-vector { transform: scale(.92); }
   margin-inline: auto;
 }
 .editor-draft-layout { display: grid; flex: 1 1 0; grid-template-columns: clamp(180px, 20%, 260px) minmax(0, 1fr); width: 100%; min-height: 0; min-width: 0; gap: 20px; overflow: hidden; }
-.editor-draft-layout:has(.editor-draft-outline:not([open])) { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.editor-draft-layout:has(.editor-draft-outline.is-hidden) { grid-template-columns: minmax(0, 1fr); gap: 0; }
 .editor-draft-layout:not(:has(.editor-draft-outline)) { grid-template-columns: minmax(0, 1fr); }
 .editor-document-actions {
   display: flex;
@@ -3436,62 +3436,25 @@ html:has(.reader-page), body:has(.reader-page), #app:has(.reader-page) { min-wid
 
 @media (width > 860px) {
   @container document-panes (min-width: 760px) {
-    .app-shell .has-second-document .document-editor-surface .editor-draft-layout:has(> .editor-draft-outline[open]) {
+    .app-shell .has-second-document .document-editor-surface .editor-draft-layout:has(> .editor-draft-outline:not(.is-hidden)) {
       grid-template-columns: clamp(144px, 22%, 220px) minmax(0, 1fr);
       column-gap: 24px;
     }
   }
 }
 
-.app-shell .document-editor-surface .editor-draft-layout:has(.editor-draft-outline:not([open])),
+.app-shell .document-editor-surface .editor-draft-layout:has(.editor-draft-outline.is-hidden),
 .app-shell .document-editor-surface .editor-draft-layout:not(:has(.editor-draft-outline)) {
   grid-template-columns: minmax(0, 1fr);
 }
 
 .app-shell .document-editor-surface .editor-draft-outline {
   box-sizing: border-box;
-  padding: 0 18px 0 24px;
+  min-width: 0;
+  height: auto;
+  padding: 0 12px;
   border-right: 1px solid var(--border);
   background: var(--surface);
-}
-
-.app-shell .document-editor-surface .editor-draft-outline summary {
-  min-height: 46px;
-  box-sizing: border-box;
-  padding: 14px 0 12px;
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
-  color: var(--ink);
-  font-size: 12px;
-}
-
-.app-shell .document-editor-surface .editor-draft-outline summary small {
-  display: none;
-}
-
-.app-shell .document-editor-surface .editor-draft-outline nav {
-  top: 46px;
-  padding-top: 12px;
-}
-
-.app-shell .document-editor-surface .editor-draft-outline nav button {
-  min-height: 30px;
-  padding: 6px 10px;
-  border-radius: 4px;
-  color: var(--muted);
-  font-size: 12px;
-  text-align: left;
-}
-
-.app-shell .document-editor-surface .editor-draft-outline nav button:hover,
-.app-shell .document-editor-surface .editor-draft-outline nav button[aria-current="location"] {
-  background: color-mix(in srgb, var(--accent-soft) 72%, transparent);
-  color: var(--accent);
-}
-
-.app-shell .document-editor-surface .editor-draft-outline nav button[aria-current="location"] {
-  background: transparent;
-  color: var(--ink);
-  font-weight: 600;
 }
 
 /* The reader width rules above are intentionally stronger than the older
@@ -3505,14 +3468,10 @@ body .app-shell.is-editor-studio .reader-layout {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .app-shell .document-editor-surface .editor-draft-layout:has(.editor-draft-outline[open]) {
+  .app-shell .document-editor-surface .editor-draft-layout:has(.editor-draft-outline:not(.is-hidden)) {
     grid-template-rows: minmax(180px, 40%) minmax(0, 1fr);
   }
 
-  .app-shell .document-editor-surface .editor-draft-outline[open] {
-    display: block;
-    height: auto;
-  }
 }
 
 /* Reader desk refresh: keep the document, not the chrome, as the visual

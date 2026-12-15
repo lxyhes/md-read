@@ -168,7 +168,7 @@ defineExpose({
     :cursor="cursor" :outline-open="outlineOpen" :status="status" :dirty="dirty" :read-only="readOnly"
     :spellcheck="spellcheck" :typewriter="typewriter" :focus-mode="focusMode" :theme-mode="themeMode"
     :stabilize-focus="!autofocusing" :resolve-url="resolveUrl"
-    @show-source="changeMode('split')" @jump="jump" @toggle-outline="emit('toggle-outline', $event)"
+    @show-source="changeMode('split')" @jump="jump"
     @keydown="editor && emit('keydown', $event, editor, mode, toggleMode)" @contextmenu="editor && emit('editor-context', $event, editor)"
     @paste="editor && emit('paste', $event, editor)" @line-clipboard="(event, cut) => editor && emit('line-clipboard', event, cut, editor)"
     @caret="cursor = $event" @history="history = $event" @refresh-directory-tree="previewSource = source"

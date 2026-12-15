@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { createApp, nextTick, ref, h } from 'vue'
 import { expect, it, vi } from 'vitest'
-import ReaderOutline from './ReaderOutline.vue'
+import Outline from './Outline.vue'
 
 it('keeps search paths, focused chapters and manual folds independent', async () => {
   const headings = ['概述 00:00', '检索 03:13', '知识库 01:03:23', '应用', '示例'].map((text, i) => ({
@@ -10,7 +10,7 @@ it('keeps search paths, focused chapters and manual folds independent', async ()
   const current = ref('2')
   const onJump = vi.fn()
   const host = document.body.appendChild(document.createElement('div'))
-  const app = createApp(() => h(ReaderOutline, { headings, label: '大纲', activeHeadingId: current.value, onJump }))
+  const app = createApp(() => h(Outline, { headings, label: '大纲', activeHeadingId: current.value, onJump }))
   app.mount(host)
   const rows = () => [...host.querySelectorAll<HTMLElement>('[data-outline-id]')].map(el => el.dataset.outlineId)
   const click = async (selector: string) => {
@@ -38,7 +38,7 @@ it('keeps search paths, focused chapters and manual folds independent', async ()
       input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
       await nextTick()
     }
-    expect(onJump).toHaveBeenCalledWith('r2')
+    expect(onJump).toHaveBeenCalledWith(headings[2])
     expect(rows()).toEqual(['0', '1', '3', '4'])
     current.value = '2'
     await nextTick()
@@ -56,7 +56,7 @@ it('smoothly follows offscreen headings, leaves visible ones alone and centers o
   }))
   const current = ref('0')
   const host = document.body.appendChild(document.createElement('div'))
-  const app = createApp(() => h(ReaderOutline, { headings, label: '大纲', activeHeadingId: current.value }))
+  const app = createApp(() => h(Outline, { headings, label: '大纲', activeHeadingId: current.value }))
   app.mount(host)
   try {
     const panel = host.querySelector<HTMLElement>('.outline-list')!

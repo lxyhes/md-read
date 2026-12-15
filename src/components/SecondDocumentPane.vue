@@ -5,7 +5,7 @@ import type { ReaderDocument, ThemeManifest } from '../types'
 import { findDocumentHeading } from '../documentLinks'
 import { createReaderOutlineNavigation } from '../readerOutlineNavigation'
 import ReaderMarkdown, { type ReaderMarkdownActions } from './ReaderMarkdown.vue'
-import ReaderOutline from './ReaderOutline.vue'
+import Outline from './Outline.vue'
 import AppIcon from './AppIcon.vue'
 
 const props = defineProps<{
@@ -165,8 +165,8 @@ function onKeydown(event: KeyboardEvent) {
       </div>
       <div v-show="outlineOpen && !editing" :id="outlineId" class="second-document-outline">
         <div class="second-document-outline-header"><strong>大纲</strong><small>{{ document.headings.length }} 个章节</small></div>
-        <ReaderOutline :key="document.id" :headings="document.headings" :active-heading-id="activeHeadingId"
-          label="对照文档大纲" @jump="regionId => scrollToRegion(regionId, true)" />
+        <Outline :key="document.id" :headings="document.headings" :active-heading-id="activeHeadingId"
+          label="对照文档大纲" @jump="heading => scrollToRegion(heading.regionId, true)" />
       </div>
     </div>
   </section>

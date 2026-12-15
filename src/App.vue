@@ -22,7 +22,7 @@ import ReaderMarkdown, { type ReaderMarkdownActions } from './components/ReaderM
 import MarkdownContent from './components/MarkdownContent.vue'
 import SecondDocumentPane from './components/SecondDocumentPane.vue'
 import { useRowSelection } from './useRowSelection'
-import ReaderOutline from './components/ReaderOutline.vue'
+import Outline from './components/Outline.vue'
 import DocumentPaneDivider from './components/DocumentPaneDivider.vue'
 import DocumentEditorSurface from './components/DocumentEditorSurface.vue'
 import EditorFindPanel from './components/EditorFindPanel.vue'
@@ -8425,9 +8425,9 @@ async function requestFullscreen() {
                 </div>
               </div>
             </div>
-            <ReaderOutline v-else :key="store.currentDocument?.id" :headings="store.currentDocument?.headings ?? []" :active-heading-id="store.activeHeadingId"
+            <Outline v-else :key="store.currentDocument?.id" :headings="store.currentDocument?.headings ?? []" :active-heading-id="store.activeHeadingId"
               v-model:query="outlineQuery" v-model:collapsed-ids="collapsedOutlineHeadingIds"
-              label="当前文档大纲" @jump="regionId => scrollToHeading(regionId, true)" />
+              label="当前文档大纲" @jump="heading => scrollToHeading(heading.regionId, true)" />
             </template>
           </aside>
           <div class="reader-main-column" :class="{ 'has-document-editor': editorOpen || comparisonDraft }">
@@ -8600,7 +8600,7 @@ async function requestFullscreen() {
                 :dirty="editorDirty" :read-only="filesystemMovingSource === filePathKey(editorDocumentPath)" :course-outline="editorCourseOutline"
                 :spellcheck="advancedSettings.spellcheck" :typewriter="advancedSettings.typewriterMode" :focus-mode="editorFocusMode"
                 :theme-mode="store.activeTheme?.manifest.mode" :resolve-url="url => resolveEditorAssetUrl(editorDocumentPath, url)"
-                @show-source="setEditorMode('split')" @toggle-outline="editorOutlineOpen = $event" @jump="jumpToEditorHeading" @contextmenu="openEditorContextMenu"
+                @show-source="setEditorMode('split')" @jump="jumpToEditorHeading" @contextmenu="openEditorContextMenu"
                 @focusin="showSecondDocument && (fileOpenTarget = 'primary')"
                 @keydown="onEditorKeydown" @paste="onEditorPaste" @line-clipboard="onEditorLineClipboard" @caret="updateEditorCursor"
                 @history="editorUndoAvailable = $event.undo; editorRedoAvailable = $event.redo" @message="notify" @link="openExternalLink"
