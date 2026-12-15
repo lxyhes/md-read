@@ -263,6 +263,14 @@ it('keeps resource tabs open when switching tabs and opening an AI session', asy
   })))
   expect(firstTab.getAttribute('aria-pressed')).toBe('true')
 
+  // A transient zero-size layout must not reach the native bounds validator.
+  const beforeResize = vi.mocked(invoke).mock.calls.length
+  window.dispatchEvent(new Event('resize'))
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(vi.mocked(invoke).mock.calls.slice(beforeResize).filter(([command, args]) =>
+    command === 'web_preview' && ['resize', 'close'].includes(String((args as { action: string }).action))
+  )).toEqual([])
+
   host.querySelector<HTMLButtonElement>(`${browserTabs} button[aria-label="关闭 AI 工具集"]`)!.click()
   await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith('web_preview', expect.objectContaining({ action: 'close', session: 'web-1' })))
   const nextTab = await findButton(`${browserTabs} button`, 'Toolify 工具导航')

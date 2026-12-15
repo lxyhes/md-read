@@ -188,7 +188,17 @@ pub async fn web_preview(app: tauri::AppHandle, webview: tauri::Webview, action:
         session if web_tab_id(session).is_some() => format!("{WEB_LABEL_PREFIX}{session}"),
         _ => return Err("未知网页会话".into()),
     };
-    let result = match action.as_str() {
+    let operation = match action.as_str() {
+        "open" | "resume" | "close" | "park" | "hide-all" | "reload" | "back" | "forward" |
+        "zoom" | "resize" | "fill-draft" | "address" => action.as_str(),
+        _ => return Err("未知网页预览操作".into()),
+    };
+    let trace = format!("webview {label} {operation}");
+    if !matches!(operation, "resize" | "fill-draft" | "address") {
+        crate::diagnostics::record(&trace);
+    }
+    let outcome = async {
+    let result = match operation {
         "fill-draft" => {
             let origin = ai_draft_origin(&session).ok_or("仅支持内置 AI 网页")?;
             let text = draft.filter(|text| !text.trim().is_empty()).ok_or("缺少选中文字")?;
@@ -311,6 +321,11 @@ pub async fn web_preview(app: tauri::AppHandle, webview: tauri::Webview, action:
         _ => return Err("未知网页预览操作".into()),
     };
     result.map(|()| None).map_err(|error| format!("网页预览失败：{error}"))
+    }.await;
+    if outcome.is_err() {
+        crate::diagnostics::record(&format!("{trace} failed"));
+    }
+    outcome
 }
 
 #[cfg(test)]

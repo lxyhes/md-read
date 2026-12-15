@@ -35,6 +35,7 @@ const loading = ref(Boolean(props.url))
 const error = ref('')
 const delayed = ref(false)
 const feedback = ref('')
+let retryAction: 'open' | 'resume' = 'open'
 const draftFeedback = ref('')
 const zoomKey = `moyue:web-preview-zoom:${props.ai ? props.session : 'web'}`
 const savedZoom = Number(localStorage.getItem(zoomKey) ?? 100)
@@ -74,18 +75,31 @@ function command(action: string, url: string | null = null, zoom: number | null 
     if (!alive && action !== 'close') return false
     if (!props.active && (action === 'open' || action === 'resume' || action === 'resize')) return false
     const rect = action === 'open' || action === 'resume' || action === 'resize' ? await bounds() : null
-    if (action === 'resize' && (error.value || !rect)) return false
+    // ResizeObserver will retry when layout settles. Keep the live page intact.
+    if (action === 'resize' && (error.value || !rect || rect.width <= 0 || rect.height <= 0 ||
+      rect.x < 0 || rect.y < 0)) return false
     await invoke<string | null>('web_preview', { action, session: props.session, url, bounds: rect, zoom })
+    if (alive && action === 'resume') error.value = ''
     return true
   })
     .catch(async (cause) => {
-      if (action === 'zoom' || action === 'forward' || action === 'back') {
+      if (action === 'resize') {
+        console.warn('调整网页预览区域失败', cause)
+        return false
+      }
+      if (action === 'reload' || action === 'zoom' || action === 'forward' || action === 'back') {
+        if (alive && action === 'reload') finished()
         if (alive) feedback.value = String(cause)
         return false
       }
       if (action === 'close' || action === 'park') console.warn('收起网页预览失败', cause)
-      else if (alive) { error.value = String(cause); finished() }
-      if (action !== 'close' && action !== 'park') await invoke('web_preview', { action: 'close', session: props.session, url: null, bounds: null }).catch(() => {})
+      else if (alive) {
+        retryAction = action === 'resume' ? 'resume' : 'open'
+        error.value = String(cause)
+        finished()
+        // Hide any previous page behind the error UI without destroying its session.
+        await invoke('web_preview', { action: 'park', session: props.session }).catch(() => {})
+      }
       return false
     })
   return queue
@@ -112,7 +126,7 @@ function goHistory(direction: 'back' | 'forward') {
 }
 function reload() {
   if (error.value) {
-    void open('open', currentUrl.value)
+    void open(retryAction, currentUrl.value)
     return
   }
   startLoading()

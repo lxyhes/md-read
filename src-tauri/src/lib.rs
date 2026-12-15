@@ -4,6 +4,7 @@ mod windows_clipboard;
 #[cfg(target_os = "windows")]
 pub use windows_clipboard::run_clipboard_child;
 mod web_preview;
+pub mod diagnostics;
 mod file_open;
 mod file_move;
 mod document_store;
@@ -154,6 +155,7 @@ fn remove_managed_asset(markdown_path: String, asset_path: String) -> Result<(),
 
 #[tauri::command]
 fn exit_app(app: tauri::AppHandle) {
+    diagnostics::record("exit requested");
     app.exit(0);
 }
 
@@ -1208,6 +1210,7 @@ pub fn run() {
             file_open::focus_main_window(app);
         }))
         .setup(|app| {
+            diagnostics::install(app);
             #[cfg(target_os = "macos")]
             media_permission::install(app);
             let cwd = std::env::current_dir()?;
@@ -1222,6 +1225,12 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building Moyue application")
         .run(|_app, _event| {
+            match &_event {
+                tauri::RunEvent::Exit => diagnostics::record("event loop exited"),
+                tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::CloseRequested { .. }, .. }
+                    if label == "main" => diagnostics::record("main window close requested"),
+                _ => {}
+            }
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Opened { urls } = _event {
                 let paths = urls.into_iter().filter_map(|url| url.to_file_path().ok())

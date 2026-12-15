@@ -2485,6 +2485,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-sql",
  "tempfile",
+ "time",
  "windows-sys 0.59.0",
 ]
 
