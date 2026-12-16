@@ -78,10 +78,10 @@ it('resizes either edge across bold text without changing the old mark or its pe
 
 it('recovers pen styles and margin notes from SQLite independently of browser storage', async () => {
   const { saveAnnotation, recoverAnnotations } = await import('./persistence')
-  const pens = ['marker','wave','double','star','margin'] as const
+  const pens = ['marker','wave','double','star','margin','strike','box','brace','question','alert','done','idea','sticky'] as const
   const marks = pens.map(kind => ({
-    ...item, id: 'ink_' + kind, ink: { kind, start: 5, weight: 1.3, opacity: .65 },
-    note: kind === 'margin' ? '第一行\n“月色入户”' : ''
+    ...item, id: 'ink_' + kind, ink: { kind, start: 5, weight: 1.3, opacity: .65, ...(kind === 'sticky' ? { dx:-45, dy:18 } : {}) },
+    note: kind === 'margin' || kind === 'sticky' ? '第一行\n“月色入户”' : ''
   }))
   const rows = []
   for (const mark of marks) {

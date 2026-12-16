@@ -9,33 +9,79 @@ const emit = defineEmits<{
   adjust: [pen: Pen, style: PenStyle]; apply: [pen: Pen, style: PenStyle]; preview: [pen?: Pen, style?: PenStyle]
 }>()
 const panel = ref<HTMLElement>()
-watch(panel, (element, _, cleanup) => {
-  if (!element || typeof ResizeObserver === 'undefined') return
+const manual = ref<{ x:number; y:number }>()
+let drag: { id:number; dx:number; dy:number } | undefined
+function beginDrag(event: PointerEvent) {
+  if (!panel.value || event.button !== 0 || drag || (event.target as Element).closest('button')) return
+  const rect = panel.value.getBoundingClientRect()
+  const header = event.currentTarget as HTMLElement
+  header.setPointerCapture(event.pointerId)
+  drag = { id:event.pointerId, dx:event.clientX-rect.left, dy:event.clientY-rect.top }
+}
+function movePanel(event: PointerEvent) {
+  if (!panel.value || drag?.id !== event.pointerId) return
+  const box = panel.value.parentElement!.parentElement!.getBoundingClientRect()
+  manual.value = { x:event.clientX-drag.dx-box.left, y:event.clientY-drag.dy-box.top }
+}
+function endDrag(event: PointerEvent) {
+  if (drag?.id === event.pointerId) drag = undefined
+}
+function resetPosition(event: MouseEvent) {
+  if (!(event.target as Element).closest('button')) manual.value = undefined
+}
+watch([panel, () => props.selection], ([element], _, cleanup) => {
+  drag = undefined
+  if (!element) return
   const dock = element.parentElement!
   const column = dock.parentElement!
   function place() {
     if (!element) return
     const box = column.getBoundingClientRect()
     const selection = props.selection
-    element.classList.toggle('compact', box.width < 560 || box.height < 520)
-    element.style.width = Math.max(200, Math.min(284, box.width-32))+'px'
-    const bottom = dock.getBoundingClientRect().top - 10
-    const room = bottom - box.top - 8
-    let height = room, shift = 0
-    if (selection && selection.left+selection.width > box.right-element.offsetWidth-40) {
-      const above = selection.top-box.top-20
-      const below = bottom-selection.top-selection.height-14
-      if (below < element.scrollHeight && above > below) {
-        shift = Math.max(0, bottom-selection.top+12)
-        height = above
-      } else height = below
+    const anchor = dock.getBoundingClientRect()
+    const style = element.style
+    element.classList.toggle('compact', !!selection || box.width < 560 || box.height < 520)
+    style.width = Math.min(284, box.width-16)+'px'
+    if (manual.value) {
+      style.maxHeight = Math.max(1,box.height-16)+'px'
+      style.right = style.bottom = 'auto'
+      style.left = box.left + Math.max(8,Math.min(manual.value.x,box.width-element.offsetWidth-8)) - anchor.left+'px'
+      style.top = box.top + Math.max(8,Math.min(manual.value.y,box.height-element.offsetHeight-8)) - anchor.top+'px'
+      style.transformOrigin = 'top left'
+      return
     }
-    element.style.bottom = (dock.offsetHeight+10+shift)+'px'
-    element.style.maxHeight = Math.max(145,height)+'px'
+    if (!selection) {
+      style.left = style.top = style.transformOrigin = ''
+      style.right = '0'
+      style.bottom = dock.offsetHeight+10+'px'
+      style.maxHeight = Math.max(145,anchor.top-box.top-18)+'px'
+      return
+    }
+    const gap = 10
+    const width = element.offsetWidth
+    const height = element.scrollHeight + 2
+    const above = selection.top-gap-box.top-8
+    const below = box.bottom-8-selection.top-selection.height-gap
+    const right = selection.left+selection.width+gap
+    const left = selection.left-gap-width
+    const side = below < height && above < height && (right+width <= box.right-8 || left >= box.left+8)
+    const up = below < height && above > below
+    const room = side ? box.height-16 : Math.max(above,below)
+    style.maxHeight = Math.max(1,Math.min(box.height-16,Math.max(145,room)))+'px'
+    const h = element.offsetHeight
+    const x = side ? (right+width <= box.right-8 ? right : left) : selection.left+(selection.width-width)/2
+    const y = side ? selection.top-12 : up ? selection.top-gap-h : selection.top+selection.height+gap
+    style.right = style.bottom = 'auto'
+    style.left = Math.max(box.left+8,Math.min(x,box.right-width-8))-anchor.left+'px'
+    style.top = Math.max(box.top+8,Math.min(y,box.bottom-h-8))-anchor.top+'px'
+    style.transformOrigin = side ? 'center' : up ? 'bottom center' : 'top center'
   }
   place()
+  cleanup(watch(manual, place))
+  if (typeof ResizeObserver === 'undefined') return
   const observer = new ResizeObserver(place)
   observer.observe(column)
+  observer.observe(dock)
   cleanup(() => observer.disconnect())
 }, { flush: 'post' })
 const current = ref<Pen>('marker')
@@ -62,7 +108,8 @@ watch(() => props.open, open => {
   <div class="ink-box" :class="{ dark, quiet: quiet && !active && !open }" @mousedown.prevent>
     <Transition name="case">
       <section v-if="open" ref="panel" class="case-panel" role="group" aria-label="批注笔盒" @pointerleave="emit('preview')">
-        <header>
+        <header title="拖动笔盒，双击恢复自动定位" @pointerdown="beginDrag" @pointermove="movePanel"
+          @pointerup="endDrag" @pointercancel="endDrag" @lostpointercapture="endDrag" @dblclick="resetPosition">
           <strong>笔盒</strong>
           <span>{{ selection ? '选笔即标记' : '选笔后拖选文字' }}</span>
           <button aria-label="撤销笔迹" title="撤销笔迹" :disabled="!undoable" @click="emit('undo')">
@@ -127,7 +174,9 @@ watch(() => props.open, open => {
 .case-handle .opener svg { width:21px; height:21px }
 .case-panel { position:absolute; right:0; bottom:50px; width:min(284px,calc(100vw - 48px)); padding:13px; border-radius:19px; max-height:calc(100vh - 165px); overflow:auto; transform-origin:bottom right }
 header,.swatches,.settings { display:flex; align-items:center; gap:6px }
-header { padding:0 1px 9px }
+header { padding:0 1px 9px; cursor:grab; touch-action:none; position:sticky; top:0; background:var(--surface-raised); z-index:1 }
+header:active { cursor:grabbing }
+header strong::before { content:''; display:inline-block; width:9px; height:14px; margin-right:6px; vertical-align:-1px; background:radial-gradient(circle,var(--muted) 1px,transparent 1.3px) 0 0/4px 5px }
 header strong { font-size:15px; letter-spacing:.05em }
 header span { flex:1; color:var(--muted); font-size:11px; padding-left:3px }
 header button,.swatches button { width:26px; height:26px; color:var(--muted) }

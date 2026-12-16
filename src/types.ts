@@ -68,7 +68,7 @@ export interface ReadingProgress {
 }
 
 export interface InkMark {
-  kind: 'circle' | 'underline' | 'arrow' | 'marker' | 'wave' | 'double' | 'star' | 'margin'
+  kind: 'circle' | 'underline' | 'arrow' | 'marker' | 'wave' | 'double' | 'star' | 'margin' | 'strike' | 'box' | 'brace' | 'question' | 'alert' | 'done' | 'idea' | 'sticky'
   weight?: number
   opacity?: number
   start: number

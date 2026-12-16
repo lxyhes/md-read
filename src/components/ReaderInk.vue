@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, inject, useId, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import type { Annotation } from '../types'
-import { circleBounds, inkRows, resizeCircle, type InkRow, peekInk, inkGroup, activeInk, resizeInk, inkOffsetAtPoint, type InkEdge, editInk, arrowDraft, arrowPath, inkLines, inkRange, moveInk, penPath } from '../readerInk'
+import StickyInk from './StickyInk.vue'
+import { inkPaths, inkLabels, isSymbolPen, circleBounds, inkRows, resizeCircle, type InkRow, peekInk, sameInkRange, inkGroup, activeInk, resizeInk, inkOffsetAtPoint, type InkEdge, editInk, arrowDraft, arrowPath, inkLines, inkRange, moveInk, penPath } from '../readerInk'
 
 const props = defineProps<{ items: Annotation[]; dark?: boolean }>()
 const move = inject(moveInk)
@@ -15,7 +16,7 @@ const draft = inject(arrowDraft)
 const maskPrefix = useId()
 const layer = ref<SVGSVGElement>()
 type Handle = { edge: InkEdge | 'top' | 'bottom'; x: number; y: number; textX: number; textY: number }
-type Stroke = { pin?: { x: number; y: number; from: number; anchor: number }; markerWidth?: number; handles?: Handle[]; item: Annotation; d: string; fill?: string; tip?: { x: number; y: number; height: number }; dx: number; dy: number }
+type Stroke = { stickyTop?: number; pin?: { x: number; y: number; from: number; anchor: number }; markerWidth?: number; handles?: Handle[]; item: Annotation; d: string; fill?: string; tip?: { x: number; y: number; height: number }; dx: number; dy: number }
 const strokes = shallowRef<Stroke[]>([])
 const resizing = shallowRef<{
   id: number; original: Annotation; edge: Handle['edge']; rows: InkRow[]; text: string; preview: Stroke
@@ -48,7 +49,7 @@ function measure() {
     const range = inkRange(content, item)
     if (!range) continue
     if (inkGroup(item.ink.kind) === 'line') {
-      const key = item.ink.start + ':' + item.selectedText.length
+      const key = item.ink.kind + ':' + item.ink.start + ':' + item.selectedText.length
       if (marked.has(key)) continue
       marked.add(key)
       for (const element of links) {
@@ -59,9 +60,11 @@ function measure() {
     }
     const lines = inkLines(range, box)
     if (!lines.length) continue
-    if (item.ink.kind === 'star' || item.ink.kind === 'margin') {
-      const star = item.ink.kind === 'star'
-      const x = star ? Math.max(1, content.getBoundingClientRect().left-box.left-12) : box.width-7
+    if (item.ink.kind === 'sticky') {
+      next.push({ item, stickyTop: lines[0].y, d: '', dx: 0, dy: 0 })
+    } else if (isSymbolPen(item.ink.kind) || item.ink.kind === 'margin') {
+      const symbol = isSymbolPen(item.ink.kind)
+      const x = symbol ? content.getBoundingClientRect().left-box.left-12 : box.width-7
       let y = lines[0].y + lines[0].h/2
       while (next.some(s => s.pin && Math.abs(s.pin.y-y)<17 && s.pin.x===x)) y += 18
       const d = lines.map(l => `M${l.x} ${l.y+l.h+1}h${l.w}`).join(' ')
@@ -81,21 +84,33 @@ function measure() {
 function textStroke(item: Annotation, lines: ReturnType<typeof inkLines>): Stroke {
   const { kind, start } = item.ink!
   const seed = item.ink!.seed ?? start + item.selectedText.length
-  const bounds = kind === 'circle' ? circleBounds(lines,item.ink!) : undefined
-  const paths = (bounds ? [bounds] : lines).map((line,index) => penPath(line, kind, seed + index))
+  const bounds = ['circle', 'box', 'brace'].includes(kind) ? circleBounds(lines,item.ink!) : undefined
+  const has = (pen: string) => props.items.some(other => other.ink?.kind === pen && sameInkRange(item, other))
+  const offset = kind === 'wave' && has('underline') ? 4
+    : kind === 'double' ? (has('underline') ? 4 : 0) + (has('wave') ? 5 : 0) : 0
+  const rows = offset ? lines.map(line => ({ ...line, y: line.y + offset })) : lines
+  const paths = (bounds ? [bounds] : rows).map((line,index) => penPath(line, kind, seed + index))
   const first = lines[0], last = lines[lines.length-1]
   function endpoint(edge: InkEdge, line: typeof first): Handle {
     const left = edge === 'start'
     const textX = left ? line.x : line.x + line.w
     const textY = line.y + line.h/2
     const direction = left ? 1 : -1
-    if (kind !== 'circle') return { edge, textX, textY, x: textX, y: line.y + line.h + 2 }
+    if (bounds && (kind === 'box' || kind === 'brace')) {
+      const x = (left ? bounds.x : bounds.x + bounds.w) - direction * (kind === 'brace' ? 10 : 3)
+      const y = kind === 'brace' ? bounds.y + bounds.h/2 : bounds.y - 2
+      return { edge, textX, textY, x, y }
+    }
+    if (kind !== 'circle') {
+      const y = kind === 'marker' ? textY : kind === 'strike' ? line.y + 2 : line.y + line.h + 2 + offset
+      return { edge, textX, textY, x: textX, y }
+    }
     const x = (left ? bounds!.x : bounds!.x+bounds!.w) - direction*(bounds!.h > 34 ? 4 : 3)
     const y = bounds!.y + bounds!.h/2
     return { edge, textX, textY, x, y }
   }
   const handles = [endpoint('start', first), endpoint('end', last)]
-  if (bounds) {
+  if (bounds && kind === 'circle') {
     const x = bounds.x+bounds.w/2
     const bottom = bounds.y+bounds.h
     handles.push(
@@ -138,7 +153,7 @@ function resize(e: PointerEvent) {
     if (item?.selectedText === active.preview.item.selectedText) return
   }
   if (!item || props.items.some(other => other.id !== item.id && other.ink?.start === item.ink.start &&
-      inkGroup(other.ink.kind) === 'line' && other.selectedText === item.selectedText)) return
+      other.ink.kind === item.ink.kind && other.selectedText === item.selectedText)) return
   const range = inkRange(content, item)
   if (!range) return
   const lines = inkLines(range, box)
@@ -244,7 +259,10 @@ function finish(e: PointerEvent) {
           <path v-if="s.item.ink?.kind === 'star'" class="hand-star" pathLength="1"
             :class="{ fresh: Date.now()-s.item.createdAt < 500 }"
             d="M-7 -2 Q-2 -3 8 -3 L-5 7 Q-3 -1 0 -8 Q3 -2 5 6 L-7 -2" />
-          <path v-else class="margin-pin" d="M-7 -4Q-7 -7 -4 -7H5Q8 -7 8 -4V3Q8 6 5 6H-1L-6 9V6Q-7 6 -7 3Z M-4 -2H5 M-4 1H2" />
+          <title>{{ inkLabels[s.item.ink!.kind] }}</title>
+          <path v-if="s.item.ink?.kind !== 'star' && s.item.ink?.kind !== 'margin'" class="hand-star"
+            transform="scale(.83) translate(-12 -12)" :d="inkPaths[s.item.ink!.kind]" />
+          <path v-if="s.item.ink?.kind === 'margin'" class="margin-pin" d="M-7 -4Q-7 -7 -4 -7H5Q8 -7 8 -4V3Q8 6 5 6H-1L-6 9V6Q-7 6 -7 3Z M-4 -2H5 M-4 1H2" />
         </g>
       </template>
       <path v-else-if="s.markerWidth" class="wash" :d="s.d" :stroke-width="s.markerWidth"
@@ -256,8 +274,9 @@ function finish(e: PointerEvent) {
         </mask>
         <path class="nib" :d="s.fill" :mask="'url(#'+maskPrefix+'-'+index+')'" />
       </template>
-      <path v-else class="ink-arrow" :d="arrow(s)" />
-      <path v-if="!s.pin" class="ink-hit" :transform="s.markerWidth ? 'translate(0 6)' : undefined" :d="s.tip ? arrow(s) : s.d" @click.stop.prevent="openEdit($event,s)" />
+      <path v-else-if="s.tip" class="ink-arrow" :d="arrow(s)" />
+      <path v-else-if="s.stickyTop == null" class="ink-arrow" :d="s.d" />
+      <path v-if="!s.pin && s.stickyTop == null" class="ink-hit" :d="s.tip ? arrow(s) : s.d" @click.stop.prevent="openEdit($event,s)" />
       <g v-for="handle in s.handles" :key="handle.edge" class="ink-grip"
         :class="{ held: resizing?.edge === handle.edge && resizing.original.id === s.item.id, vertical: handle.edge === 'top' || handle.edge === 'bottom' }"
         @pointerdown.stop.prevent="beginResize($event,s,handle)" @pointermove="resize" @pointerup.stop="finishResize"
@@ -274,6 +293,9 @@ function finish(e: PointerEvent) {
         @lostpointercapture="drag = undefined" @click.stop @mouseup.stop />
     </g>
   </svg>
+  <template v-for="s in visibleStrokes" :key="s.item.id">
+    <StickyInk v-if="s.stickyTop != null" :item="s.item" :top="s.stickyTop" />
+  </template>
 </template>
 <style scoped>
 .reader-ink { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; overflow:visible; z-index:2 }

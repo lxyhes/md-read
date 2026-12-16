@@ -4,9 +4,19 @@ import type { Annotation, InkMark } from './types'
 export type Pen = InkMark['kind']
 export const inkLabels: Record<Pen, string> = {
   marker: '荧光笔', underline: '划线', wave: '波浪线', double: '双下划线',
-  circle: '圈选', arrow: '箭头', star: '星号', margin: '页边批注'
+  strike: '删除线', box: '方框', brace: '大括号', circle: '圈选',
+  arrow: '箭头', star: '重点', question: '疑问', alert: '注意',
+  done: '已掌握', idea: '灵感', sticky: '便利贴', margin: '页边批注'
 }
 export const inkPaths: Record<Pen,string> = {
+  strike:'M17 6C15 2 6 3 7 8Q7 10 11 11M14 13Q19 15 16 19Q10 22 6 18M3 12H21',
+  box:'M3 4L21 3.5L20.5 20L3 20.5Z',
+  brace:'M9 3Q6 3 6 7T3 12Q6 12 6 17T9 21M15 3Q18 3 18 7T21 12Q18 12 18 17T15 21',
+  question:'M6 8C6 1 18 1 18 8Q18 11 12 14V15M12 19V20',
+  alert:'M12 3L12 14M12 19V20',
+  done:'M3 12L9 18L21 5',
+  idea:'M9 16C9 13 5 12 5 8A7 7 0 0 1 19 8C19 12 15 13 15 16ZM9 19H15M11 22H13',
+  sticky:'M4 3H20V14L14 21H4ZM14 21V14H20M8 8H16M8 12H12',
   marker:'M5 19L9 15M7 13L16 4L21 9L12 18L7 13ZM3 21H15',
   underline:'M3 19Q11 18 21 19M6 4V10C6 17 18 17 18 10V4',
   wave:'M2 14Q4 8 7 13T12 13T17 13T22 12',
@@ -17,12 +27,22 @@ export const inkPaths: Record<Pen,string> = {
   margin:'M4 4H20V17H10L5 21V17H4ZM8 9H16M8 12H13'
 }
 export const quickPens = { circle: '圈选', underline: '划线', arrow: '箭头' }
+export function sameInkRange(a: Annotation, b: Annotation) {
+  return !!a.ink && !!b.ink && a.documentId === b.documentId && a.regionId === b.regionId &&
+    a.ink.start === b.ink.start && a.selectedText === b.selectedText
+}
+
+export function isSymbolPen(kind: Pen) {
+  return ['star', 'question', 'alert', 'done', 'idea'].includes(kind)
+}
 export function inkGroup(kind: Pen) {
-  return kind === 'arrow' || kind === 'star' || kind === 'margin' ? kind : 'line'
+  return kind === 'arrow' || isSymbolPen(kind) || kind === 'sticky' || kind === 'margin' ? kind : 'line'
 }
 export interface PenStyle { color: string; weight: number; opacity: number }
 
 export const inkColors: Record<Pen, string> = {
+  strike: '#bf4941', box: '#48649b', brace: '#487c74', question: '#7955bc',
+  alert: '#c04738', done: '#258566', idea: '#d28b17', sticky: '#d69b21',
   circle: '#48649b', underline: '#be5044', arrow: '#b54464', marker: '#f2bc39',
   wave: '#c85954', double: '#487c74', star: '#cc8726', margin: '#348274'
 }
@@ -225,6 +245,16 @@ export function penPath({ x, y, w, h }: ReturnType<typeof inkLines>[number], kin
   const phase = seed * 2.39996
   const base = y+h+1
   const points: Point[] = []
+  if (kind === 'box') {
+    return { centre: `M${x-3} ${y-2}l${w+6} -.5v${h+5}l-${w+6} -.5Z`, fill: '' }
+  }
+  if (kind === 'brace') {
+    const mid = y+h/2
+    const side = (a: number, d: number) =>
+      `M${a} ${y-2}C${a+d} ${y-2} ${a} ${mid-2} ${a+d} ${mid}C${a} ${mid+2} ${a+d} ${y+h+2} ${a} ${y+h+2}`
+    return { centre: side(x-2,-8)+side(x+w+2,8), fill: '' }
+  }
+  if (kind === 'strike') return penPath({ x, y:y-h/2-1, w, h }, 'underline', seed)
   if (kind === 'marker') {
     const mid = y+h*.62
     return { centre: `M${x-1} ${mid} Q${x+w*.5} ${mid-1} ${x+w+1} ${mid}`, fill: '' }

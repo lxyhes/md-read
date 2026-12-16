@@ -3262,15 +3262,15 @@ button:focus-visible,
   content: ''; width: 14px; height: 14px; background: var(--pen); border-radius: 50%;
 }
 .ink-color[aria-pressed=true]::before { outline: 1.5px solid var(--pen); outline-offset: 2px; }
-.selection-toolbar.ink-editor { width: 326px; flex-wrap: nowrap; gap: 1px; }
+.selection-toolbar.ink-editor { width: 326px; height:auto; flex-wrap: wrap; gap: 1px; }
 .selection-toolbar.ink-editor button {
   display: flex; align-items:center; justify-content:center; min-width:0;
-  height:30px; padding:0; flex:1; border-radius:8px;
+  height:30px; padding:0; flex:1 0 31px; border-radius:8px;
 }
 .selection-toolbar.ink-editor .ink-switch { display:flex; flex:0 0 37px; gap:2px }
 .ink-editor button:not([aria-label="删除笔迹"]) > svg { stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; fill:none }
 .ink-editor button:disabled { opacity:.35; cursor:default }
-.ink-editor button:disabled[aria-pressed=true] {
+.ink-editor button:not(.ink-color)[aria-pressed=true] {
   background:color-mix(in srgb,var(--pen) 14%,transparent);
   color:color-mix(in srgb,var(--pen) 76%,var(--ink)); opacity:1;
 }

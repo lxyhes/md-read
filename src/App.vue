@@ -70,7 +70,7 @@ import { createProgressWriter } from './readingProgress'
 import { cleanupEditorAssets, cachePastedRemoteImages, copyMarkdownPath, createBrowserAssetMap, createMarkdownDirectory, createMarkdownFile, downloadMarkdownImages, exportDocumentWithPandoc, importDocumentWithPandoc, importMarkdownAsset, importMarkdownAssetFromPath, listDirectoryFiles, listFileSystemEntries, markdownPathExists, moveFilePath, openFileSystemDirectory, openMarkdownDirectory, openMarkdownFile, openMarkdownFolderAt, organizeMarkdownAssets, readMarkdownExportAssets, readMarkdownPath, renameMarkdownAsset, renameMarkdownPath, resolveMarkdownAssetUrl, resolveMarkdownPath, saveBinaryExportFile, saveClipboardImage, saveExportFile, saveMarkdownFile, savePdfExportFile, selectDocxReference, selectFileSystemDirectory, selectMarkdownFolder, splitMarkdownLinkTarget, uploadMarkdownImage, watchDirectoryPath, watchMarkdownPath, writeMarkdownFile, type PandocExportFormat, type WorkspaceFile } from './fileService'
 import InkBox from './components/InkBox.vue'
 import MarginNote from './components/MarginNote.vue'
-import { peekInk, type Pen, type PenStyle, quickPens, inkPaths, inkGroup, activeInk, arrowDraft, editInk, type ArrowDraft, inkColors, inkLabels, inkSelection, moveInk } from './readerInk'
+import { peekInk, type Pen, type PenStyle, quickPens, inkPaths, sameInkRange, activeInk, arrowDraft, editInk, type ArrowDraft, inkColors, inkLabels, inkSelection, moveInk } from './readerInk'
 import type { Annotation, InkMark, HeadingItem, ReaderDocument, ReaderRegion } from './types'
 import { escapeHtml, isQuarkImageUrl } from './markdown/shared'
 import { makeImplicitMarkdownHeadingsExplicit, parseMarkdown } from './parser'
@@ -7576,10 +7576,10 @@ function applyPen(kind: Pen, style: PenStyle) {
     activePen.value = { kind, style }
     return
   }
-  const before = selectedInk(kind) ?? selectedInk(kind,true)
+  const before = selectedInk(kind)
   const next = styledCandidate(kind,style,false)
   if (!next) return
-  if (kind === 'margin') {
+  if (kind === 'margin' || kind === 'sticky') {
     openMargin(next,selected.rect.top,before)
     return
   }
@@ -7594,12 +7594,12 @@ watch(() => store.currentDocumentId, () => {
   inkEditor.value = undefined
 })
 
-function selectedInk(kind: InkMark['kind'], alternate = false) {
+function selectedInk(kind: InkMark['kind']) {
   const selection = selectionToolbar.value
   const ink = selection?.ink
   if (!selection || !ink) return
   return store.annotations.find(item => item.regionId === selection.regionId &&
-    item.ink && (alternate ? inkGroup(kind) === 'line' && inkGroup(item.ink.kind) === 'line' && item.ink.kind !== kind : item.ink.kind === kind) &&
+    item.ink?.kind === kind &&
     item.ink.start === ink.start && item.selectedText === ink.text)
 }
 
@@ -7626,17 +7626,42 @@ provide(activeInk, inkEditor)
 const inkMenu = ref<HTMLElement>()
 const choosingColor = ref(false)
 watch(inkEditor, () => { choosingColor.value = false; inkPreview.value = undefined }, { flush: 'sync' })
-function canConvertInk(kind: InkMark['kind']) {
+const editorMarks = computed(() => {
   const current = inkEditor.value
-  if (!current?.ink || current.ink.kind === kind) return false
-  return !store.annotations.some(item => item.id !== current.id && item.regionId === current.regionId &&
-    item.selectedText === current.selectedText && item.ink && item.ink.start === current.ink?.start &&
-    inkGroup(kind) === inkGroup(item.ink.kind))
+  return current ? store.annotations.filter(item => item.ink?.kind !== 'margin' && sameInkRange(item, current)) : []
+})
+function editorMark(kind: Pen) {
+  return editorMarks.value.find(item => item.ink?.kind === kind)
+}
+function toggleEditorMark(kind: Pen) {
+  const current = inkEditor.value
+  if (!current?.ink || kind === 'margin') return
+  const existing = editorMark(kind)
+  if (kind === 'sticky') {
+    const item = existing ?? { ...current, id: 'ink_' + crypto.randomUUID(), createdAt: Date.now(),
+      color: inkColors.sticky, note: '', ink: { kind, start: current.ink.start } }
+    const top = inkMenu.value?.getBoundingClientRect().top ?? 180
+    inkEditor.value = undefined
+    openMargin(item, top, existing)
+    return
+  }
+  if (existing) {
+    if (existing.id === current.id) inkEditor.value = editorMarks.value.find(item => item.id !== existing.id && item.ink?.kind !== 'sticky')
+    void changeInk(existing)
+    return
+  }
+  const next: Annotation = {
+    id: 'ink_' + crypto.randomUUID(), documentId: current.documentId, regionId: current.regionId,
+    selectedText: current.selectedText, color: inkColors[kind], note: '', createdAt: Date.now(),
+    ink: { start: current.ink.start, kind }
+  }
+  inkEditor.value = next
+  void changeInk(undefined, next)
 }
 const inkPalette = { 蜜黄: inkColors.marker, 靛蓝: inkColors.circle, 朱砂: inkColors.underline, 胭脂: inkColors.arrow, 松绿: '#29836b', 赭金: '#b38126' }
 provide(editInk, async (item, x, y, bounds) => {
   if (marginNote.value) return
-  if (item.ink?.kind === 'margin') return openMargin(item,y,item)
+  if (item.ink?.kind === 'margin' || item.ink?.kind === 'sticky') return openMargin(item,y,item)
   dismissSelectionToolbar()
   inkEditor.value = item
   await nextTick()
@@ -7671,10 +7696,10 @@ provide(editInk, async (item, x, y, bounds) => {
   const top = Math.max(8, Math.min(above >= 8 ? above : below, innerHeight-menu.offsetHeight-8))
   Object.assign(menu.style, { left: left+'px', top: top+'px' })
 })
-function reviseInk(color?: string, kind?: InkMark['kind']) {
+function reviseInk(color?: string) {
   const before = inkEditor.value
   if (!before?.ink) return
-  const next = kind ? { ...before, ink: { start: before.ink.start, kind } } : color ? { ...before, color } : undefined
+  const next = color ? { ...before, color } : undefined
   inkEditor.value = undefined
   if (next && next.color === before.color && next.ink?.kind === before.ink.kind) return
   void changeInk(before, next)
@@ -7739,9 +7764,8 @@ function undoInk() {
 function inkCandidate(kind: InkMark['kind'], preview = false): Annotation | undefined {
   const selection = selectionToolbar.value
   if (!selection?.ink || !store.currentDocumentId || selectedInk(kind)) return
-  const alternate = selectedInk(kind, true)
   return {
-    id: alternate?.id ?? (preview ? 'preview' : 'ink_' + crypto.randomUUID()),
+    id: (preview ? 'preview' : 'ink_' + crypto.randomUUID()),
     documentId: store.currentDocumentId, regionId: selection.regionId,
     selectedText: selection.ink.text, color: inkColors[kind], note: '', createdAt: Date.now(),
     ink: { kind, start: selection.ink.start }
@@ -7750,9 +7774,9 @@ function inkCandidate(kind: InkMark['kind'], preview = false): Annotation | unde
 
 function toggleInk(kind: InkMark['kind'], event: MouseEvent) {
   if (kind === 'arrow' && ignoreArrowClick && event.detail) return
-  const previous = selectedInk(kind) ?? selectedInk(kind, true)
+  const previous = selectedInk(kind)
   const next = inkCandidate(kind)
-  dismissSelectionToolbar()
+  inkPreview.value = undefined
   void changeInk(previous, next)
 }
 
@@ -7775,7 +7799,7 @@ function selectionIsHighlighted() {
   return store.annotations.some((annotation) => !annotation.ink && annotation.documentId === store.currentDocument?.id && annotation.regionId === selectionToolbar.value?.regionId && annotation.selectedText.trim() === selectionToolbar.value?.text.trim())
 }
 function jumpToAnnotation(annotation: Annotation) {
-  if (annotation.ink?.kind === 'margin' && !marginNote.value) openMargin(annotation,180,annotation)
+  if ((annotation.ink?.kind === 'margin' || annotation.ink?.kind === 'sticky') && !marginNote.value) openMargin(annotation,180,annotation)
   store.clearFocus()
   scrollToHeading(annotation.regionId)
 }
@@ -8837,8 +8861,8 @@ async function requestFullscreen() {
           </template>
           <template v-else>
             <button v-for="(label, kind) in inkLabels" v-show="kind !== 'margin'" :key="kind" type="button"
-              :aria-label="label" :title="label" :aria-pressed="inkEditor.ink?.kind === kind"
-              :style="{ '--pen':inkEditor.color }" :disabled="!canConvertInk(kind)" @click="reviseInk(undefined, kind)">
+              :aria-label="label" :title="(editorMark(kind) ? (kind === 'sticky' ? '编辑' : '取消') : '添加') + label" :aria-pressed="!!editorMark(kind)"
+              :style="{ '--pen': editorMark(kind)?.color ?? inkColors[kind] }" @click="toggleEditorMark(kind)">
               <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path :d="inkPaths[kind]"/></svg>
             </button>
             <i class="ink-divider" />
@@ -8860,7 +8884,7 @@ async function requestFullscreen() {
                 <path v-else d="M3 18Q15 19 19 5M12 8L19 5L21 12"/>
               </svg>
             </button>
-            <button type="button" title="更多笔迹和页边批注" aria-label="打开笔盒" @click="togglePenBox"><AppIcon name="edit" :size="16"/></button>
+            <button type="button" title="更多笔迹、快捷符号和便利贴" aria-label="打开笔盒" @click="togglePenBox"><AppIcon name="edit" :size="16"/></button>
             <i class="ink-divider" />
           </template>
           <button type="button" @click="highlightSelection">{{ selectionIsHighlighted() ? '取消高亮' : '高亮' }}</button>

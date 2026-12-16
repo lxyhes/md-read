@@ -5,6 +5,7 @@ import AppIcon from './AppIcon.vue'
 
 const props = defineProps<{ item: Annotation; top: number; existing: boolean }>()
 const emit = defineEmits<{ save: [text: string]; close: []; remove: [] }>()
+const label = props.item.ink?.kind === 'sticky' ? '便利贴' : '页边批注'
 const text = ref(props.item.note)
 const input = ref<HTMLTextAreaElement>()
 function save() {
@@ -18,14 +19,14 @@ function keyboard(event: KeyboardEvent) {
 onMounted(() => input.value?.focus({ preventScroll:true }))
 </script>
 <template>
-  <aside role="dialog" aria-label="页边批注" class="margin-note" :style="{ '--tone': item.color, '--line': top+'px' }"
+  <aside role="dialog" :aria-label="label" class="margin-note" :style="{ '--tone': item.color, '--line': top+'px' }"
     @keydown.stop="keyboard" @pointerdown.stop>
-    <header><i/>页边批注<button type="button" title="取消 (Esc)" aria-label="取消页边批注" @click="emit('close')"><AppIcon name="close" :size="14"/></button></header>
+    <header><i/>{{ label }}<button type="button" title="取消 (Esc)" :aria-label="'取消'+label" @click="emit('close')"><AppIcon name="close" :size="14"/></button></header>
     <blockquote>{{ item.selectedText }}</blockquote>
     <textarea ref="input" v-model="text" aria-label="批注内容" placeholder="写下此刻的想法…" rows="4"/>
     <footer>
-      <button v-if="existing" aria-label="删除页边批注" title="删除页边批注" @click="emit('remove')"><AppIcon name="trash" :size="14"/></button>
-      <button type="button" class="save" title="Ctrl / ⌘ + Enter" :disabled="!text.trim()" @click="save">保存批注</button>
+      <button v-if="existing" :aria-label="'删除'+label" :title="'删除'+label" @click="emit('remove')"><AppIcon name="trash" :size="14"/></button>
+      <button type="button" class="save" title="Ctrl / ⌘ + Enter" :disabled="!text.trim()" @click="save">{{ item.ink?.kind === 'sticky' ? '保存便利贴' : '保存批注' }}</button>
     </footer>
   </aside>
 </template>
