@@ -199,14 +199,29 @@ function normalizedCitationText(value: string) {
 export function citationRegionId(citation: KnowledgeCitation, documents: ReaderDocument[]) {
   const document = documents.find((item) => item.id === citation.documentId)
   if (!document) return null
-  if (document.regions.some((region) => region.id === citation.regionId)) return citation.regionId
+  if (citation.sourceHash === document.sourceHash && document.regions.some(region => region.id === citation.regionId)) return citation.regionId
   const excerpt = normalizedCitationText(citation.excerpt)
   if (!excerpt) return null
-  return document.regions.find((region) => {
+  const matches = document.regions.filter((region) => {
     const rows = region.metadata?.tableRows
     return normalizedCitationText(region.textContent).includes(excerpt)
       || (Array.isArray(rows) && normalizedCitationText(rows.join(' ')).includes(excerpt))
-  })?.id ?? null
+  })
+  return matches.find(region => region.id === citation.regionId)?.id
+    ?? (matches.length === 1 ? matches[0].id : null)
+}
+
+export function citationChapter(citation: KnowledgeCitation, document?: ReaderDocument) {
+  if (!document) return ''
+  const id = citationRegionId(citation, [document])
+  const target = document.regions.find(region => region.id === id)
+  if (!target) return ''
+  const headings = new Set(document.headings.map(heading => heading.regionId))
+  for (let i = target.index; i >= 0; i--) {
+    const region = document.regions[i]
+    if (headings.has(region.id)) return region.textContent
+  }
+  return ''
 }
 
 export function migrateKnowledgeDocument(conversation: KnowledgeConversation, previous: ReaderDocument, next: ReaderDocument) {

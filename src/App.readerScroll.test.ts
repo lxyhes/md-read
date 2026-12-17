@@ -7,6 +7,37 @@ import { useReaderStore } from './stores/reader'
 
 vi.mock('./startup', () => ({ startupStylesReady: Promise.resolve() }))
 
+it('restores a moved paragraph at the reading line instead of its previous scroll percentage', async () => {
+  const pinia = createPinia()
+  const store = useReaderStore(pinia)
+  vi.spyOn(store, 'bootstrap').mockResolvedValue()
+  await store.addOpenedFiles([{ path: 'resume.md', source: '# Intro\n\nAdded\n\nResume here' }], { persist: false })
+  await store.setProgress(.1, 'old-id', null, store.currentDocumentId, { snippet: 'Resume here', index: 1, offset: .25 })
+  const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(500)
+  const content = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(2000)
+  const bounds = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    return this.dataset.regionId === store.currentDocument?.regions[2].id
+      ? new DOMRect(0, 800 - (this.closest('.reader-viewport')?.scrollTop ?? 0), 900, 200)
+      : new DOMRect(0, 0, 900, 500)
+  })
+  const host = document.createElement('div')
+  document.body.append(host)
+  const app = createApp(App).use(pinia)
+  app.mount(host)
+  try {
+    // 800 + 25% of 200 - 34% of 500
+    await vi.waitFor(() => expect(host.querySelector('.reader-viewport')?.scrollTop).toBe(680))
+    expect(store.activeRegionId).toBe(store.currentDocument?.regions[2].id)
+  } finally {
+    bounds.mockRestore()
+    height.mockRestore()
+    content.mockRestore()
+    app.unmount()
+    host.remove()
+    localStorage.clear()
+  }
+})
+
 it('keeps normal reading on native continuous scrolling', async () => {
   const pinia = createPinia()
   const store = useReaderStore(pinia)
@@ -38,6 +69,7 @@ it('keeps normal reading on native continuous scrolling', async () => {
     viewport.scrollTop = 40
     viewport.dispatchEvent(new Event('scroll'))
     await vi.waitFor(() => expect(store.progress[store.currentDocumentId!]?.scrollPercent).toBe(.2))
+    expect(store.progress[store.currentDocumentId!]?.anchor?.snippet).toBe('Start')
     expect(host.querySelector('.region-block.active')).toBe(regions[0])
 
     for (const top of [180, 200]) {
@@ -154,6 +186,54 @@ it('resizes the two document columns and keeps the divider when their roles swap
 
     handle.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
     await expectWidth(50)
+  } finally {
+    app.unmount()
+    host.remove()
+    localStorage.clear()
+  }
+})
+
+it('centers the focused block, remembers paper and restores ordinary reading on exit', async () => {
+  const pinia = createPinia()
+  const store = useReaderStore(pinia)
+  vi.spyOn(store, 'bootstrap').mockResolvedValue()
+  await store.addOpenedFiles([{ path: 'paper.md', source: '# First\n\nReading\n\n## Next' }], { persist: false })
+  const host = document.body.appendChild(document.createElement('div'))
+  const app = createApp(App).use(pinia)
+  app.mount(host)
+  try {
+    await vi.waitFor(() => expect(host.querySelectorAll('.reader-viewport [data-region-id]')).toHaveLength(3))
+    const viewport = host.querySelector<HTMLElement>('.reader-viewport')!
+    const paragraph = viewport.querySelectorAll<HTMLElement>('[data-region-id]')[1]
+    Object.defineProperties(viewport, { clientHeight: { value: 500 }, scrollHeight: { value: 1800 } })
+    viewport.getBoundingClientRect = () => new DOMRect(0, 0, 800, 500)
+    paragraph.getBoundingClientRect = () => new DOMRect(0, 700 - viewport.scrollTop, 800, 80)
+    store.activeRegionId = paragraph.dataset.regionId!
+    const key = (key: string) => window.dispatchEvent(new KeyboardEvent('keydown', { key, cancelable: true }))
+    key('f')
+    await nextTick()
+    const page = host.querySelector<HTMLElement>('.reader-page')!
+    expect(page.querySelector('.focus-hairline')).not.toBeNull()
+    page.querySelector<HTMLButtonElement>('button[data-paper="cream"]')!.click()
+    page.querySelector<HTMLInputElement>('.focus-options input')!.click()
+    await nextTick()
+    await nextTick()
+    expect(viewport.scrollTop).toBe(490)
+    expect(page.dataset.paper).toBe('cream')
+    expect(JSON.parse(localStorage.getItem('moyue:advanced-settings')!)).toMatchObject({ focusCenter: true, focusPaper: 'cream' })
+    viewport.dispatchEvent(new Event('scroll'))
+    await nextTick()
+    expect(page.classList.contains('focus-quiet')).toBe(true)
+    page.dispatchEvent(new Event('pointermove'))
+    await nextTick()
+    expect(page.classList.contains('focus-quiet')).toBe(false)
+    key('Escape')
+    expect(store.focusedRegionId).toBeNull()
+    expect(store.mode).toBe('focus')
+    key('Escape')
+    await nextTick()
+    expect(page.dataset.paper).toBeUndefined()
+    expect(page.querySelector('.focus-hairline')).toBeNull()
   } finally {
     app.unmount()
     host.remove()

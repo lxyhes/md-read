@@ -339,6 +339,29 @@ it('filters sources, preserves the draft and opens cited evidence in local mode'
 
     input.value = '待发送的追问'
     input.dispatchEvent(new Event('input', { bubbles: true }))
+    const previous = store.currentDocumentId
+    const transcript = host.querySelector<HTMLElement>('.knowledge-transcript')!
+    transcript.scrollTop = 127
+    citation().click()
+    await vi.waitFor(() => expect(host.querySelector('.knowledge-citation-panel')).not.toBeNull())
+    const locate = host.querySelector<HTMLButtonElement>('.knowledge-citation-panel-actions button')!
+    locate.focus()
+    locate.click()
+    await vi.waitFor(() => expect(host.querySelector('.reader-page .citation-target')?.textContent).toContain('重试次数为三次。'))
+    const sourceId = store.currentDocumentId!
+    const before = store.progress[sourceId]
+    host.querySelector('.reader-viewport')!.dispatchEvent(new Event('scroll'))
+    await new Promise(resolve => setTimeout(resolve, 450))
+    expect(store.progress[sourceId]).toBe(before)
+    host.querySelector<HTMLButtonElement>('.citation-return button')!.click()
+    await vi.waitFor(() => expect(host.querySelector('.reader-page')).toBeNull())
+    expect(store.currentDocumentId).toBe(previous)
+    expect(transcript.scrollTop).toBe(127)
+    expect(document.activeElement).toBe(locate)
+    expect(host.querySelector('textarea[aria-label="询问知识库"]')).toBe(input)
+    expect(input.value).toBe('待发送的追问')
+    host.querySelector<HTMLButtonElement>('button[aria-label="关闭原文预览"]')!.click()
+    await nextTick()
     vi.mocked(openMarkdownFile).mockResolvedValueOnce([{ path: 'attachment.md', source: '新资料。' }])
     addTrigger().click()
     await vi.waitFor(() => expect(host.querySelector('.knowledge-add-actions')).not.toBeNull())

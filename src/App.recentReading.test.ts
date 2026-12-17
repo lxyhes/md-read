@@ -5,8 +5,60 @@ import { createApp, nextTick } from 'vue'
 import App from './App.vue'
 import * as fileService from './fileService'
 import { useReaderStore } from './stores/reader'
+import { readingTimeLabel, recentEntry, resumeDetails } from './recentReading'
 
 vi.mock('./startup', () => ({ startupStylesReady: Promise.resolve() }))
+
+it('uses local calendar days across midnight and year boundaries', () => {
+  const now = new Date(2026, 0, 1, 0, 5).getTime()
+  expect(readingTimeLabel(now - 600000, now, true)).toBe('昨天 23:55')
+  expect(readingTimeLabel(now - 120000, now)).toBe('2 分钟前')
+  expect(readingTimeLabel(new Date(2025, 10, 3).getTime(), now)).toBe('2025年11月3日')
+})
+
+it('resumes the latest unfinished document from stored history and respects removals', async () => {
+  const pinia = createPinia()
+  const store = useReaderStore(pinia)
+  vi.spyOn(store, 'bootstrap').mockResolvedValue()
+  await store.addOpenedFiles(['older', 'book', 'done', 'new'].map(name => ({
+    path: name + '.md', source: '# ' + name + '\n\n## 泛型约束\n\n示例',
+  })), { persist: false })
+  const now = Date.now()
+  for (const [index, name] of ['older', 'book', 'done'].entries()) {
+    const doc = store.documents.find(item => item.path === name + '.md')!
+    const progress = { documentId: doc.id, scrollPercent: name === 'done' ? 1 : .72,
+      headingId: doc.headings[1].id, regionId: null, updatedAt: now - (3 - index) * 60000, readingTime: 0 }
+    localStorage.setItem('moyue:progress:' + doc.id, JSON.stringify(progress))
+    if (name === 'book') {
+      expect(resumeDetails(recentEntry({ ...doc, estimatedReadMinutes: 25 }, progress)).duration).toBe('预计剩余 7 分钟')
+    }
+  }
+  const host = document.body.appendChild(document.createElement('div'))
+  const app = createApp(App).use(pinia)
+  app.mount(host)
+  const card = () => host.querySelector<HTMLButtonElement>('.hero-continue')!
+  try {
+    await vi.waitFor(() => expect(host.querySelector('.reader-page')).not.toBeNull())
+    host.querySelector<HTMLButtonElement>('[aria-label="阅读空间"]')!.click()
+    await vi.waitFor(() => expect(card()?.title).toBe('book.md'))
+    expect(card().textContent).toContain('泛型约束')
+    expect(card().textContent).toContain('72%')
+    const rows = [...host.querySelectorAll<HTMLButtonElement>('.library-recent-open')]
+    expect(rows.map(row => row.title)).toEqual(['done.md', 'book.md', 'older.md', 'new.md'])
+    expect(rows[0].textContent).toContain('已读完')
+    expect(rows[1].textContent).toContain('2 分钟前')
+    store.removeRecentDocuments([store.documents.find(doc => doc.path === 'book.md')!.id])
+    await nextTick()
+    expect(card().title).toBe('older.md')
+    card().click()
+    await vi.waitFor(() => expect(store.currentDocument?.path).toBe('older.md'))
+    expect(store.progress[store.currentDocumentId!]?.scrollPercent).toBe(.72)
+  } finally {
+    app.unmount()
+    host.remove()
+    localStorage.clear()
+  }
+})
 
 it('groups recent documents by folder, limits previews, and searches across the full history', async () => {
   const pinia = createPinia()

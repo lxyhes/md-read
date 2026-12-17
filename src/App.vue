@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import './styles/focus-reading.css'
+import './styles/citation-reading.css'
 import { provide, computed, defineAsyncComponent, getCurrentInstance, h, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from 'vue'
 import { Alert, ConfigProvider, Popover, theme as antTheme, SelectOption as Option } from 'ant-design-vue'
 import zhCN from 'ant-design-vue/es/locale/zh_CN'
@@ -17,6 +19,7 @@ import { bindNativeFileOpen } from './nativeFileOpen'
 import { bindNativeClose } from './nativeClose'
 import { readNativeClipboardRichText, writeTextToClipboard } from './nativeClipboard'
 import { canScrollFocusedRegion } from './focusWheel'
+import { focusPapers, useFocusReading } from './useFocusReading'
 import { useReaderStore } from './stores/reader'
 import ReaderMarkdown, { type ReaderMarkdownActions } from './components/ReaderMarkdown.vue'
 import MarkdownContent from './components/MarkdownContent.vue'
@@ -39,6 +42,7 @@ import { useRegionViewer } from './useRegionViewer'
 import AppIcon from './components/AppIcon.vue'
 import SlidingTabs from './components/SlidingTabs.vue'
 import AppDialog from './components/AppDialog.vue'
+import ConflictDialog from './components/ConflictDialog.vue'
 import AppModal from './components/AppModal.vue'
 import EmptyState from './components/EmptyState.vue'
 import ResizeHandle from './components/ResizeHandle.vue'
@@ -66,7 +70,11 @@ import { deleteSystemEntry, openMarkdownFolder, type OpenedFile } from './fileSe
 import ClipboardManager from './components/ClipboardManager.vue'
 import ContentSkeleton from './components/ContentSkeleton.vue'
 import { inlineImages, editImageReferences } from './markdown/editorImages'
-import { createProgressWriter } from './readingProgress'
+import { captureAnchor, createProgressWriter, resolveAnchor } from './readingProgress'
+import { citationRange } from './citationHighlight'
+import { citationChapter } from './knowledgeConversations'
+import { recentEntry, resumeDetails, readingTimeLabel } from './recentReading'
+import { getLocalProgress } from './persistence'
 import { cleanupEditorAssets, cachePastedRemoteImages, copyMarkdownPath, createBrowserAssetMap, createMarkdownDirectory, createMarkdownFile, downloadMarkdownImages, exportDocumentWithPandoc, importDocumentWithPandoc, importMarkdownAsset, importMarkdownAssetFromPath, listDirectoryFiles, listFileSystemEntries, markdownPathExists, moveFilePath, openFileSystemDirectory, openMarkdownDirectory, openMarkdownFile, openMarkdownFolderAt, organizeMarkdownAssets, readMarkdownExportAssets, readMarkdownPath, renameMarkdownAsset, renameMarkdownPath, resolveMarkdownAssetUrl, resolveMarkdownPath, saveBinaryExportFile, saveClipboardImage, saveExportFile, saveMarkdownFile, savePdfExportFile, selectDocxReference, selectFileSystemDirectory, selectMarkdownFolder, splitMarkdownLinkTarget, uploadMarkdownImage, watchDirectoryPath, watchMarkdownPath, writeMarkdownFile, type PandocExportFormat, type WorkspaceFile } from './fileService'
 import InkBox from './components/InkBox.vue'
 import MarginNote from './components/MarginNote.vue'
@@ -221,14 +229,14 @@ const replaceOpen = ref(false)
 const replaceValue = ref('')
 const toast = ref('')
 const booting = ref(true)
-const saveFailed = ref(false)
+const progressFailures = ref(new Set<string>())
 const fileSyncState = ref<FileSyncState>('idle')
 const readerTabStatus = computed(() => {
-  if (saveFailed.value) return { icon: 'info', label: '保存失败', tone: 'error' } as const
+  if (progressFailures.value.has(store.currentDocumentId ?? '')) return { icon: 'info', label: '阅读位置保存失败', tone: 'error' } as const
   if (fileSyncState.value === 'error') return { icon: 'info', label: '同步失败', tone: 'error' } as const
   if (fileSyncState.value === 'syncing') return { icon: 'sync', label: '正在同步', tone: 'syncing' } as const
   if (fileSyncState.value === 'updated') return { icon: 'check', label: '已自动更新', tone: 'idle' } as const
-  return { icon: 'check', label: '自动保存', tone: 'idle' } as const
+  return { icon: 'check', label: currentProgress.value ? '阅读位置已记录' : '自动记录阅读位置', tone: 'idle' } as const
 })
 const fullscreenActive = ref(typeof document !== 'undefined' && Boolean(document.fullscreenElement))
 const settingsCategories = [
@@ -251,6 +259,9 @@ function selectSettingsCategory(category: SettingsCategory) {
 
 type AdvancedSettings = {
   showReadingProgress: boolean
+  focusAutoHide: boolean
+  focusCenter: boolean
+  focusPaper: typeof focusPapers[number]['id']
   defaultExtension: 'md' | 'markdown'
   defaultCodeLanguage: string
   rememberCodeLanguage: boolean
@@ -283,7 +294,7 @@ const TRANSLATION_PROVIDER_KEY = 'moyue:translation-provider'
 const MISSING_KNOWLEDGE_FILES_KEY = 'moyue:knowledge-missing-files'
 const ACTIVE_KNOWLEDGE_CONVERSATION_KEY = 'moyue:knowledge-active-conversation'
 const TOOL_SETTINGS_KEY = 'moyue:tool-settings'
-const advancedDefaults: AdvancedSettings = { showReadingProgress: true, defaultExtension: 'md', defaultCodeLanguage: 'text', rememberCodeLanguage: true, emojiAutocomplete: true, autoLink: true, rememberRecent: true, dropBehavior: 'insert', picListEndpoint: 'http://127.0.0.1:36677/upload', picListKey: '', epubChapterDepth: 3, referenceDocx: '', printPageSize: 'A4', printMargin: 18, printHeader: '', printFooter: '', printBackground: true, spellcheck: true, typewriterMode: false, editorAutoSave: false, remoteImagePrivacy: true, relativeImagePathPrefix: false }
+const advancedDefaults: AdvancedSettings = { showReadingProgress: true, focusAutoHide: true, focusCenter: false, focusPaper: 'theme', defaultExtension: 'md', defaultCodeLanguage: 'text', rememberCodeLanguage: true, emojiAutocomplete: true, autoLink: true, rememberRecent: true, dropBehavior: 'insert', picListEndpoint: 'http://127.0.0.1:36677/upload', picListKey: '', epubChapterDepth: 3, referenceDocx: '', printPageSize: 'A4', printMargin: 18, printHeader: '', printFooter: '', printBackground: true, spellcheck: true, typewriterMode: false, editorAutoSave: false, remoteImagePrivacy: true, relativeImagePathPrefix: false }
 function readAdvancedSettings(): AdvancedSettings {
   try { return { ...advancedDefaults, ...JSON.parse(localStorage.getItem('moyue:advanced-settings') ?? '{}') } }
   catch { return { ...advancedDefaults } }
@@ -603,6 +614,8 @@ const visibleExportIssue = computed(() => {
 })
 const editorBackupError = ref('')
 const editorConflict = ref(false)
+const conflictView = shallowRef<{ title: string; draft: string; read: () => Promise<string> }>()
+const backedUpSource = shallowRef<string>()
 const imageDownloadPendingSave = ref(false)
 const comparisonEditor = useComparisonEditor(readEditableSource, writeEditorSource)
 const { session: comparisonDraft, opening: comparisonOpening, dirty: comparisonDirty } = comparisonEditor
@@ -617,8 +630,11 @@ watch(showSecondDocument, visible => { if (!visible && comparisonDraft.value) vo
 const comparisonStatus = computed(() => {
   const draft = comparisonDraft.value
   if (!draft) return ''
-  if (draft.saving) return '保存中…'
-  return draft.saveError || draft.backupError || (draft.conflict ? '文件在外部有变更，草稿已保留' : comparisonDirty.value ? '未保存' : '已保存')
+  if (draft.saving) return '正在保存…'
+  if (draft.conflict) return '原文件有外部修改'
+  if (draft.backupError) return '草稿备份失败'
+  return saveLabel(draft.document.path, comparisonDirty.value, !!draft.saveError,
+    draft.backedUpSource === preserveLineEndings(draft.source, draft.baseline))
 })
 let editorAutoSaveTimer: number | null = null
 let editorDraftTimer: number | null = null
@@ -652,6 +668,20 @@ const editorSplitRatio = ref(58)
 const editorListNormalization = computed(() => normalizeMixedOrderedListSource(restoreEditorInlineImages(editorSource.value)))
 const editorSourceForSave = computed(() => preserveLineEndings(restoreEditorInlineImages(editorSource.value), editorOriginalSource.value))
 const editorDirty = computed(() => editorOpen.value && editorSourceForSave.value !== editorOriginalSource.value)
+function saveLabel(path: string, dirty: boolean, failed: boolean, backedUp: boolean) {
+  if (failed) return backedUp ? '保存失败，草稿已备份' : '保存失败'
+  if (dirty) return backedUp ? '草稿已备份 · 未写入文件' : '未保存更改'
+  return isRealDocumentPath(path) ? '已保存到本地' : '已保存到应用'
+}
+const editorStatus = computed(() => {
+  if (editorSaving.value) return '正在保存…'
+  if (editorConflict.value) return '原文件有外部修改'
+  if (editorBackupError.value) return visibleSaveIssue.value ? '保存和备份均失败' : '草稿备份失败'
+  return saveLabel(editorDocumentPath.value, editorDirty.value, !!visibleSaveIssue.value, backedUpSource.value === editorSourceForSave.value)
+})
+const menuSaveWarning = computed(() => comparisonMenuActive.value
+  ? comparisonDraft.value?.conflict || comparisonDraft.value?.saveError || comparisonDraft.value?.backupError
+  : editorConflict.value || visibleSaveIssue.value || editorBackupError.value)
 const savingDocument = ref(false)
 const editorSourceStats = computed(() => {
   const source = editorSource.value
@@ -708,9 +738,9 @@ const documentReloadTimers = new Map<string, number>()
 let documentWatchRequest = 0
 const readingProgress = createProgressWriter(async next => {
   try {
-    await store.setProgress(next.scrollPercent, next.regionId, next.headingId, next.documentId)
-    saveFailed.value = false
-  } catch { saveFailed.value = true; notify('阅读位置保存失败，请检查本地存储权限') }
+    await store.setProgress(next.scrollPercent, next.regionId, next.headingId, next.documentId, next.anchor)
+    progressFailures.value.delete(next.documentId)
+  } catch { progressFailures.value.add(next.documentId); notify('阅读位置保存失败，请检查本地存储权限') }
 })
 watch(() => store.currentDocumentId, () => { void readingProgress.flush() }, { flush: 'sync' })
 const focusThemes = computed(() => {
@@ -812,15 +842,36 @@ const groupedOpenDocuments = computed(() => {
   }
   return [...groups].map(([directory, documents]) => ({ directory, documents }))
 })
+const libraryNow = ref(Date.now())
+watch(view, (page, previous, onCleanup) => {
+  if (page !== 'library') return
+  // The scroll event can still be waiting for its animation frame or debounce.
+  const viewport = readerViewport.value
+  if (previous === 'reader' && viewport && store.currentDocumentId && !editorOpen.value && !citationVisit.value &&
+      ['markdown', 'split'].includes(readerDisplayMode.value) && viewport.scrollHeight > viewport.clientHeight) {
+    cancelReaderHighlight()
+    invalidateRegionLayout()
+    readerScrollTargetId = null
+    commitReaderScroll(viewport, store.currentDocumentId, currentViewportPercent())
+  }
+  void readingProgress.flush()
+  libraryNow.value = Date.now()
+  const timer = window.setInterval(() => { libraryNow.value = Date.now() }, 60000)
+  onCleanup(() => window.clearInterval(timer))
+}, { immediate: true })
+const recentEntries = computed(() => store.recentDocuments
+  .map(doc => recentEntry(doc, store.progress[doc.id] ?? getLocalProgress(doc.id)))
+  .sort((a, b) => b.updatedAt - a.updatedAt))
 const filteredLibraryDocuments = computed(() => {
   const needle = librarySearchTerm.value
-  if (!needle) return store.recentDocuments
-  return store.recentDocuments.filter((document) =>
+  if (!needle) return recentEntries.value
+  return recentEntries.value.filter(({ document }) =>
     document.title.toLowerCase().includes(needle) || normalizedPath(document.path).toLowerCase().includes(needle))
 })
 const libraryDocumentGroups = computed(() => {
-  const groups = new Map<string, { key: string; path: string; documents: ReaderDocument[] }>()
-  for (const document of filteredLibraryDocuments.value) {
+  const groups = new Map<string, { key: string; path: string; documents: ReturnType<typeof recentEntry>[] }>()
+  for (const entry of filteredLibraryDocuments.value) {
+    const { document } = entry
     const path = parentFilesystemPath(document.path) ?? ''
     const key = /^[a-z]:\/|^\/\//i.test(path) ? path.toLowerCase() : path
     let group = groups.get(key)
@@ -828,7 +879,7 @@ const libraryDocumentGroups = computed(() => {
       group = { key, path, documents: [] }
       groups.set(key, group)
     }
-    group.documents.push(document)
+    group.documents.push(entry)
   }
   const openFolders = librarySearchTerm.value ? librarySearchFolderOpen.value : libraryFolderOpen.value
   return [...groups.values()].map((group, index) => ({
@@ -843,8 +894,12 @@ function toggleLibraryFolder(key: string, open: boolean) {
 function toggleLibraryFolderList(key: string) {
   if (!expandedLibraryLists.value.delete(key)) expandedLibraryLists.value.add(key)
 }
-const continueReadingDocument = computed(() => store.recentDocuments.find((document) => document.id === store.currentDocumentId))
-const continueReadingPercent = computed(() => Math.round((currentProgress.value?.scrollPercent ?? 0) * 100))
+const resume = computed(() => {
+  const entries = recentEntries.value
+  const entry = entries.find(item => item.fraction > 0 && !item.finished)
+    ?? entries.find(item => item.document.id === store.currentDocumentId) ?? entries[0]
+  return entry && resumeDetails(entry)
+})
 const favoriteDocuments = computed(() => store.documents.filter((document) => favoriteDocumentIds.value.includes(document.id)))
 const knowledgeDocuments = computed(() => store.documents.filter((document) => knowledgeDocumentIds.value.includes(document.id)))
 const selectedKnowledgeSourceCount = computed(() => knowledgeDocuments.value.filter((document) => selectedKnowledgeSourceIds.value.includes(document.id)).length)
@@ -891,9 +946,10 @@ const knowledgeCitationPreview = computed(() => {
   const citation = activeKnowledgeMessages.value.find(message => message.id === selection.messageId)?.citations.find(item => item.index === selection.index)
   if (!citation) return null
   const document = store.documents.find(item => item.id === citation.documentId)
-  return { citation, state: citationState(citation, store.documents), ...knowledgeCitationContext(citation, document) }
+  return { citation, chapter: citationChapter(citation, document), state: citationState(citation, store.documents), ...knowledgeCitationContext(citation, document) }
 })
-watch([activeKnowledgeConversationId, view], () => {
+watch([activeKnowledgeConversationId, view], ([id], [previousId]) => {
+  if (citationVisit.value && id === previousId) return
   knowledgeCitationSelection.value = null
   knowledgeCitationTrigger = null
 })
@@ -940,6 +996,26 @@ const readerScrollPercent = ref(0)
 const readerAtTop = computed(() => readerScrollPercent.value <= 0.01)
 const readerAtBottom = computed(() => readerScrollPercent.value >= 0.99)
 const readerDisplayMode = ref<'markdown' | 'mindmap' | 'split' | 'html'>('markdown')
+const focusReading = computed(() => store.mode === 'focus' && view.value === 'reader' && !editorOpen.value
+  && (readerDisplayMode.value === 'markdown' || readerDisplayMode.value === 'split'))
+const focusCentered = computed(() => focusReading.value && advancedSettings.value.focusCenter)
+const { quiet: focusQuiet, chapter: focusChapter, wake: wakeFocus, reading: hideFocusTools } = useFocusReading(
+  focusReading, computed(() => advancedSettings.value.focusAutoHide), computed(() => currentHeading.value?.text),
+)
+watch(focusCentered, async (centered) => {
+  if (!focusReading.value) return
+  await nextTick()
+  syncVirtualViewport()
+  const id = store.focusedRegionId ?? store.activeRegionId
+  if (!focusReading.value || !id || !readerViewport.value) return
+  const viewport = readerViewport.value
+  const block = viewport.querySelector<HTMLElement>(`.reader-markdown .virtual-regions > [data-region-id="${CSS.escape(id)}"]`)
+  if (!block) return
+  const rect = block.getBoundingClientRect()
+  if (rect.height > viewport.clientHeight) return
+  const offset = centered ? viewport.clientHeight / 2 : readerTrackingOffset(viewport.clientHeight)
+  viewport.scrollTop = Math.max(0, viewport.scrollTop + rect.top - viewport.getBoundingClientRect().top + rect.height / 2 - offset)
+})
 const mindmapMotion = ref(true)
 const mindmapLayoutOverride = ref<'modules' | 'balanced' | 'clustered' | 'radial' | 'knowledge'>()
 const mindmapModuleModeKey = 'moyue:mindmap-module-display-mode'
@@ -1524,11 +1600,12 @@ const editorPreviewDocument = computed(() => editorPreviewResult.value.document)
 const editorCourseOutline = computed(() => hasCourseOutline(editorPreviewDocument.value))
 const editorHeadings = computed(() => editorPreviewDocument.value?.headings ?? [])
 const readerRegions = computed(() => store.currentDocument?.regions ?? [])
+const readingRegionsById = computed(() => new Map(readerRegions.value.map(region => [region.id, region])))
 const hasReaderDirectoryTrees = computed(() => readerRegions.value.some(region => region.asciiTree))
 const readerTreeExpansionRequest = ref<{ open: boolean }>()
 const virtualizedReader = computed(() => readerRegions.value.length > virtualRegionThreshold)
 const { observeRenderedRegionSizes, observeReaderLayout } = useReaderMeasurements(
-  readerViewport, virtualizedReader, virtualMeasuredHeights, invalidateRegionLayout, syncVirtualViewport,
+  readerViewport, virtualizedReader, virtualMeasuredHeights, invalidateRegionLayout, syncVirtualViewport, realignReadingPosition,
 )
 const virtualLayout = computed(() => buildRegionLayout(readerRegions.value, virtualMeasuredHeights.value,
   compactCourseOutline.value && store.mode !== 'focus' ? 4 : 8))
@@ -1822,6 +1899,8 @@ async function openEditor() {
   editorSource.value = recovered?.source ?? migrated.source
   editorOriginalSource.value = recovered?.baseSource ?? originalSource
   editorConflict.value = Boolean(recovered && hasSaveConflict(recovered.baseSource, originalSource, recovered.source))
+  backedUpSource.value = recovered?.source
+  saveIssue.value = undefined
   editorBackupError.value = ''
   editorCursor.value = { line: 1, column: 1 }
   editorCursorOffset.value = 0
@@ -1833,7 +1912,7 @@ async function openEditor() {
       ? `已将 ${migrated.count} 张内嵌图片转换为本地图片，请保存文档`
       : `已将 ${migrated.count} 张内嵌图片收纳为短引用`)
   }
-  if (recovered) notify(editorConflict.value ? '已恢复草稿；磁盘原文有变更，请另存副本后合并' : '已恢复上次未保存的草稿')
+  if (recovered) notify(editorConflict.value ? '已恢复草稿；磁盘原文有变更，可查看差异并另存合并副本' : '已恢复上次未保存的草稿')
   void persistEditorDraft()
   void nextTick(mountRichEditor)
 }
@@ -1876,6 +1955,7 @@ async function openDualEditor() {
 
 function saveComparisonEditor() {
   const draft = comparisonDraft.value
+  if (draft?.conflict) return showConflict(true)
   if (draft && filePathKey(draft.document.path) !== filesystemMovingSource.value) void comparisonEditor.save()
 }
 
@@ -1883,7 +1963,7 @@ async function saveComparisonCopy() {
   const draft = comparisonDraft.value
   if (!draft) return
   try {
-    const path = await saveMarkdownFile(preserveLineEndings(draft.source, draft.baseline), `${draft.document.title || '文档'}-草稿副本`)
+    const path = await saveMarkdownFile(preserveLineEndings(draft.source, draft.baseline), `${draft.document.title || '文档'}-草稿副本`, true)
     if (path) notify(`草稿副本已保存：${path}`)
   } catch (error) { notify(String(error)) }
 }
@@ -1911,6 +1991,7 @@ async function closeEditor() {
       })
       if (choice !== 'save' && choice !== 'discard') return false
       if (choice === 'save') {
+        if (editorConflict.value) { showConflict(); return false }
         saveEditor()
         continue
       }
@@ -1929,6 +2010,11 @@ async function closeEditor() {
     editorFindOpen.value = false
     editorContextMenu.value = null
     clearEditorInlineAssets()
+    // A file watcher deliberately leaves the editor untouched on conflicts.
+    // Once its draft is safe, show the latest disk version in the reader.
+    if (editorConflict.value && isRealDocumentPath(editorDocumentPath.value)) {
+      await reloadDocumentFromDisk(editorDocumentPath.value)
+    }
     return true
   }
   return false
@@ -2163,12 +2249,18 @@ async function persistEditorDraft() {
   }
   if (!editorOpen.value || !editorDocumentPath.value) return true
   editorDraftPending = true
+  const path = editorDocumentPath.value
+  const source = editorSourceForSave.value
+  const dirty = editorDirty.value
   try {
-    if (editorDirty.value) await saveEditorDraft({ path: editorDocumentPath.value, source: editorSourceForSave.value, baseSource: editorOriginalSource.value, updatedAt: Date.now() })
-    else await removeEditorDraft(editorDocumentPath.value)
+    if (dirty) await saveEditorDraft({ path, source, baseSource: editorOriginalSource.value, updatedAt: Date.now() })
+    else await removeEditorDraft(path)
+    if (editorDocumentPath.value !== path) return true
+    backedUpSource.value = dirty ? source : undefined
     editorBackupError.value = ''
     return true
   } catch {
+    if (editorDocumentPath.value !== path) return false
     editorBackupError.value = '草稿备份失败（应用存储不可用），请立即保存或另存副本'
     return false
   } finally { editorDraftPending = false }
@@ -2186,10 +2278,24 @@ function protectUnsavedEditor(event: BeforeUnloadEvent) {
   if (editorDraftTimer !== null || editorDraftPending || editorBackupError.value || comparisonDirty.value) { event.preventDefault(); event.returnValue = '' }
 }
 
+function showConflict(comparison = false) {
+  const other = comparison ? comparisonDraft.value : undefined
+  const doc = comparison ? other?.document : store.documents.find(item => item.id === editorDocumentId.value)
+  if (!doc || conflictView.value) return
+  conflictView.value = {
+    title: doc.title || '文档',
+    draft: other ? preserveLineEndings(other.source, other.baseline) : editorSourceForSave.value,
+    read: () => readEditableSource(store.documents.find(item => item.id === doc.id) ?? doc),
+  }
+}
+function onConflictCopySaved(path: string) {
+  conflictView.value = undefined
+  notify(`合并副本已保存：${path}。原文件和草稿未修改`)
+}
 async function saveEditorCopy() {
   const source = editorSourceForSave.value
   try {
-    const path = await saveMarkdownFile(source, `${store.currentDocument?.title || '文档'}-草稿副本`)
+    const path = await saveMarkdownFile(source, `${store.currentDocument?.title || '文档'}-草稿副本`, true)
     if (path) notify(`草稿副本已保存：${path}；原文件未覆盖`)
   } catch (error) { notify(String(error)) }
 }
@@ -2304,6 +2410,7 @@ function isRealDocumentPath(path: string) {
 }
 
 function saveEditor() {
+  if (editorConflict.value && editorOpen.value) return showConflict()
   const document = store.documents.find(item => item.id === editorDocumentId.value)
   if (!document || !editorOpen.value || editorSaving.value || filePathKey(document.path) === filesystemMovingSource.value) return
   saveIssue.value = undefined
@@ -4063,7 +4170,10 @@ function removeAllKnowledgeSources() {
   saveStoredIds(KNOWLEDGE_DOCUMENTS_KEY, knowledgeDocumentIds.value)
   notify(`已清空默认知识库（${removedCount} 条收录记录）；本地文档和已有对话范围不变`)
 }
-function openKnowledge() { view.value = 'knowledge' }
+function openKnowledge() {
+  if (citationVisit.value) void returnToAnswer()
+  else view.value = 'knowledge'
+}
 async function openKnowledgeSourcePicker() {
   await nextTick()
   knowledgeSourceDropdown.value?.open()
@@ -4776,13 +4886,104 @@ function citationStatusLabel(citation: KnowledgeCitation) {
   if (state === 'removed') return '来源已移除，显示回答时的摘录'
   if (state === 'position-missing') return '原文位置已变化，显示回答时的摘录'
 }
-async function openKnowledgeCitation(citation: KnowledgeCitation) {
-  const regionId = citationRegionId(citation, store.documents)
-  if (!regionId) return
-  await chooseDocument(citation.documentId)
-  store.activeRegionId = regionId
+const citationVisit = shallowRef<{
+  citation: KnowledgeCitation
+  previousId: string | null
+  previousMode: typeof readerDisplayMode.value
+  previousReaderMode: typeof store.mode
+  transcriptTop: number
+  previewTop: number
+  trigger: HTMLElement | null
+}>()
+const citedRegionId = computed(() => {
+  const visit = citationVisit.value
+  if (!visit || store.currentDocumentId !== visit.citation.documentId) return
+  return citationRegionId(visit.citation, store.documents) ?? undefined
+})
+const citedChapter = computed(() => citationVisit.value
+  ? citationChapter(citationVisit.value.citation, store.currentDocument ?? undefined) : '')
+
+watch([citedRegionId, virtualRange, readerViewport], ([id], _, cleanup) => {
+  const visit = citationVisit.value
+  if (!id || !visit || typeof Highlight === 'undefined' || !CSS.highlights) return
+  const content = readerViewport.value?.querySelector<HTMLElement>('.citation-target .region-content')
+  const range = content && citationRange(content, visit.citation.excerpt)
+  if (!range) return
+  CSS.highlights.set('moyue-quote', new Highlight(range))
+  cleanup(() => CSS.highlights.delete('moyue-quote'))
+}, { flush: 'post' })
+
+async function locateCitation() {
+  const id = citedRegionId.value
+  if (!id) return
+  store.activeRegionId = id
+  await scrollToHeading(id)
+  if (id !== citedRegionId.value) return
+  const target = readerViewport.value?.querySelector<HTMLElement>('.citation-target')
+  target?.focus({ preventScroll: true })
+  const content = target?.querySelector<HTMLElement>('.region-content')
+  const range = content && citationVisit.value && citationRange(content, citationVisit.value.citation.excerpt)
+  const rect = range?.getBoundingClientRect?.()
+  const viewport = readerViewport.value
+  if (viewport && rect?.height) {
+    const top = viewport.scrollTop + rect.top - viewport.getBoundingClientRect().top - readerTrackingOffset(viewport.clientHeight)
+    viewport.scrollTop = Math.max(0, top)
+    virtualScrollTop.value = viewport.scrollTop
+  }
+}
+
+async function returnToAnswer() {
+  const visit = citationVisit.value
+  if (!visit) return
+  cancelReaderHighlight()
+  clearReaderTargetTimer()
+  readerScrollTargetId = null
+  view.value = 'knowledge'
   await nextTick()
-  scrollToHeading(regionId)
+  readerDisplayMode.value = visit.previousMode
+  citationVisit.value = undefined
+  if (knowledgeTranscriptRef.value) knowledgeTranscriptRef.value.scrollTop = visit.transcriptTop
+  if (knowledgeCitationBodyRef.value) knowledgeCitationBodyRef.value.scrollTop = visit.previewTop
+  visit.trigger?.focus({ preventScroll: true })
+  if (visit.previousId && store.openDocumentIds.includes(visit.previousId)) {
+    await store.openDocument(visit.previousId, { recordRecent: false })
+    if (view.value === 'knowledge') store.setMode(visit.previousReaderMode)
+  }
+}
+
+watch([view, () => store.currentDocumentId, editorOpen], ([page, id, editing]) => {
+  if (!citationVisit.value || page === 'knowledge') return
+  if (page !== 'reader' || editing || id !== citationVisit.value.citation.documentId) citationVisit.value = undefined
+})
+
+async function openKnowledgeCitation(citation: KnowledgeCitation) {
+  if (citationVisit.value) return
+  const trigger = document.activeElement as HTMLElement | null
+  await readingProgress.flush()
+  await store.refreshDocumentIfRestored(citation.documentId)
+  if (view.value !== 'knowledge' || citationVisit.value) return
+  if (!citationRegionId(citation, store.documents)) {
+    notify('原文位置已变化，请在引用中核对历史摘录')
+    return
+  }
+  if (editorOpen.value && !(await closeEditor())) return
+  citationVisit.value = {
+    citation, previousId: store.currentDocumentId, previousMode: readerDisplayMode.value, previousReaderMode: store.mode,
+    transcriptTop: knowledgeTranscriptRef.value?.scrollTop ?? 0,
+    previewTop: knowledgeCitationBodyRef.value?.scrollTop ?? 0, trigger,
+  }
+  readerDisplayMode.value = 'markdown'
+  try {
+    if (!(await chooseDocument(citation.documentId, 'read'))) {
+      readerDisplayMode.value = citationVisit.value.previousMode
+      citationVisit.value = undefined
+      return
+    }
+    await locateCitation()
+  } catch (error) {
+    await returnToAnswer()
+    notify('无法定位原文：' + String(error))
+  }
 }
 function syncPersonalNoteDraft() {
   const note = activePersonalNote.value
@@ -5000,6 +5201,7 @@ async function importClipboardContent(html: string, text: string, saveToFile = f
 }
 
 function onPaste(event: ClipboardEvent) {
+  if (conflictView.value) return
   if (isTypingTarget(event.target)) return
   const clipboard = event.clipboardData
   const html = clipboard?.getData('text/html') ?? ''
@@ -6143,6 +6345,10 @@ watch([() => store.activeHeadingId, () => store.mode], ([headingId, mode]) => {
 }, { flush: 'post' })
 
 function onKeydown(event: KeyboardEvent) {
+  if (conflictView.value) {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') event.preventDefault()
+    return
+  }
   if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return
   if (activeAppDialog.value) return
   if (event.key === 'Escape' && marginNote.value) {
@@ -6312,6 +6518,7 @@ function onKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     event.preventDefault()
     if (selectionToolbar.value) dismissSelectionToolbar()
+    else if (citationVisit.value && view.value === 'reader') void returnToAnswer()
     else if (store.mode === 'focus' && store.focusedRegionId) clearRegionFocus()
     else if (store.mode === 'region-focus' || store.mode === 'focus') exitFocusMode()
     else if (store.mode === 'clean') toggleCleanMode()
@@ -6335,6 +6542,7 @@ function onKeydown(event: KeyboardEvent) {
 }
 
 function moveReaderRegion(delta: number) {
+  hideFocusTools()
   const regions = readerRegions.value
   if (!regions.length) return
   const focusedIndex = regions.findIndex((region) => region.id === store.focusedRegionId)
@@ -6349,8 +6557,7 @@ function moveReaderRegion(delta: number) {
   else if (store.mode === 'region-focus') store.focusRegion(next.id)
   else store.activeRegionId = next.id
   syncActiveHeading(next.id)
-  clearReaderTargetTimer()
-  readerScrollTargetId = next.id
+  armReaderTarget(next.id)
   void nextTick(() => {
     if (readerScrollTargetId !== next.id) return
     const viewport = readerViewport.value
@@ -6968,6 +7175,7 @@ function invalidateRegionLayout() {
   regionLayoutCache = []
 }
 function readerTrackingOffset(viewportHeight: number) {
+  if (focusCentered.value) return viewportHeight / 2
   return Math.min(viewportHeight * .34, 280)
 }
 function syncVirtualViewport() {
@@ -7019,14 +7227,65 @@ function regionAtScrollPosition(element: HTMLElement, documentId: string) {
   })[0]
   return bestIndex === undefined ? store.activeRegionId : regionLayoutCache[bestIndex].id
 }
-function restoreScroll() {
+let restoreRevision = 0
+function realignReadingPosition() {
+  if (currentProgress.value?.anchor && !readingProgress.hasPending() && !editorOpen.value && !readerScrollTargetId
+    && scrollFrame === null && readerHighlightTimer === null && (readerDisplayMode.value === 'markdown' || readerDisplayMode.value === 'split')) {
+    restoreScroll(false)
+  }
+}
+function restoreScroll(highlight = true) {
+  if (citationVisit.value) { syncVirtualViewport(); return }
+  const revision = ++restoreRevision
   const viewport = readerViewport.value
   if (!viewport) return
   syncVirtualViewport()
   const percent = currentProgress.value?.scrollPercent ?? 0
   readerScrollPercent.value = percent
   if (readerDisplayMode.value === 'mindmap') return
-  viewport.scrollTop = percent * (viewport.scrollHeight - viewport.clientHeight)
+  const doc = store.currentDocument
+  const target = doc && currentProgress.value && resolveAnchor(doc, currentProgress.value)
+  const line = readerTrackingOffset(viewport.clientHeight)
+  const fallback = percent * Math.max(0, viewport.scrollHeight - viewport.clientHeight)
+  function align(element: HTMLElement) {
+    if (!viewport || !target) return
+    const rect = element.getBoundingClientRect()
+    if (!rect.height) {
+      viewport.scrollTop = virtualScrollTop.value = fallback
+      return
+    }
+    const top = viewport.scrollTop + rect.top - viewport.getBoundingClientRect().top + target.offset * rect.height - line
+    if (doc && currentProgress.value?.anchor?.fromOutline && target.region.type === 'heading' && !focusCentered.value) {
+      readerOutlineNavigation.jump(viewport, doc, target.region.id, rect.top)
+    } else {
+      viewport.scrollTop = Math.max(0, Math.min(top, viewport.scrollHeight - viewport.clientHeight))
+    }
+    virtualScrollTop.value = viewport.scrollTop
+    readerScrollPercent.value = viewport.scrollTop / Math.max(1, viewport.scrollHeight - viewport.clientHeight)
+    store.activeRegionId = target.region.id
+    syncActiveHeading(target.region.id)
+    if (highlight && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      element.animate?.([{ backgroundColor: 'rgba(211, 168, 68, .22)' }, { backgroundColor: 'transparent' }], 1500)
+    }
+  }
+  if (target) {
+    const selector = `.reader-markdown .virtual-regions > [data-region-id="${CSS.escape(target.region.id)}"]`
+    const element = viewport.querySelector<HTMLElement>(selector)
+    if (element) return align(element)
+    if (virtualizedReader.value) {
+      viewport.scrollTop = Math.max(0, virtualLayout.value.offsets[target.region.index] - line)
+      virtualScrollTop.value = viewport.scrollTop
+      const estimated = viewport.scrollTop
+      void nextTick(() => {
+        if (revision !== restoreRevision || viewport !== readerViewport.value || viewport.scrollTop !== estimated || doc?.id !== store.currentDocumentId) return
+        const mounted = viewport.querySelector<HTMLElement>(selector)
+        if (mounted) align(mounted)
+        else viewport.scrollTop = virtualScrollTop.value = fallback
+      })
+      return
+    }
+  }
+  viewport.scrollTop = fallback
   virtualScrollTop.value = viewport.scrollTop
 }
 function currentViewportPercent() {
@@ -7058,6 +7317,7 @@ function onReaderWheel(event: WheelEvent) {
   }
   if (event.ctrlKey || event.metaKey || event.shiftKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return
   if (event.target instanceof Element && event.target.closest('.reader-mindmap-results')) return
+  hideFocusTools()
   const mindmapViewport = splitMindmapViewport.value
   if (event.target instanceof Node && mindmapViewport?.contains(event.target)
     && mindmapViewport.scrollHeight > mindmapViewport.clientHeight) return
@@ -7129,6 +7389,7 @@ function onReaderPointerDown() {
   readerScrollTargetId = null
 }
 function onReaderScroll() {
+  hideFocusTools()
   notePeek.value = undefined
   if (boxOpen.value) closePenBox()
   inkEditor.value = undefined
@@ -7161,7 +7422,8 @@ function onReaderScroll() {
   })
 }
 function commitReaderScroll(element: HTMLElement, documentId: string, percent: number) {
-  const regionId = readerOutlineNavigation.landedRegion(element, store.currentDocument) ?? regionAtScrollPosition(element, documentId)
+  const outlineId = readerOutlineNavigation.landedRegion(element, store.currentDocument)
+  const regionId = outlineId ?? regionAtScrollPosition(element, documentId)
   const isFocusMode = store.mode === 'region-focus' || store.mode === 'focus'
   const isNavigating = readerScrollTargetId !== null && regionId !== readerScrollTargetId
   const effectiveRegionId = isNavigating ? readerScrollTargetId : regionId
@@ -7175,7 +7437,15 @@ function commitReaderScroll(element: HTMLElement, documentId: string, percent: n
     else store.focusRegion(effectiveRegionId)
   }
   syncActiveHeading(effectiveRegionId)
-  readingProgress.schedule({ documentId, scrollPercent: percent, regionId: effectiveRegionId ?? null, headingId: headingIdForRegion(effectiveRegionId) })
+  const headingId = headingIdForRegion(effectiveRegionId)
+  const region = effectiveRegionId && readingRegionsById.value.get(effectiveRegionId)
+  if (region && (!regionLayoutCache.length || regionLayoutDocumentId !== documentId)) refreshRegionLayout(element, documentId)
+  const box = region && regionLayoutCache.find(item => item.id === region.id)
+  const anchor = region && box && box.bottom > box.top && !isNavigating
+    ? captureAnchor(region, Math.max(0, Math.min(1, (element.scrollTop + readerTrackingOffset(element.clientHeight) - box.top) / (box.bottom - box.top))), currentHeading.value?.text)
+    : undefined
+  if (anchor && outlineId) anchor.fromOutline = true
+  if (!citationVisit.value) readingProgress.schedule({ documentId, scrollPercent: percent, regionId: effectiveRegionId ?? null, headingId, anchor })
 }
 
 function focusRegion(region: ReaderRegion) {
@@ -7282,9 +7552,9 @@ async function scrollToHeading(regionId: string, fromOutline = false) {
     return
   }
   // Put the reading line inside the block so pixel rounding cannot select its predecessor.
-  const inset = Math.min(4, targetRect.height / 2)
+  const inset = focusCentered.value ? Math.min(targetRect.height, viewport.clientHeight) / 2 : Math.min(4, targetRect.height / 2)
   const top = viewport.scrollTop + targetRect.top - viewport.getBoundingClientRect().top - alignmentOffset + inset
-  viewport.scrollTo({ top: Math.min(maxScroll, Math.max(0, top)), behavior: virtualized ? 'instant' : 'smooth' })
+  viewport.scrollTo({ top: Math.min(maxScroll, Math.max(0, top)), behavior: citationVisit.value || virtualized || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
 }
 function onReaderHtmlLoad() {
   const pending = pendingHtmlHeading
@@ -7338,7 +7608,7 @@ function headingIdForRegion(regionId: string | null) {
 function syncActiveHeading(regionId: string | null) {
   store.activeHeadingId = headingIdForRegion(regionId)
 }
-function focusHeading(regionId: string) { scrollToHeading(regionId, true) }
+function focusHeading(regionId: string) { void scrollToHeading(regionId, !focusCentered.value) }
 
 function copyableSelectionHtml(range: Range) {
   const host = document.createElement('div')
@@ -7878,6 +8148,7 @@ async function requestFullscreen() {
   <div class="app-shell" :aria-busy="booting || busyAction !== null" :class="{ 'is-focus': store.mode === 'focus', 'is-clean': store.mode === 'clean', 'is-editor-studio': editorOpen, 'is-region-focus': store.mode === 'region-focus', 'has-focus-region': Boolean(store.focusedRegionId), 'is-dragging': draggingFiles, 'nav-collapsed': navCollapsed, [`theme-${store.activeThemeId}`]: true }" :style="store.mode === 'focus' ? focusThemeStyles : undefined" @dragover.prevent @dragenter.prevent="onDragEnter" @dragleave.prevent="onDragLeave" @drop.capture="onDrop">
     <datalist id="editor-code-languages"><option v-for="language in ['text', 'typescript', 'javascript', 'python', 'rust', 'go', 'java', 'sql', 'bash', 'json', 'yaml', 'mermaid', 'gas', 'url']" :key="language" :value="language" /></datalist>
     <AppDialog />
+    <ConflictDialog v-if="conflictView" v-bind="conflictView" @close="conflictView = undefined" @saved="onConflictCopySaved" />
     <aside class="global-nav" :inert="store.mode === 'focus' || editorOpen">
       <button class="rail-item rail-collapse" type="button" :title="navCollapsed ? '展开工具栏' : '收起工具栏'" :aria-label="navCollapsed ? '展开工具栏' : '收起工具栏'" :aria-expanded="!navCollapsed" aria-controls="workspace-rail" @click="toggleNavCollapsed">
         <AppIcon name="sidebar" :size="16" />
@@ -7910,11 +8181,13 @@ async function requestFullscreen() {
       <section v-if="view === 'library'" class="page library-page">
         <div class="library-hero reveal-1">
           <div><h1>阅读空间</h1><p class="hero-copy">打开本地文档，或从上次读到的位置接着读。</p></div>
-          <button v-if="continueReadingDocument" class="hero-continue" type="button" :title="continueReadingDocument.path" @click="chooseDocument(continueReadingDocument.id)">
-            <span>继续阅读</span>
-            <strong>{{ displayTitle(continueReadingDocument.title) }}</strong>
-            <small>{{ continueReadingPercent }}% 已读 · 约 {{ continueReadingDocument.estimatedReadMinutes }} 分钟</small>
-            <span class="hero-continue-progress" aria-hidden="true"><i :style="{ width: `${continueReadingPercent}%` }" /></span>
+          <button v-if="resume" class="hero-continue" type="button" :title="resume.document.path" @click="chooseDocument(resume.document.id)">
+            <span class="resume-action">{{ resume.finished ? '回看文档' : resume.percent ? '继续阅读' : '开始阅读' }}</span>
+            <strong>{{ displayTitle(resume.document.title) }}</strong>
+            <span v-if="resume.chapter" class="resume-chapter" :title="resume.chapter">{{ resume.chapter }}</span>
+            <small><template v-if="resume.updatedAt">{{ readingTimeLabel(resume.updatedAt, libraryNow, true) }} · </template>{{ resume.duration }}</small>
+            <span v-if="resume.percent" class="hero-continue-progress" aria-hidden="true"><i :style="{ width: `${resume.percent}%` }" /></span>
+            <span v-if="resume.percent" class="resume-percent">{{ resume.percent }}%</span>
             <AppIcon name="chevron-right" :size="16" />
           </button>
         </div>
@@ -7975,10 +8248,14 @@ async function requestFullscreen() {
             </button>
             <template v-if="group.open">
               <ul class="library-recent-documents">
-                <li v-for="document in librarySearchTerm || expandedLibraryLists.has(group.key) ? group.documents : group.documents.slice(0, libraryFolderPreviewCount)" :key="document.id" class="library-recent-document">
+                <li v-for="{ document, percent, finished, updatedAt } in librarySearchTerm || expandedLibraryLists.has(group.key) ? group.documents : group.documents.slice(0, libraryFolderPreviewCount)" :key="document.id" class="library-recent-document">
                   <button class="library-recent-open" type="button" :title="document.path" @click="chooseDocument(document.id)">
                     <span class="library-recent-title">{{ displayTitle(document.title) }}</span>
-                    <small>{{ document.estimatedReadMinutes }} 分钟</small>
+                    <small class="recent-meta">
+                      <span v-if="percent" class="recent-percent">{{ finished ? '已读完' : percent + '%' }}</span>
+                      <span v-else>{{ document.estimatedReadMinutes }} 分钟</span>
+                      <span v-if="updatedAt" :title="readingTimeLabel(updatedAt, libraryNow, true)">{{ readingTimeLabel(updatedAt, libraryNow) }}</span>
+                    </small>
                   </button>
                   <button class="card-action" :class="{ active: favoriteDocumentIds.includes(document.id) }" type="button" :aria-label="favoriteDocumentIds.includes(document.id) ? '取消收藏' : '加入收藏夹'" :title="favoriteDocumentIds.includes(document.id) ? '取消收藏' : '加入收藏夹'" @click="toggleFavorite(document.id)"><AppIcon :name="favoriteDocumentIds.includes(document.id) ? 'star-filled' : 'star'" :size="15" /></button>
                   <button class="card-action" type="button" :aria-label="`从最近阅读移除 ${displayTitle(document.title)}`" title="从最近阅读移除" @click="store.removeRecentDocuments([document.id])"><AppIcon name="close" :size="13" /></button>
@@ -8002,7 +8279,7 @@ async function requestFullscreen() {
         <div v-else class="collection-grid"><article v-for="document in favoriteDocuments" :key="document.id" class="collection-card"><button class="collection-card-main" type="button" @click="chooseDocument(document.id)"><span class="file-badge">MD</span><h3>{{ displayTitle(document.title) }}</h3><p>{{ document.regions.length }} 个阅读区域 · {{ document.estimatedReadMinutes }} 分钟</p><small>{{ document.path }}</small></button><button class="collection-card-action" type="button" @click="toggleFavorite(document.id)"><AppIcon name="star-filled" :size="13" />取消收藏</button></article></div>
       </section>
 
-      <section v-else-if="view === 'knowledge'" class="page knowledge-page" aria-labelledby="knowledge-title">
+      <section v-if="view === 'knowledge' || citationVisit" v-show="view === 'knowledge'" class="page knowledge-page" aria-labelledby="knowledge-title">
         <div class="knowledge-workspace">
           <section class="knowledge-ask" aria-label="询问知识库">
             <div class="knowledge-ask-heading"><div><span class="section-kicker">问一问</span><h2>{{ activeKnowledgeConversation?.title ?? '从本地资料里找答案' }}</h2><small class="knowledge-ai-status">{{ knowledgeUsesAi ? aiBusy ? '正在整理答案' : aiStatus === 'connected' ? 'AI 已连接' : 'AI 回答已启用' : '本地检索 · 文字提问在本机处理' }}</small></div><button class="text-button" type="button" :disabled="aiBusy || knowledgeImporting || !knowledgeLoaded" @click="createKnowledgeConversation()"><AppIcon name="plus" :size="13" />新对话</button></div>
@@ -8052,6 +8329,7 @@ async function requestFullscreen() {
                         <blockquote>{{ citation.excerpt }}</blockquote>
                         <small class="knowledge-citation-status">{{ citationStatusLabel(citation) }}</small>
                         <div class="knowledge-citation-actions">
+                          <button class="text-button" type="button" @click="revealKnowledgeCitation($event, message.id, citation.index)">查看上下文</button>
                           <button class="text-button" type="button" :disabled="['removed', 'position-missing'].includes(citationState(citation, store.documents))" @click="openKnowledgeCitation(citation)"><AppIcon name="external" :size="12" />定位原文</button>
                           <button class="text-button" type="button" @click="copyKnowledgeCitation(citation)"><AppIcon name="copy" :size="12" />复制摘录</button>
                         </div>
@@ -8203,6 +8481,7 @@ async function requestFullscreen() {
               <div>
                 <span class="section-kicker">引用 [{{ knowledgeCitationPreview.citation.index }}]</span>
                 <h2 id="knowledge-citation-preview-title">{{ displayTitle(knowledgeCitationPreview.citation.documentTitle) }}</h2>
+                <small v-if="knowledgeCitationPreview.chapter" class="citation-chapter">{{ knowledgeCitationPreview.chapter }}</small>
               </div>
               <button ref="knowledgeCitationCloseRef" class="icon-button" type="button" aria-label="关闭原文预览" title="关闭原文预览" @click="closeKnowledgeCitation"><AppIcon name="close" :size="15" /></button>
             </div>
@@ -8263,7 +8542,7 @@ async function requestFullscreen() {
         </dialog>
       </section>
 
-      <section v-else-if="view === 'notes'" class="page notes-page">
+      <section v-if="view === 'notes'" class="page notes-page">
         <div class="page-heading"><div><p class="section-kicker">我的空间</p><h1>记下此刻，<br /><em>留给以后。</em></h1><p class="collection-intro">个人笔记独立于 Markdown 文件，适合放下灵感、摘录和下一步。</p></div><Button class="primary-button" type="primary" @click="createPersonalNote"><template #icon><AppIcon name="plus" :size="14" /></template>新建笔记</Button></div>
         <div class="notes-layout">
           <aside class="notes-list">
@@ -8287,7 +8566,17 @@ async function requestFullscreen() {
         </div>
       </section>
 
-      <section v-else-if="view === 'reader'" class="reader-page">
+      <section v-else-if="view === 'reader'" class="reader-page" :class="{ 'focus-reading': focusReading, 'focus-quiet': focusQuiet, 'focus-auto': focusReading && advancedSettings.focusAutoHide, 'focus-centered': focusCentered }"
+        :data-paper="focusReading ? advancedSettings.focusPaper : undefined" @pointermove="wakeFocus" @pointerdown="wakeFocus" @keydown.tab="wakeFocus">
+        <aside v-if="citationVisit" class="citation-return" aria-label="原文核对">
+          <button type="button" @click="returnToAnswer">← 返回对话 <kbd>Esc</kbd></button>
+          <span :title="citationVisit.citation.excerpt">[{{ citationVisit.citation.index }}] {{ citedRegionId ? citedChapter || displayTitle(citationVisit.citation.documentTitle) : '原文位置已变化' }}</span>
+          <button type="button" :disabled="!citedRegionId" @click="locateCitation">重新定位</button>
+        </aside>
+        <template v-if="focusReading">
+          <div v-if="advancedSettings.showReadingProgress" class="focus-hairline" aria-hidden="true"><i :style="{ transform: 'scaleX(' + readerScrollPercent + ')' }" /></div>
+          <div v-if="focusChapter" class="focus-chapter-cue" role="status">{{ focusChapter }}</div>
+        </template>
         <Teleport to="body">
           <div v-if="tabContextMenu" class="tab-context-menu" :style="{ top: `${tabContextMenu.y}px`, left: `${tabContextMenu.x}px` }" @click.stop>
             <div class="tab-context-title">{{ tabLabel(store.documents.find((document) => document.id === tabContextMenu?.documentId) ?? { title: '文档', path: '' }) }}</div>
@@ -8468,8 +8757,8 @@ async function requestFullscreen() {
             <Button type="secondary" aria-label="专注写作" aria-keyshortcuts="F8" title="专注写作（F8）" :aria-pressed="editorFocusMode" @click="editorFocusMode = !editorFocusMode">{{ editorFocusMode ? '退出专注' : '专注写作' }}</Button>
             <Button v-if="editorFocusMode" type="primary" :disabled="comparisonMenuActive ? !comparisonDirty || !!comparisonDraft?.saving : !editorDirty || editorSaving" @click="comparisonMenuActive ? saveComparisonEditor() : saveEditor()">保存</Button>
             <span class="editor-save-state" role="status">
-              <AppIcon :name="(comparisonMenuActive ? !!comparisonDraft?.saving : editorSaving) ? 'sync' : (comparisonMenuActive ? comparisonDirty : editorDirty) ? 'edit' : 'check'" :size="14" />
-              {{ comparisonMenuActive ? comparisonStatus : editorSaving ? '保存中…' : editorDirty ? '未保存' : '已保存' }}
+              <AppIcon :name="menuSaveWarning ? 'info' : (comparisonMenuActive ? !!comparisonDraft?.saving : editorSaving) ? 'sync' : (comparisonMenuActive ? comparisonDirty : editorDirty) ? 'edit' : 'check'" :size="14" />
+              {{ comparisonMenuActive ? comparisonStatus : editorStatus }}
             </span>
           </div>
           <ReaderHeader>
@@ -8503,7 +8792,7 @@ async function requestFullscreen() {
                 </div>
                 <div class="reader-tab-status" :data-tone="readerTabStatus.tone">
                   <small v-if="store.currentDocument" class="reader-tab-word-count">{{ store.currentDocument.wordCount.toLocaleString('zh-CN') }} 字</small>
-                  <span role="status" :title="readerTabStatus.label === '自动保存' ? '自动保存阅读位置' : undefined">
+                  <span role="status">
                     <AppIcon :name="readerTabStatus.icon" :size="14" />
                     {{ readerTabStatus.label }}
                   </span>
@@ -8573,7 +8862,7 @@ async function requestFullscreen() {
                 <div v-else class="reader-editing-meta">
                   <span class="section-kicker">写作模式</span>
                   <strong>编辑中</strong>
-                  <span>{{ editorDirty ? '未保存更改' : '已保存' }}</span>
+                  <span>{{ editorStatus }}</span>
                   <button type="button" @click="closeEditor">退出编辑</button>
                 </div>
                 <div v-if="!editorOpen && store.currentDocument && advancedSettings.showReadingProgress" class="reader-progress-track" role="progressbar" aria-label="文档阅读进度" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="Math.round(readerScrollPercent * 100)"><span :style="{ transform: `scaleX(${readerScrollPercent})` }" /></div>
@@ -8620,7 +8909,7 @@ async function requestFullscreen() {
               <DocumentEditorSurface v-if="editorOpen" ref="primaryEditorSurface" v-model="editorSource" v-model:split-ratio="editorSplitRatio"
                 :mode="editorMode" :document="editorPreviewDocument" :preview-source="editorPreviewSource" :preview-failed="editorPreviewResult.failed"
                 :cursor="{ ...editorCursor, offset: editorCursorOffset }" :outline-open="editorOutlineOpen" outline-id="editor-draft-outline"
-                :status="editorStatusbarVisible && !editorFocusMode ? (editorBackupError ? '备份失败' : editorDirty ? '草稿已备份 · 未写入文件' : '已保存') : undefined"
+                :status="editorStatusbarVisible && !editorFocusMode ? editorStatus : undefined"
                 :dirty="editorDirty" :read-only="filesystemMovingSource === filePathKey(editorDocumentPath)" :course-outline="editorCourseOutline"
                 :spellcheck="advancedSettings.spellcheck" :typewriter="advancedSettings.typewriterMode" :focus-mode="editorFocusMode"
                 :theme-mode="store.activeTheme?.manifest.mode" :resolve-url="url => resolveEditorAssetUrl(editorDocumentPath, url)"
@@ -8631,8 +8920,8 @@ async function requestFullscreen() {
                 @code-language="rememberEditorCodeLanguage" @refresh-directory-tree="editorPreviewSource = editorSource" @open-image="openDocumentImage">
                 <template #before-workspace>
                   <div v-if="editorPreviewResult.failed" class="editor-safety-notice" role="alert">正文解析失败，草稿仍保留；请切换源码查看并重新打开文档。</div>
-                  <Alert v-if="editorBackupError || editorConflict" class="editor-operation-alert" type="warning" show-icon :message="editorBackupError || '原文件有外部修改'" :description="editorConflict ? '草稿已保留，请另存副本后合并。' : undefined">
-                    <template #action><Button size="small" @click="saveEditorCopy">另存草稿副本</Button></template>
+                  <Alert v-if="editorBackupError || editorConflict" class="editor-operation-alert" type="warning" show-icon :message="editorBackupError || '原文件有外部修改'" :description="editorConflict ? '原文件未覆盖。可逐处对比并另存合并副本。' : undefined">
+                    <template #action><Button v-if="editorConflict" size="small" @click="showConflict()">查看差异</Button> <Button size="small" @click="saveEditorCopy">另存草稿副本</Button></template>
                   </Alert>
                   <EditorFindPanel v-if="editorFindOpen" ref="editorFindInput" v-model:query="editorFindQuery" v-model:replacement="editorFindReplacement"
                     v-model:options="editorFindOptions" :index="editorFindIndex" :count="editorFindResult.matches.length" :error="editorFindResult.error" :scoped="!!editorFindScope"
@@ -8652,6 +8941,7 @@ async function requestFullscreen() {
                     title="HTML 网页预览" sandbox="allow-same-origin" @load="onReaderHtmlLoad" />
                 </div>
                 <ReaderMarkdown v-if="readerDisplayMode === 'markdown' || readerDisplayMode === 'split'"
+                  :cited-region-id="citedRegionId"
                   :regions="virtualRange.regions" :virtualized="virtualizedReader" :before="virtualRange.before" :after="virtualRange.after"
                   :active-region-id="store.activeRegionId" :focused-region-id="store.focusedRegionId" :focus-distances="focusDistanceByRegion"
                   :annotations="currentAnnotationsByRegion" :tree-expansion-request="readerTreeExpansionRequest"
@@ -8806,8 +9096,8 @@ async function requestFullscreen() {
                     @focusin="fileOpenTarget = 'comparison'" @code-language="rememberEditorCodeLanguage">
                     <template #before-workspace>
                       <Alert v-if="comparisonDraft.conflict || comparisonDraft.backupError || comparisonDraft.saveError" class="editor-operation-alert"
-                        type="warning" show-icon :message="comparisonStatus" :description="comparisonDraft.conflict ? '草稿已保留，请另存副本后合并。' : undefined">
-                        <template #action><Button size="small" @click="saveComparisonCopy">另存草稿副本</Button></template>
+                        type="warning" show-icon :message="comparisonDraft.backupError || comparisonDraft.saveError || comparisonStatus" :description="comparisonDraft.conflict ? '原文件未覆盖。可逐处对比并另存合并副本。' : undefined">
+                        <template #action><Button v-if="comparisonDraft.conflict" size="small" @click="showConflict(true)">查看差异</Button> <Button size="small" @click="saveComparisonCopy">另存草稿副本</Button></template>
                       </Alert>
                     </template>
                   </ComparisonDocumentEditor>
@@ -8842,7 +9132,17 @@ async function requestFullscreen() {
           <div class="context-actions"><button type="button" @click="toggleFocusMode"><AppIcon name="focus" :size="13" />进入专注</button><button type="button" @click="toggleCleanMode"><AppIcon name="eye" :size="13" />纯净阅读</button></div>
           <div v-if="currentAnnotations.length" class="annotation-panel"><div class="annotation-heading"><span class="section-kicker">批注</span><span>{{ currentAnnotations.length }}</span></div><button v-for="annotation in currentAnnotations.slice(0, 4)" :key="annotation.id" class="annotation-item" type="button" @click="jumpToAnnotation(annotation)"><span class="annotation-dot" :style="{ background: annotation.color }" /><span><b>{{ annotation.note || (annotation.ink ? inkLabels[annotation.ink.kind] : '高亮标记') }}</b><small>{{ annotation.selectedText }}</small></span></button></div>
         </aside>
-         <aside v-if="store.mode === 'focus'" class="focus-sidebar"><div class="focus-sidebar-head"><div><span class="section-kicker">阅读模式</span><strong>专注阅读</strong><small class="focus-document-label">{{ displayTitle(store.currentDocument?.title) || '当前文档' }}</small></div><button class="ghost-button" type="button" @click="exitFocusMode"><AppIcon name="close" :size="13" />退出</button></div><div class="focus-session-meta"><span><i />{{ focusRunning ? '专注进行中' : '准备开始' }}</span><span>{{ Math.round((currentProgress?.scrollPercent ?? 0) * 100) }}% 已读</span></div><div class="focus-timer-card"><div class="focus-timer-ring" :style="{ '--focus-progress': `${focusProgress * 360}deg` }"><strong>{{ focusTimeLabel }}</strong><span>{{ focusRunning ? '专注中' : focusRemaining === 0 ? '已完成' : '准备开始' }}</span></div><div class="focus-timer-actions"><button type="button" @click="resetFocusTimer">重置</button><button class="primary-button" type="button" @click="toggleFocusTimer">{{ focusRunning ? '暂停' : '开始' }}</button></div></div><FocusAmbiencePicker :themes="focusThemes" :selected-theme-id="store.activeThemeId" @select="applyReaderTheme" /><div class="focus-card focus-outline"><div class="focus-card-heading"><span>内容导航</span><small>{{ store.currentDocument?.headings.length ?? 0 }} 章 · {{ Math.round((currentProgress?.scrollPercent ?? 0) * 100) }}%</small></div><nav v-if="store.currentDocument?.headings.length"><button v-for="heading in store.currentDocument.headings" :key="heading.id" :data-focus-outline-id="heading.id" type="button" :class="{ active: store.activeHeadingId === heading.id }" @click="focusHeading(heading.regionId)"><i />{{ heading.text }}</button></nav><p v-else class="focus-outline-empty">这篇文档还没有章节标题</p></div></aside>
+         <aside v-if="store.mode === 'focus'" class="focus-sidebar"><div class="focus-sidebar-head"><div><span class="section-kicker">阅读模式</span><strong>专注阅读</strong><small class="focus-document-label">{{ displayTitle(store.currentDocument?.title) || '当前文档' }}</small></div><button class="ghost-button" type="button" @click="exitFocusMode"><AppIcon name="close" :size="13" />退出</button></div><div class="focus-session-meta"><span><i />{{ focusRunning ? '专注进行中' : '准备开始' }}</span><span>{{ Math.round(readerScrollPercent * 100) }}% 已读</span></div><div class="focus-timer-card"><div class="focus-timer-ring" :style="{ '--focus-progress': `${focusProgress * 360}deg` }"><strong>{{ focusTimeLabel }}</strong><span>{{ focusRunning ? '专注中' : focusRemaining === 0 ? '已完成' : '准备开始' }}</span></div><div class="focus-timer-actions"><button type="button" @click="resetFocusTimer">重置</button><button class="primary-button" type="button" @click="toggleFocusTimer">{{ focusRunning ? '暂停' : '开始' }}</button></div></div>
+          <section v-if="focusReading" class="focus-options" aria-label="专注阅读设置">
+            <div class="focus-card-heading"><span>纸张</span></div>
+            <div class="focus-paper-options">
+              <button v-for="paper in focusPapers" :key="paper.id" type="button" :data-paper="paper.id"
+                :aria-pressed="advancedSettings.focusPaper === paper.id" @click="advancedSettings.focusPaper = paper.id">{{ paper.label }}</button>
+            </div>
+            <label>阅读行居中<input v-model="advancedSettings.focusCenter" type="checkbox" /></label>
+            <label>静止 3 秒后隐藏工具<input v-model="advancedSettings.focusAutoHide" type="checkbox" /></label>
+          </section>
+          <FocusAmbiencePicker :themes="focusThemes" :selected-theme-id="store.activeThemeId" @select="applyReaderTheme" /><div class="focus-card focus-outline"><div class="focus-card-heading"><span>内容导航</span><small>{{ store.currentDocument?.headings.length ?? 0 }} 章 · {{ Math.round(readerScrollPercent * 100) }}%</small></div><nav v-if="store.currentDocument?.headings.length"><button v-for="heading in store.currentDocument.headings" :key="heading.id" :data-focus-outline-id="heading.id" type="button" :class="{ active: store.activeHeadingId === heading.id }" @click="focusHeading(heading.regionId)"><i />{{ heading.text }}</button></nav><p v-else class="focus-outline-empty">这篇文档还没有章节标题</p></div></aside>
         </div>
         <div v-if="store.mode === 'region-focus'" class="focus-hud" role="status"><span v-if="focusPosition" class="focus-hud-position">{{ focusPosition }}</span><span class="focus-hud-shortcut"><kbd>↑</kbd><kbd>↓</kbd>切换</span><button type="button" @click="clearRegionFocus"><kbd>Esc</kbd>退出聚焦</button></div>
         <div v-if="store.mode === 'clean'" class="clean-mode-hud"><span><AppIcon name="eye" :size="13" />纯净阅读</span><button type="button" @click="toggleCleanMode">退出 <kbd>Esc</kbd></button></div>

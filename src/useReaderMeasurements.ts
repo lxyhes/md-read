@@ -6,6 +6,7 @@ export function useReaderMeasurements(
   heights: Ref<Map<string, number>>,
   invalidate: () => void,
   syncViewport: () => void,
+  realign: () => void,
 ) {
   const mounted = new Set<HTMLElement>()
   let contentObserver: ResizeObserver | undefined
@@ -20,6 +21,7 @@ export function useReaderMeasurements(
   function schedule() {
     frame ??= requestAnimationFrame(() => {
       frame = undefined
+      const wasResized = resized
       if (resized) syncViewport()
       resized = false
       let next: Map<string, number> | undefined
@@ -33,6 +35,7 @@ export function useReaderMeasurements(
       pending.clear()
       if (next) heights.value = next
       invalidate()
+      if (wasResized || next) realign()
     })
   }
 
@@ -70,7 +73,7 @@ export function useReaderMeasurements(
     invalidate()
     const content = viewport.value?.querySelector<HTMLElement>('.reader-content')
     if (!content || !viewport.value || typeof ResizeObserver === 'undefined') return
-    contentObserver = new ResizeObserver(invalidate)
+    contentObserver = new ResizeObserver(() => { resized = true; schedule() })
     contentObserver.observe(content)
     blockObserver = new ResizeObserver(entries => {
       for (const entry of entries) {

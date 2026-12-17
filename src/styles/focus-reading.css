@@ -1,0 +1,105 @@
+/* Keep the reading column fixed while the tools fade in and out. */
+.app-shell.is-focus .focus-reading .reader-layout.focus-layout {
+  position: relative;
+  height: 100%;
+}
+.app-shell.is-focus .focus-reading.focus-auto .reader-layout.focus-layout {
+  grid-template-columns: minmax(0, 1fr);
+}
+.app-shell.is-focus .focus-auto .reader-main-column { position: relative; }
+.app-shell.is-focus .focus-auto .reader-main-column > :is(.reader-tabbar, .reader-toolbar-slot) {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 9;
+  background: var(--surface);
+}
+.app-shell.is-focus .focus-auto .reader-main-column > .reader-toolbar-slot { top: 52px; }
+.app-shell.is-focus .focus-auto .reader-main-column > .reader-tabbar { height: 52px; z-index: 10; }
+.app-shell.is-focus .focus-reading.focus-auto .focus-sidebar {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 12;
+  height: 100%;
+  max-width: 90%;
+  box-shadow: -8px 0 32px rgb(0 0 0 / 6%);
+}
+.app-shell.is-focus .focus-auto :is(.focus-sidebar, .reader-tabbar, .reader-toolbar-slot) {
+  transition: opacity 180ms ease;
+}
+.app-shell.is-focus .focus-auto.focus-quiet :is(.focus-sidebar, .reader-tabbar, .reader-toolbar-slot):not(:has(:focus-visible)) {
+  opacity: 0;
+  pointer-events: none;
+}
+.focus-reading .reader-progress-track { display: none; }
+.focus-hairline, .focus-chapter-cue {
+  position: absolute;
+  z-index: 14;
+  pointer-events: none;
+}
+.focus-hairline { inset: 0 0 auto; height: 2px; }
+.focus-hairline i { display: block; height: 100%; transform-origin: left; background: var(--accent); }
+.focus-chapter-cue {
+  top: 15px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 72%;
+  padding: 5px 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  font: 500 14px/1.5 var(--ink-serif, var(--ui-font));
+}
+.focus-options { display: grid; flex: none; gap: 10px; padding-block: 14px; border-block: 1px solid var(--focus-border); }
+.focus-options label { display: flex; align-items: center; justify-content: space-between; font: 13px var(--ui-font); cursor: pointer; }
+.focus-options input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.focus-paper-options { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+[data-paper="warm"] { --paper-tone: #fffcf5; }
+[data-paper="cream"] { --paper-tone: #f4e9cd; }
+[data-paper="gray"] { --paper-tone: #e9ecec; }
+.focus-paper-options button {
+  color: #303530;
+  background: var(--paper-tone, var(--surface));
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 9px 0;
+  font: 13px var(--ink-serif, var(--ui-font));
+}
+.focus-paper-options button[data-paper="theme"] { color: var(--ink); }
+.focus-paper-options button[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 1px; }
+.focus-paper-options button:focus-visible { text-decoration: underline; }
+.app-shell.is-focus .focus-reading:not([data-paper="theme"]) { background: var(--paper-tone); }
+.app-shell.is-focus .focus-reading:not([data-paper="theme"])::before { display: none; }
+.app-shell.is-focus .focus-reading:not([data-paper="theme"]) .reader-viewport {
+  --ink: #303530;
+  --muted: #626659;
+  --surface: var(--paper-tone);
+  --app-bg: var(--paper-tone);
+  --surface-raised: #fffdf8;
+  --accent: #346855;
+  --accent-soft: #34685515;
+  --border: #30353030;
+  --focus-copy: var(--ink);
+  --focus-muted: var(--muted);
+  --focus-accent: var(--accent);
+  color: var(--ink);
+  background: var(--paper-tone);
+}
+.app-shell.is-focus .focus-reading:not([data-paper="theme"]) .reader-content {
+  background: transparent;
+  color: var(--ink);
+}
+.app-shell.is-focus .focus-reading.focus-centered .reader-content {
+  padding-block: calc(var(--reader-viewport-height, 100vh) / 2);
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-shell.is-focus .focus-reading,
+  .app-shell.is-focus .focus-reading :is(.focus-sidebar, .reader-tabbar, .reader-toolbar-slot, .region-block, .reader-viewport, .reader-content) {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+}

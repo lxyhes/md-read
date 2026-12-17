@@ -455,9 +455,9 @@ export const useReaderStore = defineStore('reader', () => {
     }
   }
 
-  async function setProgress(scrollPercent: number, regionId: string | null, headingId: string | null, id = currentDocumentId.value) {
+  async function setProgress(scrollPercent: number, regionId: string | null, headingId: string | null, id = currentDocumentId.value, anchor?: ReadingProgress['anchor']) {
     if (!id || !documents.value.some(document => document.id === id)) return
-    const value = { documentId: id, regionId, headingId, scrollPercent, readingTime: progress.value[id]?.readingTime ?? 0, updatedAt: Date.now() }
+    const value = { documentId: id, regionId, headingId, anchor, scrollPercent, readingTime: progress.value[id]?.readingTime ?? 0, updatedAt: Date.now() }
     progress.value[id] = value
     await saveProgress(value)
   }

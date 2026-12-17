@@ -58,7 +58,16 @@ export interface DocumentRecord {
   source?: string
 }
 
+export interface ReadingAnchor {
+  fromOutline?: boolean
+  offset: number
+  snippet: string
+  heading?: string
+  index: number
+}
+
 export interface ReadingProgress {
+  anchor?: ReadingAnchor
   documentId: string
   regionId: string | null
   headingId: string | null

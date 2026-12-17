@@ -4,6 +4,7 @@ import { createPinia } from 'pinia'
 import { createApp, nextTick } from 'vue'
 import App from './App.vue'
 import * as drafts from './editorDrafts'
+import * as files from './fileService'
 import * as parser from './parser'
 import { useReaderStore } from './stores/reader'
 
@@ -162,6 +163,37 @@ async function openDraftForSwitch(targetSource = '# Target') {
   await vi.waitFor(() => expect(editor()?.value).toBe('# Original'))
   return { store, host, tab, editor, type }
 }
+
+it('compares conflicting versions and only creates a new merged file', async () => {
+  const { store, host, type, editor } = await openDraftForSwitch()
+  const write = vi.spyOn(store, 'replaceDocumentSource').mockRejectedValueOnce(new Error('文件已被其他程序修改'))
+  const copy = vi.spyOn(files, 'saveMarkdownFile').mockResolvedValue('merged.md')
+  const button = (text: string) => [...document.querySelectorAll('button')].find(b => b.textContent?.trim() === text)
+  const status = () => host.querySelector('.editor-save-state[role=status]')?.textContent
+  const save = () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true }))
+  try {
+    type('# Draft')
+    await vi.waitFor(() => expect(status()).toContain('草稿已备份'))
+    save()
+    await vi.waitFor(() => expect(button('查看差异')).toBeDefined())
+    expect(status()).toContain('原文件有外部修改')
+    save()
+    await vi.waitFor(() => expect(document.querySelector('.conflict-grid')?.textContent).toContain('# Original'))
+    expect(document.querySelector('.conflict-grid')?.textContent).toContain('# Draft')
+    store.currentDocument!.source = '# Changed again'
+    button('另存合并副本')!.click()
+    await vi.waitFor(() => expect(document.body.textContent).toContain('原文件再次发生变化'))
+    expect(copy).not.toHaveBeenCalled()
+    button('刷新对比')!.click()
+    await vi.waitFor(() => expect(document.querySelector('.conflict-grid')?.textContent).toContain('# Changed again'))
+    document.querySelector<HTMLButtonElement>('.conflict-grid button')!.click()
+    button('另存合并副本')!.click()
+    await vi.waitFor(() => expect(copy).toHaveBeenCalledWith('# Changed again', expect.any(String), true))
+    expect(write).toHaveBeenCalledTimes(1)
+    expect(editor().value).toBe('# Draft')
+    expect(store.currentDocument?.source).toBe('# Changed again')
+  } finally { copy.mockRestore() }
+})
 
 it('backs up edits typed while a tab switch is waiting for draft storage', async () => {
   const { store, tab, editor, type } = await openDraftForSwitch()
@@ -376,10 +408,12 @@ it('keeps a failed save visible and retries without losing the draft', async () 
     return [...alert!.querySelectorAll('button')].find(button => button.textContent?.trim() === '重试保存')!
   })
   expect(editor.value).toBe('# Draft to keep')
+  expect(host.querySelector('.editor-save-state[role=status]')?.textContent).toContain('保存失败，草稿已备份')
   retry.click()
   await vi.waitFor(() => {
     expect(replace).toHaveBeenCalledTimes(2)
     expect(store.currentDocument?.source).toBe('# Draft to keep')
+    expect(host.querySelector('.editor-save-state[role=status]')?.textContent).toContain('已保存到应用')
     expect(host.querySelector('.reader-operation-alert')).toBeNull()
   })
 })

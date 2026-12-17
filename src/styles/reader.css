@@ -1314,13 +1314,12 @@
   flex: 0 0 auto;
   pointer-events: none;
 }
+/* Restore against real block heights. Estimated offscreen heights change the
+   scroll offset as each preceding paragraph enters the viewport. Long documents
+   already limit mounted blocks through the virtual region window. */
 .reader-content .region-block {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 150px;
-}
-/* Virtualization already limits mounted blocks; measure and paint them immediately. */
-.reader-content .regions-stack.virtualized .region-block {
   content-visibility: visible;
+  contain-intrinsic-size: none;
 }
 .reader-tab[aria-selected="true"] {
   box-shadow: inset 0 -2px 0 var(--accent);

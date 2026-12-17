@@ -284,7 +284,7 @@ export async function createMarkdownFile(path: string, source = ''): Promise<voi
   await writeTextFile(path, source, { createNew: true })
 }
 
-export async function saveMarkdownFile(source: string, suggestedPath = '剪贴板'): Promise<string | null> {
+export async function saveMarkdownFile(source: string, suggestedPath = '剪贴板', createOnly = false): Promise<string | null> {
   if (!isTauri()) throw new Error('浏览器预览无法保存文件，请使用桌面端打开')
   const selected = await save({
     defaultPath: `${suggestedPath}.md`,
@@ -293,7 +293,7 @@ export async function saveMarkdownFile(source: string, suggestedPath = '剪贴�
   if (!selected) return null
   const path = /\.(md|markdown|qmd)$/i.test(selected) ? selected : `${selected}.md`
   // Only the exact path shown in the native save dialog can be confirmed for replacement.
-  if (selected === path) await writeMarkdownFile(path, source)
+  if (!createOnly && selected === path) await writeMarkdownFile(path, source)
   else await createMarkdownFile(path, source)
   return path
 }

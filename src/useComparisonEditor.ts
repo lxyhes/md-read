@@ -9,6 +9,7 @@ interface ComparisonSession {
   baseline: string
   conflict: boolean
   backupError: string
+  backedUpSource?: string
   saveError: string
   saving: Promise<boolean> | null
 }
@@ -34,6 +35,7 @@ export function useComparisonEditor(
       if (source === draft.baseline) await removeEditorDraft(path)
       else await saveEditorDraft({ path, source, baseSource: draft.baseline, updatedAt: Date.now() })
       draft.backupError = ''
+      draft.backedUpSource = source
       return true
     } catch {
       draft.backupError = '草稿备份失败，请先保存或另存草稿副本'
@@ -81,6 +83,7 @@ export function useComparisonEditor(
         await backup(draft)
         return true
       } catch (error) {
+        if (String(error).includes('其他程序修改')) draft.conflict = true
         draft.saveError = `Markdown 保存失败：${String(error)}`
         await backup(draft)
         return false
