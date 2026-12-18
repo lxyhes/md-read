@@ -83,7 +83,7 @@ import type { Annotation, InkMark, HeadingItem, ReaderDocument, ReaderRegion } f
 import { escapeHtml, isQuarkImageUrl } from './markdown/shared'
 import { makeImplicitMarkdownHeadingsExplicit, parseMarkdown } from './parser'
 import { getDocumentStatistics } from './documentStats'
-import { buildRegionLayout, findVirtualIndex, virtualRegionThreshold } from './readerRegionLayout'
+import { buildRegionLayout, findVirtualIndex, includeImagePartners, virtualRegionThreshold } from './readerRegionLayout'
 import { createReaderOutlineNavigation, readerOutlineTopMargin } from './readerOutlineNavigation'
 import { markdownToTree } from './asciiDiagram'
 import type { AsciiTreeNode } from './asciiDiagram'
@@ -722,6 +722,7 @@ let searchTimer: number | null = null
 let regionLayoutDocumentId: string | null = null
 let regionLayoutStateKey: string | null = null
 let regionLayoutCache: Array<{ id: string; top: number; bottom: number }> = []
+const virtualPairs = shallowRef(new Map<string, string>())
 const virtualMeasuredHeights = shallowRef(new Map<string, number>())
 const virtualScrollTop = ref(0)
 const virtualViewportHeight = ref(0)
@@ -1164,7 +1165,8 @@ const mindmapPanEvents = {
     if (!viewport.matches('.reader-mindmap-scroll, .reader-split-mindmap-scroll')
       || event.pointerType !== 'mouse' || event.ctrlKey || !(target instanceof Element)
       || target.closest('a, button:not([data-mindmap-node]), input, select, textarea, details, summary, [contenteditable="true"], [role="button"]:not([data-mindmap-node]), [role="separator"], .tree-block-preview, .tree-intro-image, .tree-summary-popover, .mindmap-modules-index')) return
-    if (!event.shiftKey && target.closest('[data-mindmap-node]')) return
+    // The entire matrix card selects a chapter, including its padding and metadata.
+    if (!event.shiftKey && target.closest('[data-mindmap-node], .is-module-matrix > .tree-root-children > .tree-item > :is(.tree-node-row, .tree-leaf-row)')) return
 
     event.preventDefault()
     viewport.focus({ preventScroll: true })
@@ -1605,10 +1607,10 @@ const hasReaderDirectoryTrees = computed(() => readerRegions.value.some(region =
 const readerTreeExpansionRequest = ref<{ open: boolean }>()
 const virtualizedReader = computed(() => readerRegions.value.length > virtualRegionThreshold)
 const { observeRenderedRegionSizes, observeReaderLayout } = useReaderMeasurements(
-  readerViewport, virtualizedReader, virtualMeasuredHeights, invalidateRegionLayout, syncVirtualViewport, realignReadingPosition,
+  readerViewport, virtualizedReader, virtualMeasuredHeights, virtualPairs, invalidateRegionLayout, syncVirtualViewport, realignReadingPosition,
 )
 const virtualLayout = computed(() => buildRegionLayout(readerRegions.value, virtualMeasuredHeights.value,
-  compactCourseOutline.value && store.mode !== 'focus' ? 4 : 8))
+  compactCourseOutline.value && store.mode !== 'focus' ? 4 : 8, virtualPairs.value))
 const virtualRange = computed<{ start: number; end: number; before: number; after: number; regions: readonly ReaderRegion[] }>((previous) => {
   const layout = virtualLayout.value
   if (!virtualizedReader.value || !layout.regions.length) return { start: 0, end: layout.regions.length, before: 0, after: 0, regions: layout.regions }
@@ -1617,8 +1619,9 @@ const virtualRange = computed<{ start: number; end: number; before: number; afte
   const overscan = Math.max(1800, viewportHeight * 4)
   const top = Math.max(0, virtualScrollTop.value - overscan)
   const bottom = virtualScrollTop.value + viewportHeight + overscan
-  const start = Math.max(0, findVirtualIndex(layout, top) - 1)
-  const end = Math.min(layout.regions.length, findVirtualIndex(layout, bottom) + 2)
+  const { start, end } = includeImagePartners(layout.regions,
+    Math.max(0, findVirtualIndex(layout, top) - 1),
+    Math.min(layout.regions.length, findVirtualIndex(layout, bottom) + 2))
   const renderedBottom = end > 0 ? layout.offsets[end - 1] + layout.heights[end - 1] : 0
   const before = layout.offsets[start] ?? 0
   const after = Math.max(0, layout.total - renderedBottom)
@@ -6314,6 +6317,7 @@ watch(currentDirectoryFiles, (files) => {
 watch(() => store.currentDocumentId, () => {
   collapsedOutlineHeadingIds.value = new Set()
   readerTreeExpansionRequest.value = undefined
+  virtualPairs.value = new Map()
   virtualMeasuredHeights.value = new Map()
   // Do not render the new document at the previous document's virtual offset.
   virtualScrollTop.value = 0
@@ -6324,6 +6328,7 @@ watch(() => store.currentDocumentId, () => {
   })
 })
 watch(() => [store.mode, store.activeThemeId, store.readerSettings.fontSize, store.readerSettings.lineHeight, store.readerSettings.width, store.readerSettings.fontFamily], () => {
+  virtualPairs.value = new Map()
   virtualMeasuredHeights.value = new Map()
   nextTick(() => { syncVirtualViewport(); observeReaderLayout() })
 })
@@ -8175,7 +8180,7 @@ async function requestFullscreen() {
         <div v-else-if="view !== 'reader'" class="crumbs"><strong>{{ view === 'themes' ? '主题空间' : view === 'clipboard' ? '剪贴板' : view === 'favorites' ? '收藏夹' : view === 'notes' ? '个人笔记' : view === 'settings' ? '偏好设置' : '我的文档' }}</strong></div>
         <button class="command-trigger" type="button" aria-label="搜索文档、标题、内容" title="搜索：Ctrl/Cmd + K；快速打开：Ctrl/Cmd + P" @click="openSearch('all')"><AppIcon name="search" :size="16" /><span>搜索文档、标题、内容</span><kbd>⌘ K</kbd></button>
         <WorkspaceActions :focused="store.mode === 'focus'" :fullscreen="fullscreenActive"
-          @focus="toggleFocusMode" @themes="view = 'themes'" @fullscreen="requestFullscreen" />
+          :themes="store.themes" :active-theme-id="store.activeThemeId" @apply="applyReaderTheme" @focus="toggleFocusMode" @themes="view = 'themes'" @fullscreen="requestFullscreen" />
       </header>
 
       <section v-if="view === 'library'" class="page library-page">
@@ -8857,7 +8862,7 @@ async function requestFullscreen() {
                     <button class="command-trigger reader-command-trigger" type="button" aria-label="搜索文档、标题、内容" title="搜索：Ctrl/Cmd + K；快速打开：Ctrl/Cmd + P" @click="openSearch('all')"><AppIcon name="search" :size="16" /><span>搜索文档、标题、内容</span><kbd>⌘ K</kbd></button>
                   </div>
                   <WorkspaceActions class="reader-top-actions" :focused="store.mode === 'focus'" :fullscreen="fullscreenActive"
-                    @focus="toggleFocusMode" @themes="view = 'themes'" @fullscreen="requestFullscreen" />
+                    :themes="store.themes" :active-theme-id="store.activeThemeId" @apply="applyReaderTheme" @focus="toggleFocusMode" @themes="view = 'themes'" @fullscreen="requestFullscreen" />
                 </div>
                 <div v-else class="reader-editing-meta">
                   <span class="section-kicker">写作模式</span>

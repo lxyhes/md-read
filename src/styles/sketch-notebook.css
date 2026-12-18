@@ -24,7 +24,7 @@
   --notebook-paper-size: 22px 22px, auto;
 }
 
-.app-shell.theme-sketch-notebook:not(.is-editor-studio) :is(.reader-viewport:not(.reader-mindmap-scroll), .mindmap-matrix-detail-scroll) {
+.app-shell.theme-sketch-notebook:not(.is-editor-studio) .reader-viewport:not(.reader-mindmap-scroll) {
   background: var(--notebook-paper), var(--surface-raised) !important;
   background-size: var(--notebook-paper-size) !important;
 }
@@ -559,4 +559,161 @@
 /* 滚动条：跟随主题 accent，避免默认灰色打断点阵纸 */
 .app-shell.theme-sketch-notebook .reader-viewport {
   scrollbar-color: color-mix(in srgb, var(--accent) 34%, transparent) transparent;
+}
+
+/* Center reading blocks independently of the wider paper. */
+:root .app-shell.theme-sketch-notebook:not(.is-focus, .is-editor-studio)
+  .reader-viewport > .reader-content.reader-display-markdown {
+  width: min(1600px, max(85%, min(var(--reader-width), calc(100% - clamp(28px, 7vw, 76px))))) !important;
+}
+
+/* Keep the shared wide-block margins inside the notebook page. */
+.app-shell.theme-sketch-notebook:not(.is-focus, .is-editor-studio)
+  :is(.reader-viewport > .reader-content.reader-display-markdown, .second-document-viewport > .reader-content)
+  .reader-markdown .virtual-regions > .region-block {
+  margin-inline: auto;
+  width: min(100%, 1100px);
+  box-sizing: border-box;
+
+  &:is(.region-table, .region-code) { width: 100%; }
+  &:is(.region-image, .region-list:has(.reading-photo)) { width: min(100%, 1280px); }
+  & > .region-content { max-width: 100%; }
+}
+
+/* Measure the resizable matrix pane, independent of the canvas width. */
+.app-shell.theme-sketch-notebook:not(.is-focus) .mindmap-matrix-detail-scroll {
+  --notebook-margin-rule: color-mix(in srgb, var(--accent) 20%, transparent);
+  & > :is(.region-heading, .mindmap-matrix-reading-entry) {
+    max-width: 1100px;
+    margin-inline: auto;
+  }
+  & > .mindmap-matrix-reading-entry {
+    display: flow-root;
+    border-block-start: 1px dashed var(--notebook-margin-rule);
+  }
+}
+
+/* 正文沿用阅读区背景，保留原有排版宽度。 */
+.app-shell.theme-sketch-notebook:not(.is-focus):not(.is-editor-studio) :is(.reader-markdown, .mindmap-matrix-detail-scroll) {
+  padding-inline: clamp(18px, 5%, 48px);
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.app-shell.theme-sketch-notebook:not(.is-focus) :is(.reader-markdown, .mindmap-matrix-detail-scroll) {
+  & :is(.region-block.region-paragraph:not(.region-note-label) .region-content, .mindmap-matrix-reading-entry) p {
+    color: var(--ink);
+    line-height: var(--reader-leading, 1.8);
+    text-wrap: pretty;
+    overflow-wrap: anywhere;
+  }
+
+  & .region-block.region-heading:not(:first-child) {
+    padding-block-start: 1.35em !important;
+  }
+
+  & :is(.region-heading .region-content :is(h1, h2, h3), .mindmap-matrix-reading-entry > h4) {
+    padding: .18em .14em;
+    line-height: 1.4;
+    text-wrap: balance;
+  }
+
+  & :is(.region-heading .region-content :is(h1, h2, h3), .mindmap-matrix-reading-entry > h4)::after {
+    inset: auto 0 .19em;
+    height: .42em;
+    border: 0;
+    box-shadow: none;
+    background: var(--notebook-mint);
+    clip-path: polygon(0 14%, 38% 4%, 99% 10%, 100% 83%, 65% 95%, 1% 89%);
+  }
+
+  & .region-heading .region-content:has(h1) {
+    padding-inline-end: clamp(62px, 14%, 142px);
+    background: url("./notebook-sprig.svg") right center no-repeat;
+    background-size: clamp(58px, 14%, 132px) auto;
+    min-block-size: clamp(48px, 9cqi, 86px);
+    display: grid;
+    justify-items: start;
+    align-items: center;
+  }
+
+  & .region-heading .region-content h1::after {
+    height: .52em;
+    inset-block-end: .08em;
+    clip-path: none;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 20' preserveAspectRatio='none'%3E%3Cpath fill='%23ffdf78' opacity='.7' d='M1 5Q89 0 177 4T299 2L296 13Q208 10 123 13T0 15Z'/%3E%3Cpath fill='none' stroke='%23c68a35' stroke-width='1.6' d='M4 17Q74 11 166 15T295 13M217 18L277 17'/%3E%3C/svg%3E") center / 100% 100%;
+  }
+
+  & .region-heading .region-content h1::before { content: none; }
+
+  & .region-heading .region-content h2:not(.numbered-heading)::before {
+    width: 1.06em;
+    height: 1.06em;
+    margin-inline-end: .4em;
+    vertical-align: -.15em;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Cpath fill='%23ffe391' stroke='%2336534d' stroke-width='1.8' stroke-linejoin='round' d='M3 9L12 10L18 2L18 12L26 16L16 18L12 26L10 16L2 10Z'/%3E%3C/svg%3E") center / contain no-repeat;
+  }
+
+  & :is(.image-region, .reading-photo) .markdown-image-preview {
+    position: relative;
+    overflow: visible;
+    margin-block: 12px 8px;
+    padding: 8px 8px 14px;
+    box-shadow: 1px 4px 9px rgb(53 65 54 / 12%);
+  }
+
+  & :is(.image-region, .reading-photo) .markdown-image-preview::before {
+    content: "";
+    position: absolute;
+    inset: -13px auto auto 9%;
+    width: min(26%, 96px);
+    height: 12px;
+    transform: rotate(-4deg);
+    background: repeating-linear-gradient(120deg, #b3dacc 0 6px, #d8efe6 6px 10px);
+    opacity: .9;
+    clip-path: polygon(0 0,100% 0,98% 30%,100% 55%,98% 80%,100% 100%,0 100%,2% 68%,0 41%,2% 19%);
+    pointer-events: none;
+  }
+
+  & .region-heading .region-content h3::after {
+    background: var(--notebook-violet);
+  }
+
+  & :is(.region-block.region-list .region-content, .mindmap-matrix-reading-entry) > div > :is(ul, ol) {
+    padding: .3em .5em .3em 1.65em !important;
+    border: none;
+    background: transparent;
+  }
+
+  & :is(.region-block.region-list .region-content, .mindmap-matrix-reading-entry) li + li { margin-block-start: .28em; }
+
+  & :is(.region-block .region-content, .mindmap-matrix-reading-entry) > div > blockquote {
+    width: auto;
+    margin-inline: 0;
+    padding: .85em 1.15em !important;
+    background: var(--notebook-paper-tint) !important;
+    border: none !important;
+    border-inline-start: 3px solid var(--accent) !important;
+    border-radius: 2px 10px 10px 2px !important;
+    box-shadow: none !important;
+  }
+
+  & :is(.region-block .region-content, .mindmap-matrix-reading-entry) > div > blockquote::before,
+  & :is(.region-block .region-content, .mindmap-matrix-reading-entry) > div > blockquote::after { content: none; }
+}
+
+.app-shell.theme-sketch-notebook:not(.is-focus, .is-editor-studio) :is(.reader-markdown, .mindmap-matrix-detail-scroll) {
+  & :is(.region-heading .notebook-time, .mindmap-matrix-reading-time) {
+    display: inline-block;
+    vertical-align: .12em;
+    padding: .12em .55em;
+    border-radius: .55em .38em .6em .42em;
+    background: var(--notebook-mint);
+    color: var(--ink);
+    font: 500 .72em/1.4 var(--mono);
+  }
+
+  & .region-heading:not(:first-child) { border-block-start: 1px dashed var(--notebook-margin-rule); }
+  & .reading-photo img { border: none; box-shadow: none; }
 }

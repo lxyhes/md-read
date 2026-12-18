@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 132 86" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <!-- A pressed sprig, drawn with two slightly offset ink and wash passes. -->
+  <g stroke="#41665b" stroke-width="1.65">
+    <path d="M29 76Q59 64 87 27M35 75Q60 59 62 33M45 67Q80 53 105 51"/>
+    <path fill="#99c9ac" d="M53 56Q34 52 36 32Q52 36 53 56ZM72 46Q65 31 74 22Q79 33 72 46ZM81 56Q96 49 106 64Q88 68 81 56ZM57 62Q76 60 81 74Q63 75 57 62Z"/>
+    <path d="M42 42L54 57M90 59L80 56M59 63L69 69M91 50Q93 37 106 35Q104 45 91 50Z"/>
+    <path fill="#ffdb75" d="M87 17C79 1 98 1 93 17C105 3 113 19 98 22C116 23 106 39 95 28C101 43 84 45 87 29C75 40 69 25 82 23C67 14 80 7 87 17Z"/>
+    <path fill="#fff9e3" d="M85 21Q87 15 93 19Q98 23 92 27Q84 29 85 21Z"/>
+    <path fill="#f0ab94" d="M57 26C46 15 59 11 60 21C65 9 74 20 65 25C76 32 62 38 60 30C53 40 45 27 57 26Z"/>
+    <path fill="#fff3cd" d="M58 25Q62 22 63 27Q60 31 58 25Z"/>
+  </g>
+  <path fill="#a1d7c9" fill-opacity=".85" d="M22 52L26 54L28 50L32 52L34 49L56 79L52 78L51 82L47 80L44 84Z"/>
+  <path stroke="#fff" stroke-width="2" d="M30 61L40 58M35 67L44 64M40 74L49 71"/>
+  <path stroke="#ba8636" stroke-width="1.7" d="M18 22Q26 22 26 12Q26 22 34 22Q26 23 26 31Q25 23 18 22ZM115 43L123 40M119 46L123 47M13 47L16 48"/>
+</svg>

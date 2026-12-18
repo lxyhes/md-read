@@ -1,0 +1,79 @@
+/* Preserve the full page container used for wide tables and code. */
+.reader-viewport:has(> .reader-display-markdown), .second-document-viewport {
+  container-name: reading;
+}
+.reader-display-split > .reader-markdown, .mindmap-matrix-detail-scroll,
+.tree-summary-scroll, .editor-preview-scroll {
+  container: reading / inline-size;
+}
+
+/* Markdown reading surfaces. Size against the pane, never the window. */
+:is(.reader-markdown, .mindmap-matrix-detail-scroll, .tree-summary-scroll, .editor-preview-scroll) {
+  min-inline-size: 0;
+  & .reading-fragment:has(> p.reading-photo) { display: flow-root; }
+  & .reading-photo .markdown-image-preview { box-sizing: border-box; max-width: 100%; }
+  & :is(.reading-photo, .image-region) { text-align: center; }
+  & li.reading-photo { list-style: none; }
+  & .reading-photo img { display: block; margin: auto; max-width: 100%; object-fit: contain; }
+  & .reading-fragment > ul:has(> .reading-photo) {
+    display: flow-root;
+    padding-inline: 0 !important;
+    & > li:not(.reading-photo) { margin-inline-start: 1.6em; }
+  }
+
+}
+
+@container reading (min-width: 640px) {
+  :is(.reader-markdown, .mindmap-matrix-detail-scroll, .tree-summary-scroll, .editor-preview-scroll) {
+    & .reading-fragment > p.reading-photo:has([data-orientation="portrait"]):has(+ :is(p, ul, ol)):not(:has(+ * img)) {
+      float: inline-start;
+      width: 35%;
+      margin: 0 2em .75em 0;
+      clear: both;
+    }
+
+    /* One portrait followed by notes in the same Markdown list. */
+    & .reading-fragment > ul:has(> li.reading-photo:first-child [data-orientation="portrait"]):has(> li:nth-child(2)):not(:has(> li.reading-photo ~ li.reading-photo)) {
+      max-width: 1060px;
+      margin-inline: auto;
+      & > .reading-photo { float: inline-start; width: 35%; }
+      & > li:not(.reading-photo) { margin-inline-start: calc(35% + 2.5em); }
+      & > li:nth-child(2) { margin-block-start: 1em; }
+    }
+
+    & .reading-fragment > ul:has(> .reading-photo + .reading-photo):not(:has(> li:not(.reading-photo))) {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+      gap: 16px;
+    }
+
+  }
+
+  /* Separate image and note regions share one measured row. */
+  .reader-markdown .virtual-regions { --reading-wide: 1; }
+  .app-shell :is(.reader-markdown .virtual-regions, .editor-preview):has(> :is(.region-image, [data-reading-type="image"])) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) min(35%, 385px) min(15%, 165px) min(50%, 550px) minmax(0, 1fr);
+    column-gap: 0;
+    align-items: start;
+    & > * { grid-column: 1 / -1; min-width: 0; }
+    & > :is(.region-image, [data-reading-type="image"]):has([data-orientation="portrait"]):has(+ :is(.region-list, .region-paragraph, [data-reading-type="list"], [data-reading-type="paragraph"])):not(:has(+ * img)) {
+      grid-column: 2;
+      & + * { --reading-paired: 1; grid-column: 3 / 5; padding-inline-start: 24px; }
+      /* The full-width region margins would move both cells out of their tracks. */
+      &, & + * {
+        box-sizing: border-box;
+        margin: 0 !important;
+        width: 100%;
+        max-width: 100%;
+      }
+      & img { max-width: 100%; object-fit: contain; }
+    }
+  }
+
+  .app-shell .reader-markdown .regions-stack:not(.virtualized) > .virtual-regions > .region-image:not(.region-image + .region-image):has(+ .region-image) {
+    grid-column: 2 / 4;
+    & + .region-image { grid-column: 4; }
+    &, & + .region-image { margin: 0 !important; width: 100%; box-sizing: border-box; }
+  }
+}

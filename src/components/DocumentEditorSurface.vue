@@ -116,7 +116,7 @@ defineExpose({ get input() { return input.value }, scrollToPreviewRegion: scroll
                 <div v-if="region.asciiTree" :data-editor-region-id="region.id">
                   <TreeDiagram :node="region.asciiTree" root directory :copy-text="region.textContent" />
                 </div>
-                <MarkdownContent v-else :data-editor-region-id="region.id" :html="region.html"
+                <MarkdownContent v-else :data-reading-type="region.type" :data-editor-region-id="region.id" :html="region.html"
                   :code-region="region.type === 'code' ? region : undefined" :theme-mode="themeMode" preview-images
                   @open-image="emit('open-image', $event, region.documentId)" />
               </template>

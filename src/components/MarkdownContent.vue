@@ -44,6 +44,18 @@ watch([root, content], ([element, html], _, onCleanup) => {
 
 watch([root, content], ([element]) => {
   if (!props.previewImages || !element) return
+  // Keep text content and link targets intact when styling course timestamps.
+  for (const heading of element.querySelectorAll('h1,h2,h3,h4,h5,h6')) {
+    const tail = heading.querySelector('.heading-text')?.lastChild ?? heading.lastChild
+    if (!(tail instanceof Text)) continue
+    const match = /(?:^|\s)((?:\d{1,2}:)?\d{1,2}:[0-5]\d)\s*$/.exec(tail.data)
+    if (!match || !tail.data.slice(0, match.index).trim()) continue
+    const stamp = document.createElement('span')
+    stamp.className = 'notebook-time'
+    const time = tail.splitText(match.index + match[0].indexOf(match[1]))
+    time.replaceWith(stamp)
+    stamp.append(time)
+  }
   for (const image of element.querySelectorAll<HTMLImageElement>('img[src]:not([src=""])')) {
     if (image.closest('a, button')) continue
     const button = document.createElement('button')
@@ -53,6 +65,16 @@ watch([root, content], ([element]) => {
     button.title = '点击放大图片'
     image.replaceWith(button)
     button.append(image)
+    const item = button.closest('li') ?? button.closest('.reading-fragment > p')
+    if (item && !item.textContent?.trim() && item.querySelectorAll('img').length === 1
+      && !item.querySelector('ul,ol,input,video')) item.classList.add('reading-photo')
+
+    const measure = () => {
+      if (!image.naturalWidth) return
+      button.dataset.orientation = image.naturalHeight > image.naturalWidth ? 'portrait' : 'landscape'
+    }
+    if (image.complete) measure()
+    else image.addEventListener('load', measure, { once: true })
   }
 }, { flush: 'post' })
 
@@ -85,7 +107,7 @@ function openImage(event: MouseEvent) {
     </div>
     <div v-if="!codeFolded" ref="root" v-html="content" />
   </div>
-  <div v-else ref="root" v-bind="$attrs" v-html="content" @click="openImage" />
+  <div v-else ref="root" class="reading-fragment" v-bind="$attrs" v-html="content" @click="openImage" />
   <template v-if="aiPreviews">
     <Teleport v-for="({ term, anchor }, index) in searchTerms" :key="index" :to="anchor">
       <AiWebMenu :previews="aiPreviews" :search-term="term" @select="emit('search-term', { term, model: $event })" />

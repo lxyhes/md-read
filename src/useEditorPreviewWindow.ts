@@ -1,22 +1,24 @@
 import { computed, nextTick, ref, shallowRef, watch, type Ref } from 'vue'
-import { buildRegionLayout, findVirtualIndex, virtualRegionThreshold } from './readerRegionLayout'
+import { buildRegionLayout, findVirtualIndex, includeImagePartners, readingPartner, virtualRegionThreshold } from './readerRegionLayout'
 import type { ReaderRegion } from './types'
 
 export function useEditorPreviewWindow(viewport: Ref<HTMLElement | undefined>, regions: Readonly<Ref<readonly ReaderRegion[]>>) {
   const virtual = computed(() => regions.value.length > virtualRegionThreshold)
+  const pairs = shallowRef(new Map<string, string>())
   const measured = shallowRef(new Map<string, number>())
   const top = ref(0)
   const height = ref(0)
   const padding = ref(0)
-  const layout = computed(() => buildRegionLayout(regions.value, measured.value))
+  const layout = computed(() => buildRegionLayout(regions.value, measured.value, 0, pairs.value))
   const range = computed(() => {
     if (!virtual.value) return { start: 0, end: regions.value.length, before: 0, after: 0, regions: regions.value }
     const current = layout.value
     const screen = height.value || 720
     const offset = Math.max(0, top.value - padding.value)
     const overscan = screen * 2
-    const start = findVirtualIndex(current, offset - overscan)
-    const end = Math.min(regions.value.length, findVirtualIndex(current, offset + screen + overscan) + 2)
+    const { start, end } = includeImagePartners(regions.value,
+      findVirtualIndex(current, offset - overscan),
+      Math.min(regions.value.length, findVirtualIndex(current, offset + screen + overscan) + 2))
     const endOffset = current.offsets[end] ?? current.total
     return { start, end, before: current.offsets[start], after: current.total - endOffset, regions: regions.value.slice(start, end) }
   })
@@ -42,6 +44,7 @@ export function useEditorPreviewWindow(viewport: Ref<HTMLElement | undefined>, r
       const nextWidth = element.clientWidth
       if (width !== nextWidth) {
         width = nextWidth
+        pairs.value = new Map()
         measured.value = new Map()
       }
       height.value = element.clientHeight
@@ -53,15 +56,24 @@ export function useEditorPreviewWindow(viewport: Ref<HTMLElement | undefined>, r
 
     const observed = new Set<HTMLElement>()
     const observer = new ResizeObserver((entries) => {
+      let nextPairs: Map<string, string> | undefined
       let next: Map<string, number> | undefined
       for (const entry of entries) {
         const block = entry.target as HTMLElement
         const id = block.dataset.editorRegionId
         const size = entry.borderBoxSize?.[0]?.blockSize ?? block.offsetHeight
-        if (!id || !observed.has(block) || size <= 0 || Math.abs(size - (measured.value.get(id) ?? 0)) < .5) continue
+        if (!id || !observed.has(block) || size <= 0) continue
+        const partner = readingPartner(block)
+        if (pairs.value.get(id) !== partner) {
+          nextPairs ??= new Map(pairs.value)
+          if (partner) nextPairs.set(id, partner)
+          else nextPairs.delete(id)
+        }
+        if (Math.abs(size - (measured.value.get(id) ?? 0)) < .5) continue
         next ??= new Map(measured.value)
         next.set(id, size)
       }
+      if (nextPairs) pairs.value = nextPairs
       if (next) measured.value = next
     })
     const viewportObserver = new ResizeObserver(syncViewport)
@@ -81,6 +93,7 @@ export function useEditorPreviewWindow(viewport: Ref<HTMLElement | undefined>, r
     }, { immediate: true, flush: 'post' })
     onCleanup(() => {
       stop()
+      pairs.value = new Map()
       observer.disconnect()
       viewportObserver.disconnect()
       measured.value = new Map()

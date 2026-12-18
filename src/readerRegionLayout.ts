@@ -18,12 +18,20 @@ function estimatedRegionHeight(region: ReaderRegion) {
   }
 }
 
-export function buildRegionLayout(regions: readonly ReaderRegion[], measured: ReadonlyMap<string, number>, gap = 0) {
+export function buildRegionLayout(regions: readonly ReaderRegion[], measured: ReadonlyMap<string, number>, gap = 0, paired?: ReadonlyMap<string, string>) {
   const offsets: number[] = []
   const heights: number[] = []
   let total = 0
   for (const [index, region] of regions.entries()) {
     const height = measured.get(region.id) ?? estimatedRegionHeight(region)
+    if (index && paired?.get(region.id) === regions[index - 1].id) {
+      const top = offsets[index - 1]
+      offsets.push(top)
+      heights[index - 1] = Math.max(heights[index - 1], height)
+      heights.push(heights[index - 1])
+      total = top + heights[index] + (index < regions.length - 1 ? gap : 0)
+      continue
+    }
     offsets.push(total)
     heights.push(height)
     total += height
@@ -41,4 +49,19 @@ export function findVirtualIndex(layout: { offsets: readonly number[] }, target:
     else high = middle - 1
   }
   return low
+}
+
+// Keep both halves mounted even before the browser knows the image dimensions.
+export function includeImagePartners(regions: readonly ReaderRegion[], start: number, end: number) {
+  if (regions[start - 1]?.type === 'image') start--
+  if (end < regions.length && regions[end - 1]?.type === 'image') end++
+  return { start, end }
+}
+
+export function readingPartner(block: HTMLElement) {
+  const previous = block.previousElementSibling
+  if (!(previous instanceof HTMLElement) || !previous.matches('.region-image, [data-reading-type="image"]')) return
+  if (getComputedStyle(block).getPropertyValue('--reading-paired').trim() === '1') {
+    return previous.dataset.regionId ?? previous.dataset.editorRegionId
+  }
 }

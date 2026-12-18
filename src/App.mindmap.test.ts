@@ -983,6 +983,21 @@ it('opens a large document by module, jumps globally, and links the source view 
       expect(chapterPicker.textContent).toContain('主题 1')
       expect(host.querySelectorAll('[aria-label="本段章节"] button')).toHaveLength(18)
     })
+    const chapterRows = host.querySelectorAll<HTMLElement>('.is-module-matrix > .tree-root-children > .tree-item > :is(.tree-node-row, .tree-leaf-row)')
+    const matrixViewport = chapterRows[3].closest<HTMLElement>('.reader-mindmap-scroll, .reader-split-mindmap-scroll')!
+    matrixViewport.setPointerCapture = vi.fn()
+    const pressCard = (target: HTMLElement) => {
+      const down = new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'mouse', pointerId: 1, buttons: 1 })
+      target.dispatchEvent(down)
+      expect(down.defaultPrevented).toBe(false)
+      expect(matrixViewport.setPointerCapture).not.toHaveBeenCalled()
+      target.click()
+    }
+    pressCard(chapterRows[3])
+    await vi.waitFor(() => expect(chapterPicker.textContent).toContain('主题 4'))
+    chapterRows[1].click()
+    chapterRows[2].click()
+    await vi.waitFor(() => expect(chapterPicker.textContent).toContain('主题 3'))
     const matrixSearch = host.querySelector<HTMLInputElement>('input[aria-label="搜索章节标题"]')!
     matrixSearch.value = '主题 72'
     matrixSearch.dispatchEvent(new Event('input', { bubbles: true }))
@@ -1008,6 +1023,13 @@ it('opens a large document by module, jumps globally, and links the source view 
       expect(compareChapter?.querySelector(':scope > .tree-children')).toBeNull()
       expect(host.querySelector('.tree-matrix-current-chapter [aria-current="true"]')?.getAttribute('data-mindmap-node')).toBe('0.71')
       expect(host.querySelector('[aria-label="章节详情"] h3')?.textContent).toBe('主题 72')
+    })
+    // Re-selecting the current card must restore its branches after a comparison.
+    const currentCard = host.querySelector<HTMLElement>('.tree-matrix-current-chapter .tree-node-row')!
+    pressCard(currentCard)
+    await vi.waitFor(() => {
+      expect(compareToggle?.getAttribute('aria-expanded')).toBe('false')
+      expect(currentCard.querySelector('.tree-expand-step')?.getAttribute('aria-expanded')).toBe('true')
     })
     button('下一章').click()
     await vi.waitFor(() => {

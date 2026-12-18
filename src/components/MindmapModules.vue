@@ -258,6 +258,7 @@ const matrixChapterControls = computed(() => {
     current: currentChapter.value?.path,
     pinned: matrixPinnedChapters.value,
     togglePin: toggleMatrixPin,
+    selectChapter: selectIndexedChapter,
   }
 })
 const windowStart = computed(() => active.value
@@ -923,7 +924,7 @@ function submitMatrixSearch(event: KeyboardEvent) {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 238px), 1fr));
   align-items: start;
-  gap: 12px;
+  gap: 6px 8px;
   margin: 0;
   padding: 0;
   border: 0;
@@ -937,7 +938,8 @@ function submitMatrixSearch(event: KeyboardEvent) {
 }
 .mindmap-modules-canvas :deep(.is-module-matrix > .tree-root-children > .tree-item::before) { content: none; }
 .mindmap-modules-canvas :deep(.is-module-matrix > .tree-root-children > .tree-item > :is(.tree-node-row, .tree-leaf-row)) {
-  min-block-size: 72px;
+  min-block-size: 44px;
+  cursor: pointer;
   padding-inline: 3px 7px;
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -964,16 +966,39 @@ function submitMatrixSearch(event: KeyboardEvent) {
 .mindmap-modules .mindmap-modules-canvas :deep(.is-module-matrix .tree-matrix-current-chapter > :is(.tree-node-row, .tree-leaf-row) > .is-mindmap-selected:not(:focus-visible)) {
   outline: none;
 }
-.mindmap-modules-canvas :deep(.is-module-matrix > .tree-root-children > .tree-item > .tree-node-row:not(.has-block-preview)) {
-  grid-template-columns: minmax(0, 1fr);
-  grid-auto-columns: auto;
-  grid-auto-flow: column;
+.mindmap-modules .mindmap-modules-canvas :deep(.is-module-matrix > .tree-root-children > .tree-item > .tree-node-row:has(> .tree-branch-label)) {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 0 3px;
+  padding: 4px 6px 2px 10px;
 }
-.mindmap-modules-canvas :deep(.is-module-matrix > .tree-root-children > .tree-item > .has-block-preview) {
-  grid-template-columns: minmax(0, 1fr) repeat(4, auto);
+.mindmap-modules .mindmap-modules-canvas :deep(.is-module-matrix > .tree-root-children > .tree-item > .tree-node-row > .tree-branch-label) {
+  flex: 0 0 100%;
+  min-width: 0;
+  min-height: 20px;
+  padding: 0;
+  text-align: start;
+  font-size: 14px;
+  text-wrap: wrap;
+  word-break: normal;
 }
-.mindmap-modules-canvas :deep(.is-module-matrix > .tree-root-children > .tree-item > .tree-node-row > .tree-branch-label) {
-  min-height: 54px;
+.mindmap-modules-canvas :deep(.is-module-matrix .tree-node-row > .tree-module-time) {
+  margin: 0 auto 0 0;
+  pointer-events: none;
+}
+.mindmap-modules-canvas :deep(.tree-root-children > .tree-item > .tree-node-row > .tree-block-preview) {
+  flex: 0 0 100%;
+  box-sizing: border-box;
+  padding: 6px 9px 9px;
+  border: 0;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--muted) 7%, var(--surface-raised));
+}
+.mindmap-modules-canvas :deep(.tree-root-children > .tree-item > .tree-node-row > .tree-block-preview :is(.tree-block-preview-bar, pre, code)) {
+  font-size: 12px;
+  line-height: 1.6;
 }
 .mindmap-modules-canvas :deep(.is-module-matrix > .tree-root-children > .tree-item > .tree-node-row > :is(.tree-expand-step, .tree-expand-all, .tree-matrix-pin)) {
   display: inline-grid;
@@ -995,9 +1020,11 @@ function submitMatrixSearch(event: KeyboardEvent) {
   outline-offset: -2px;
 }
 .mindmap-modules-canvas :deep(.tree-matrix-detail-count) {
-  display: block;
+  white-space: nowrap;
+  pointer-events: none;
+  margin-inline-end: auto;
   color: var(--muted);
-  font: 11px/1.4 var(--ui-font);
+  font: 12px/1.4 var(--ui-font);
 }
 .mindmap-modules-canvas :deep(.is-module-matrix .tree-node-row),
 .mindmap-modules-canvas :deep(.is-module-matrix .tree-leaf-row) { box-sizing: border-box; width: 100%; min-width: 0; }
@@ -1021,7 +1048,7 @@ function submitMatrixSearch(event: KeyboardEvent) {
   display: grid;
   gap: 20px;
   min-inline-size: 0;
-  margin-block-start: 24px;
+  margin-block-start: 16px;
 }
 .mindmap-modules-canvas :deep(.is-module-matrix .tree-matrix-branch-list) {
   gap: 2px;
@@ -1031,8 +1058,10 @@ function submitMatrixSearch(event: KeyboardEvent) {
 }
 .mindmap-modules-canvas :deep(.tree-matrix-branch-caption) {
   margin: 0 0 5px;
-  padding: 6px 8px;
-  border-block-end: 1px solid var(--border);
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  overflow-wrap: anywhere;
   color: var(--ink);
   font: 650 13px/1.45 var(--ui-font);
   list-style: none;
