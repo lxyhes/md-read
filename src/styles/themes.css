@@ -3275,18 +3275,80 @@ body.is-resizing-outline * {
   height: 32px;
   padding: 0 26px 0 10px;
   font: 500 13px var(--ui-font);
-  color: var(--accent);
-  background: var(--accent-soft);
-  border-color: transparent;
+  color: var(--ink);
+  background: var(--surface-raised);
+  border-color: var(--border);
   text-overflow: ellipsis;
   cursor: pointer;
 }
-.mindmap-layout-picker select:hover { border-color: var(--accent); }
+.mindmap-layout-picker select:is(:hover, :open) {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+}
+.mindmap-layout-picker select:focus:not(:focus-visible) {
+  outline: none;
+  box-shadow: none;
+}
 .mindmap-layout-picker > .app-icon {
   position: absolute;
   right: 9px;
   pointer-events: none;
-  color: var(--accent);
+  color: var(--muted);
+}
+@supports (appearance: base-select) and selector(select::picker(select)) {
+  .mindmap-layout-picker .reader-mindmap-layout,
+  .mindmap-layout-picker select::picker(select) {
+    appearance: base-select;
+  }
+  .mindmap-layout-picker .reader-mindmap-layout {
+    display: flex;
+    align-items: center;
+    line-height: 20px;
+    padding-block: 5px;
+  }
+  .mindmap-layout-picker select::picker-icon { display: none; }
+  .mindmap-layout-picker select:open + .app-icon { rotate: 180deg; }
+  .mindmap-layout-picker select::picker(select) {
+    min-width: min(196px, 95vw);
+    margin-block: 5px;
+    padding: 5px;
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    background: var(--surface-raised);
+    color: var(--ink);
+    box-shadow: 0 6px 22px rgb(0 0 0 / 14%);
+    font: 13px/1.5 var(--ui-font);
+  }
+  .mindmap-layout-picker option {
+    display: flex;
+    align-items: center;
+    min-height: 34px;
+    padding: 6px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .mindmap-layout-picker option::checkmark {
+    order: 1;
+    margin-inline-start: auto;
+    color: var(--accent);
+  }
+  .mindmap-layout-picker option:enabled:hover {
+    background: color-mix(in srgb, var(--ink) 6%, transparent);
+  }
+  .mindmap-layout-picker option:enabled:checked {
+    background: var(--accent-soft);
+    font-weight: 600;
+  }
+  .mindmap-layout-picker option:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+  .mindmap-layout-picker option:disabled {
+    color: var(--muted);
+    cursor: not-allowed;
+  }
+  @media (pointer: coarse) {
+    .mindmap-layout-picker option { min-height: 44px; }
+  }
 }
 .reader-mindmap-heading > details { font: 13px var(--ui-font); }
 .reader-mindmap-heading summary {
